@@ -65,7 +65,7 @@ export default function StaffPage() {
         <div className="divide-y divide-ink-50">
           {staff.map((st) => (
             <div key={st.id} className="py-3 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-ink-900 text-white grid place-items-center font-extrabold">{st.name.slice(0, 1)}</div>
+              <div className="w-10 h-10 rounded-full bg-ember-500 text-white grid place-items-center font-extrabold">{st.name.slice(0, 1)}</div>
               <div className="flex-1 min-w-0">
                 <div className="font-bold text-[14px]">{st.name}</div>
                 <div className="text-[11px] text-ink-400">{st.role === 'manager' ? 'مدير' : 'كاشير'} {st.active ? '' : '· موقوف'}</div>

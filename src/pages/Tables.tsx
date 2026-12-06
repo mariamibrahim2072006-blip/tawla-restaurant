@@ -59,17 +59,17 @@ export default function Tables({ onOpenTable }: { onOpenTable: (id: number) => v
               const busy = t.status === 'occupied';
               return (
                 <button key={t.id} onClick={() => !busy && onOpenTable(t.id)}
-                  className={`text-right rounded-2xl p-4 border transition ${busy ? 'bg-ink-900 text-white border-ink-900' : 'bg-white border-ink-100 hover:border-ember-300 hover:shadow-pop'} shadow-card`}>
+                  className={`text-right rounded-2xl p-4 border transition ${busy ? 'bg-ember-500 text-white border-ember-500' : 'bg-surface border-ink-100 hover:border-ember-300 hover:shadow-pop'} shadow-card`}>
                   <div className="flex items-start justify-between">
-                    <div className={`grid place-items-center w-9 h-9 rounded-xl ${busy ? 'bg-white/10 text-white' : 'bg-ember-50 text-ember-600'}`}>
+                    <div className={`grid place-items-center w-9 h-9 rounded-xl ${busy ? 'bg-surface/10 text-white' : 'bg-ember-50 text-ember-600'}`}>
                       <Icon name="tables" className="w-4 h-4" />
                     </div>
-                    <span className={`chip ${busy ? 'bg-white/10 text-white/80' : 'bg-emerald-50 text-emerald-700'}`}>{busy ? 'مشغولة' : 'متاحة'}</span>
+                    <span className={`chip ${busy ? 'bg-surface/10 text-white/80' : 'bg-emerald-50 text-emerald-700'}`}>{busy ? 'مشغولة' : 'متاحة'}</span>
                   </div>
                   <div className={`mt-3 font-extrabold ${busy ? 'text-white' : 'text-ink-900'}`}>{t.label}</div>
                   <div className={`text-[11px] mt-0.5 ${busy ? 'text-white/50' : 'text-ink-400'}`}>{t.seats} أفراد</div>
                   {busy && t.order_code && (
-                    <div className="mt-2 text-[11px] font-bold num rounded-lg bg-white/10 px-2 py-1 inline-block">{t.order_code}</div>
+                    <div className="mt-2 text-[11px] font-bold num rounded-lg bg-surface/10 px-2 py-1 inline-block">{t.order_code}</div>
                   )}
                 </button>
               );

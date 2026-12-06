@@ -21,7 +21,7 @@ export default function App() {
     return (
       <div className="min-h-screen grid place-items-center">
         <div className="text-center">
-          <div className="mx-auto w-12 h-12 rounded-2xl bg-ink-900 text-white grid place-items-center font-extrabold mb-3 animate-pulse">ط</div>
+          <div className="mx-auto w-12 h-12 rounded-2xl bg-ember-500 text-white grid place-items-center font-extrabold mb-3 animate-pulse">ط</div>
           <p className="text-sm text-ink-400 font-semibold">{error || 'جاري تحميل البيانات…'}</p>
         </div>
       </div>

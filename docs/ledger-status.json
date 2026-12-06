@@ -1,0 +1,616 @@
+{
+  "_comment": "Statuses for docs/PHASES.md. Keys are item ids (s5-14) or _section_defaults keys (s5). done = wired to the real API and DB and verified in the browser or by an API call. Keep every deferred item here with its reason; never delete a row.",
+  "_section_defaults": {
+    "s1": {
+      "status": "in-progress",
+      "note": "Palette and type are fixed; applying them across every screen in Phase 1"
+    },
+    "s2": {
+      "status": "partial",
+      "note": "React SPA + one serverless function + Neon Postgres; deviation from Express/Socket.IO/Prisma documented in README"
+    },
+    "s5": {
+      "status": "partial",
+      "note": "Dine-in and takeaway orders with items, discounts, service charge, tax, totals, cancel, pay and history work on the real API; delivery, scheduled, catering and refunds are not built"
+    },
+    "s8": {
+      "status": "partial",
+      "note": "Cashier builds an order, picks a table, takes cash/card/wallet payment and gets a receipt; splits, transfers, refunds and shift close are not built"
+    },
+    "s11": {
+      "status": "partial",
+      "note": "Stock items, quantities, adjustments, movements and low-stock alerts work; recipes and automatic consumption are not built"
+    },
+    "s19": {
+      "status": "partial",
+      "note": "Today's totals, payment mix, 14-day trend, best sellers and hourly sales work; exports and P&L are not built"
+    },
+    "s24": {
+      "status": "not-started",
+      "note": "Phase 2"
+    },
+    "s25": {
+      "status": "partial",
+      "note": "14 tables are live; the full section 25 model is being built in Phase 1"
+    },
+    "s27": {
+      "status": "partial",
+      "note": "One JSON API under /api with a consistent error shape; endpoints documented in README"
+    },
+    "sec1": {
+      "status": "partial",
+      "note": "PIN login with a signed token and server-side checks; password hashing, MFA and OTP are Phase 2"
+    },
+    "sec2": {
+      "status": "not-started",
+      "note": "Phase 2"
+    },
+    "sec3": {
+      "status": "partial",
+      "note": "Single restaurant today; org/branch scoping lands with the Phase 1 data model"
+    },
+    "sec4": {
+      "status": "partial",
+      "note": "Bearer token required on every route except login and health; rate limiting is Phase 2"
+    },
+    "sec12": {
+      "status": "not-started",
+      "note": "Phase 2"
+    },
+    "sec19": {
+      "status": "not-started",
+      "note": "Acceptance checklist; each line is re-tested at the end of its phase and again in Phase 12"
+    }
+  },
+  "s5-1": {
+    "status": "done",
+    "note": "type=dine_in with table assignment"
+  },
+  "s5-2": {
+    "status": "done",
+    "note": "type=takeaway"
+  },
+  "s5-3": {
+    "status": "partial",
+    "note": "takeaway is the same flow today; pickup is not separated"
+  },
+  "s5-11": {
+    "status": "done",
+    "note": "POST /api/orders/:id/cancel"
+  },
+  "s5-14": {
+    "status": "done",
+    "note": "POST /api/orders"
+  },
+  "s5-15": {
+    "status": "done",
+    "note": "ORD-1080 style codes from a sequence"
+  },
+  "s5-16": {
+    "status": "done",
+    "note": "GET /api/orders/:id returns items, table, staff, totals"
+  },
+  "s5-17": {
+    "status": "done"
+  },
+  "s5-20": {
+    "status": "done",
+    "note": "customer_name and customer_phone stored on the order"
+  },
+  "s5-21": {
+    "status": "done",
+    "note": "table_id with zone and label"
+  },
+  "s5-25": {
+    "status": "done",
+    "note": "fixed discount amount, validated server-side"
+  },
+  "s5-26": {
+    "status": "done",
+    "note": "14% tax from settings"
+  },
+  "s5-27": {
+    "status": "done",
+    "note": "12% service from settings"
+  },
+  "s5-29": {
+    "status": "done",
+    "note": "subtotal, service, tax and total computed in SQL on create and pay"
+  },
+  "s5-30": {
+    "status": "done",
+    "note": "paid orders cannot be cancelled"
+  },
+  "s5-32": {
+    "status": "done",
+    "note": "order list with status and date filters"
+  },
+  "s5-33": {
+    "status": "partial",
+    "note": "receipt view exists; no invoice document or numbering"
+  },
+  "s5-34": {
+    "status": "partial",
+    "note": "receipt dialog; printing is the browser's, no thermal layout"
+  },
+  "s8-2": {
+    "status": "done"
+  },
+  "s8-3": {
+    "status": "done",
+    "note": "category tabs"
+  },
+  "s8-4": {
+    "status": "done",
+    "note": "search box over name and description"
+  },
+  "s8-6": {
+    "status": "done"
+  },
+  "s8-7": {
+    "status": "done"
+  },
+  "s8-9": {
+    "status": "done"
+  },
+  "s8-10": {
+    "status": "done"
+  },
+  "s8-11": {
+    "status": "done"
+  },
+  "s8-12": {
+    "status": "done"
+  },
+  "s8-20": {
+    "status": "done"
+  },
+  "s8-21": {
+    "status": "done",
+    "note": "method recorded; no card terminal integration"
+  },
+  "s8-22": {
+    "status": "partial",
+    "note": "cash/card/wallet are fixed in code; settings-driven methods come later"
+  },
+  "s8-27": {
+    "status": "partial",
+    "note": "on-screen receipt only"
+  },
+  "s8-28": {
+    "status": "done",
+    "note": "Orders screen with today/all/active filters"
+  },
+  "s11-5": {
+    "status": "partial",
+    "note": "drinks are stock items like any other"
+  },
+  "s11-7": {
+    "status": "done",
+    "note": "unit field on stock items"
+  },
+  "s11-8": {
+    "status": "done"
+  },
+  "s11-9": {
+    "status": "done",
+    "note": "POST /api/stock/:id/adjust writes a movement"
+  },
+  "s11-12": {
+    "status": "done"
+  },
+  "s11-14": {
+    "status": "done",
+    "note": "low_stock list in /api/bootstrap and on the Stock screen"
+  },
+  "s11-20": {
+    "status": "partial",
+    "note": "stock_movements table records adjustments; not surfaced as a full audit screen"
+  },
+  "s19-1": {
+    "status": "done",
+    "note": "GET /api/reports/summary?range=today"
+  },
+  "s19-8": {
+    "status": "done",
+    "note": "payment method split"
+  },
+  "s19-9": {
+    "status": "done",
+    "note": "hourly sales"
+  },
+  "s19-16": {
+    "status": "done",
+    "note": "top items by quantity"
+  },
+  "s19-29": {
+    "status": "done",
+    "note": "day picker plus today/7/14 day ranges"
+  },
+  "s19-32": {
+    "status": "done",
+    "note": "14-day area chart"
+  },
+  "s19-33": {
+    "status": "done"
+  },
+  "s24-1": {
+    "status": "partial",
+    "note": "signed HMAC bearer token with expiry; no refresh rotation"
+  },
+  "s24-5": {
+    "status": "done",
+    "note": "token required on every route except /api/health and /api/auth/login"
+  },
+  "s24-7": {
+    "status": "done",
+    "note": "types, required fields and numeric bounds checked server-side"
+  },
+  "s24-9": {
+    "status": "done",
+    "note": "parameterized queries only"
+  },
+  "s24-17": {
+    "status": "done",
+    "note": "secrets in Vercel env vars, never in the repo"
+  },
+  "s1-14": {
+    "status": "done"
+  },
+  "s1-15": {
+    "status": "done"
+  },
+  "s1-16": {
+    "status": "done"
+  },
+  "s1-17": {
+    "status": "done"
+  },
+  "s1-18": {
+    "status": "done"
+  },
+  "s1-19": {
+    "status": "done"
+  },
+  "s1-20": {
+    "status": "done"
+  },
+  "s1-21": {
+    "status": "done"
+  },
+  "s1-22": {
+    "status": "partial",
+    "note": "shared component classes exist (buttons, fields, cards, modal, table, nav, badges, toasts, charts); the full spec set is being completed as screens land"
+  },
+  "s1-23": {
+    "status": "partial",
+    "note": "shared component classes exist (buttons, fields, cards, modal, table, nav, badges, toasts, charts); the full spec set is being completed as screens land"
+  },
+  "s1-24": {
+    "status": "partial",
+    "note": "shared component classes exist (buttons, fields, cards, modal, table, nav, badges, toasts, charts); the full spec set is being completed as screens land"
+  },
+  "s1-25": {
+    "status": "partial",
+    "note": "shared component classes exist (buttons, fields, cards, modal, table, nav, badges, toasts, charts); the full spec set is being completed as screens land"
+  },
+  "s1-26": {
+    "status": "partial",
+    "note": "shared component classes exist (buttons, fields, cards, modal, table, nav, badges, toasts, charts); the full spec set is being completed as screens land"
+  },
+  "s1-27": {
+    "status": "partial",
+    "note": "shared component classes exist (buttons, fields, cards, modal, table, nav, badges, toasts, charts); the full spec set is being completed as screens land"
+  },
+  "s1-28": {
+    "status": "partial",
+    "note": "shared component classes exist (buttons, fields, cards, modal, table, nav, badges, toasts, charts); the full spec set is being completed as screens land"
+  },
+  "s1-29": {
+    "status": "partial",
+    "note": "shared component classes exist (buttons, fields, cards, modal, table, nav, badges, toasts, charts); the full spec set is being completed as screens land"
+  },
+  "s1-30": {
+    "status": "partial",
+    "note": "shared component classes exist (buttons, fields, cards, modal, table, nav, badges, toasts, charts); the full spec set is being completed as screens land"
+  },
+  "s1-31": {
+    "status": "partial",
+    "note": "shared component classes exist (buttons, fields, cards, modal, table, nav, badges, toasts, charts); the full spec set is being completed as screens land"
+  },
+  "s1-32": {
+    "status": "partial",
+    "note": "shared component classes exist (buttons, fields, cards, modal, table, nav, badges, toasts, charts); the full spec set is being completed as screens land"
+  },
+  "s1-33": {
+    "status": "done",
+    "note": "lg sidebar + mobile bottom nav + responsive grids"
+  },
+  "s1-34": {
+    "status": "done",
+    "note": "data-theme=dark with a header toggle, remembered in localStorage, applied before first paint"
+  },
+  "s1-4": {
+    "status": "partial",
+    "note": "no food photography yet; the customer site in Phase 3 brings the image set"
+  },
+  "s1-6": {
+    "status": "deferred",
+    "note": "no video backgrounds in an operational dashboard; planned for the public site hero in Phase 3"
+  },
+  "s25-1": {
+    "status": "done",
+    "note": "table: orgs"
+  },
+  "s25-2": {
+    "status": "partial",
+    "note": "a restaurant is modelled as org + branch; no separate restaurants table (multi-brand per org comes in Phase 11)"
+  },
+  "s25-3": {
+    "status": "done",
+    "note": "table: branches"
+  },
+  "s25-4": {
+    "status": "done",
+    "note": "table: users"
+  },
+  "s25-5": {
+    "status": "done",
+    "note": "table: roles"
+  },
+  "s25-6": {
+    "status": "done",
+    "note": "table: permissions"
+  },
+  "s25-7": {
+    "status": "done",
+    "note": "table: user_roles"
+  },
+  "s25-8": {
+    "status": "done",
+    "note": "table: employees"
+  },
+  "s25-9": {
+    "status": "done",
+    "note": "table: shifts"
+  },
+  "s25-10": {
+    "status": "done",
+    "note": "table: attendance"
+  },
+  "s25-11": {
+    "status": "done",
+    "note": "table: payroll_runs + payroll_items"
+  },
+  "s25-12": {
+    "status": "done",
+    "note": "table: customers"
+  },
+  "s25-13": {
+    "status": "done",
+    "note": "table: addresses"
+  },
+  "s25-14": {
+    "status": "done",
+    "note": "table: categories"
+  },
+  "s25-15": {
+    "status": "done",
+    "note": "table: menu_items"
+  },
+  "s25-16": {
+    "status": "done",
+    "note": "table: product_variants"
+  },
+  "s25-17": {
+    "status": "done",
+    "note": "table: modifier_groups + modifiers"
+  },
+  "s25-18": {
+    "status": "done",
+    "note": "table: allergens + product_allergens"
+  },
+  "s25-19": {
+    "status": "done",
+    "note": "table: ingredients + inventory_items"
+  },
+  "s25-20": {
+    "status": "done",
+    "note": "table: recipe_lines"
+  },
+  "s25-21": {
+    "status": "done",
+    "note": "table: inventory_items + inventory_batches"
+  },
+  "s25-22": {
+    "status": "done",
+    "note": "table: stock_movements"
+  },
+  "s25-23": {
+    "status": "done",
+    "note": "table: suppliers"
+  },
+  "s25-24": {
+    "status": "done",
+    "note": "table: purchase_orders"
+  },
+  "s25-25": {
+    "status": "done",
+    "note": "table: purchase_items"
+  },
+  "s25-26": {
+    "status": "done",
+    "note": "table: dining_tables"
+  },
+  "s25-27": {
+    "status": "done",
+    "note": "table: reservations"
+  },
+  "s25-28": {
+    "status": "done",
+    "note": "table: orders"
+  },
+  "s25-29": {
+    "status": "done",
+    "note": "table: order_items"
+  },
+  "s25-30": {
+    "status": "done",
+    "note": "table: order_status_history"
+  },
+  "s25-31": {
+    "status": "done",
+    "note": "table: payments"
+  },
+  "s25-32": {
+    "status": "done",
+    "note": "table: refunds"
+  },
+  "s25-33": {
+    "status": "done",
+    "note": "table: expenses"
+  },
+  "s25-34": {
+    "status": "done",
+    "note": "table: financial_transactions"
+  },
+  "s25-35": {
+    "status": "done",
+    "note": "table: deliveries + delivery_zones"
+  },
+  "s25-36": {
+    "status": "done",
+    "note": "table: drivers"
+  },
+  "s25-37": {
+    "status": "done",
+    "note": "table: coupons"
+  },
+  "s25-38": {
+    "status": "done",
+    "note": "table: campaigns"
+  },
+  "s25-39": {
+    "status": "done",
+    "note": "table: loyalty_accounts"
+  },
+  "s25-40": {
+    "status": "done",
+    "note": "table: loyalty_transactions"
+  },
+  "s25-41": {
+    "status": "done",
+    "note": "table: reviews"
+  },
+  "s25-42": {
+    "status": "done",
+    "note": "table: notifications"
+  },
+  "s25-43": {
+    "status": "done",
+    "note": "table: support_tickets + ticket_messages"
+  },
+  "s25-44": {
+    "status": "done",
+    "note": "table: audit_logs"
+  },
+  "s25-45": {
+    "status": "done",
+    "note": "table: system_settings"
+  },
+  "s25-46": {
+    "status": "done"
+  },
+  "s25-47": {
+    "status": "done",
+    "note": "foreign keys with on delete rules on every relation"
+  },
+  "s25-48": {
+    "status": "done",
+    "note": "unique indexes on org slug, branch code, user email/phone, customer phone, coupon code"
+  },
+  "s25-49": {
+    "status": "done",
+    "note": "indexes on the hot paths: order status/date, payments by order, audit log time, reservations by slot"
+  },
+  "s25-50": {
+    "status": "partial",
+    "note": "order create + pay run inside a single SQL transaction; more flows get explicit transactions as they land"
+  },
+  "s25-51": {
+    "status": "partial",
+    "note": "check constraints and API-level validation today; zod schemas in Phase 2"
+  },
+  "s25-52": {
+    "status": "done",
+    "note": "created_at/updated_at everywhere, updated_at maintained by trigger"
+  },
+  "s25-53": {
+    "status": "done",
+    "note": "deleted_at on orgs, branches, users, customers, inventory items, menu items, orders"
+  },
+  "s25-54": {
+    "status": "done",
+    "note": "scripts/db-migrate.mjs applies idempotent SQL files in order"
+  },
+  "s25-55": {
+    "status": "done",
+    "note": "db-init.mjs seeds menu, tables, staff, 90 demo orders; schema-v2 seeds org, branch, roles, permissions"
+  },
+  "s26-1": {
+    "status": "done"
+  },
+  "s26-2": {
+    "status": "done"
+  },
+  "s26-3": {
+    "status": "done"
+  },
+  "s26-4": {
+    "status": "done"
+  },
+  "s26-10": {
+    "status": "done"
+  },
+  "s26-14": {
+    "status": "done"
+  },
+  "s26-16": {
+    "status": "done"
+  },
+  "s26-19": {
+    "status": "done"
+  },
+  "s26-11": {
+    "status": "done",
+    "note": "Node 22 serverless function"
+  },
+  "s26-12": {
+    "status": "deferred",
+    "note": "deviation: Express is replaced by a single Vercel function with a small router, because the deploy target is serverless and Netlify's function runtime is out of credits on her account. Documented in README."
+  },
+  "s26-15": {
+    "status": "deferred",
+    "note": "deviation: Socket.IO is replaced by polling plus the planned SSE endpoint in Phase 6; serverless functions cannot hold a Socket.IO server"
+  },
+  "s26-17": {
+    "status": "deferred",
+    "note": "deviation: Prisma is replaced by direct parameterised SQL through @neondatabase/serverless; schema is hand-written in db/ and applied by scripts/db-migrate.mjs"
+  },
+  "s26-20": {
+    "status": "partial",
+    "note": "signed bearer tokens with expiry; refresh rotation in Phase 2"
+  },
+  "s26-21": {
+    "status": "partial",
+    "note": "role column checked per route; full RBAC tables exist, enforcement in Phase 2"
+  },
+  "s26-18": {
+    "status": "not-started",
+    "note": "Redis not provisioned; Phase 6 or later if caching is needed"
+  },
+  "s26-30": {
+    "status": "deferred",
+    "note": "no Docker: Vercel builds from the repo; a Dockerfile adds nothing to this deploy target"
+  }
+}

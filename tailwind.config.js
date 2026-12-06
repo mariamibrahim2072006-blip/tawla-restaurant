@@ -1,28 +1,41 @@
 /** @type {import('tailwindcss').Config} */
+// Palette from the client's brand spec (section 1):
+// burgundy #581C27 · warm cream #F8F3EA · charcoal #201C1A · muted gold #C6A36A · beige #E8DCCB
+// The scales below are CSS variables so light and dark themes share one set of
+// component classes: see src/index.css for the two variable blocks.
+const v = (name) => `rgb(var(${name}) / <alpha-value>)`;
+
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
     extend: {
       fontFamily: {
         sans: ['Cairo', 'system-ui', 'sans-serif'],
+        display: ['Amiri', 'Cairo', 'serif'],
       },
       colors: {
         ink: {
-          50: '#f7f7f8', 100: '#eeeef1', 200: '#d9d9e0', 300: '#b9b9c6',
-          400: '#8d8da1', 500: '#6b6b80', 600: '#545467', 700: '#3f3f4e',
-          800: '#26262f', 900: '#17171d', 950: '#0d0d11',
+          50: v('--ink-50'), 100: v('--ink-100'), 200: v('--ink-200'), 300: v('--ink-300'),
+          400: v('--ink-400'), 500: v('--ink-500'), 600: v('--ink-600'), 700: v('--ink-700'),
+          800: v('--ink-800'), 900: v('--ink-900'), 950: v('--ink-950'),
         },
         ember: {
-          50: '#fff8ed', 100: '#ffefd4', 200: '#ffdba8', 300: '#ffc071',
-          400: '#ff9c38', 500: '#fe7d12', 600: '#ef6108', 700: '#c64809',
-          800: '#9d390f', 900: '#7e3110',
+          50: v('--ember-50'), 100: v('--ember-100'), 200: v('--ember-200'), 300: v('--ember-300'),
+          400: v('--ember-400'), 500: v('--ember-500'), 600: v('--ember-600'), 700: v('--ember-700'),
+          800: v('--ember-800'), 900: v('--ember-900'),
         },
+        gold: {
+          100: '#F3EADB', 200: '#E7D6B8', 300: '#DCC194', 400: '#C6A36A', 500: '#B08D53', 600: '#93743F',
+        },
+        surface: v('--surface'),
+        bg: v('--bg'),
         sage: { 400: '#4fbf8b', 500: '#34a974', 600: '#268a5d' },
       },
       boxShadow: {
-        card: '0 1px 2px rgba(23,23,29,.04), 0 8px 24px -12px rgba(23,23,29,.18)',
-        pop: '0 20px 60px -20px rgba(23,23,29,.35)',
+        card: '0 1px 2px rgba(32,28,26,.05), 0 10px 30px -18px rgba(32,28,26,.28)',
+        pop: '0 24px 70px -24px rgba(32,28,26,.45)',
       },
+      borderRadius: { xl: '0.875rem', '2xl': '1.125rem' },
     },
   },
   plugins: [],

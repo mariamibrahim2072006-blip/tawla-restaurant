@@ -21,16 +21,16 @@ export function Stat({ label, value, hint, icon, tone = 'default' }: {
   label: string; value: string; hint?: string; icon?: string; tone?: 'default' | 'good' | 'warn' | 'dark';
 }) {
   const tones: Record<string, string> = {
-    default: 'bg-white text-ink-900',
+    default: 'bg-surface text-ink-900',
     good: 'bg-emerald-50 text-emerald-900',
     warn: 'bg-amber-50 text-amber-900',
-    dark: 'bg-ink-900 text-white',
+    dark: 'bg-ember-500 text-white',
   };
   return (
     <div className={`rounded-2xl p-4 border border-ink-100/70 shadow-card ${tones[tone]}`}>
       <div className="flex items-center justify-between">
         <span className="text-xs font-semibold opacity-60">{label}</span>
-        {icon && <span className={`grid place-items-center w-8 h-8 rounded-xl ${tone === 'dark' ? 'bg-white/10' : 'bg-ink-50'}`}><Icon name={icon} className="w-4 h-4" /></span>}
+        {icon && <span className={`grid place-items-center w-8 h-8 rounded-xl ${tone === 'dark' ? 'bg-surface/10' : 'bg-ink-50'}`}><Icon name={icon} className="w-4 h-4" /></span>}
       </div>
       <div className="mt-2 text-2xl font-extrabold num">{value}</div>
       {hint && <div className="text-[11px] opacity-50 mt-1">{hint}</div>}
@@ -50,8 +50,8 @@ export function Modal({ open, onClose, title, children, wide = false }: {
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6">
       <div className="absolute inset-0 bg-ink-950/50 backdrop-blur-sm" onClick={onClose} />
-      <div className={`relative w-full ${wide ? 'sm:max-w-3xl' : 'sm:max-w-md'} bg-white rounded-t-3xl sm:rounded-3xl shadow-pop animate-pop max-h-[92vh] overflow-auto scroll-thin`}>
-        <div className="sticky top-0 bg-white/90 backdrop-blur px-5 py-4 border-b border-ink-100 flex items-center justify-between">
+      <div className={`relative w-full ${wide ? 'sm:max-w-3xl' : 'sm:max-w-md'} bg-surface rounded-t-3xl sm:rounded-3xl shadow-pop animate-pop max-h-[92vh] overflow-auto scroll-thin`}>
+        <div className="sticky top-0 bg-surface/90 backdrop-blur px-5 py-4 border-b border-ink-100 flex items-center justify-between">
           <h3 className="font-bold text-ink-900">{title}</h3>
           <button onClick={onClose} className="p-2 rounded-xl hover:bg-ink-50 text-ink-400"><Icon name="close" className="w-4 h-4" /></button>
         </div>
@@ -77,7 +77,7 @@ export function ToastHost({ children }: { children: ReactNode }) {
       {children}
       <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] flex flex-col gap-2 items-center no-print">
         {items.map((i) => (
-          <div key={i.id} className={`animate-in rounded-2xl px-4 py-2.5 text-sm font-semibold shadow-pop ${i.tone === 'ok' ? 'bg-ink-900 text-white' : 'bg-rose-600 text-white'}`}>
+          <div key={i.id} className={`animate-in rounded-2xl px-4 py-2.5 text-sm font-semibold shadow-pop ${i.tone === 'ok' ? 'bg-ink-950 text-[#F8F3EA]' : 'bg-rose-600 text-white'}`}>
             {i.text}
           </div>
         ))}

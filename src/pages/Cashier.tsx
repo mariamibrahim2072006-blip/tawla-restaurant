@@ -132,12 +132,12 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
             </div>
             <div className="flex gap-2 overflow-auto scroll-thin">
               <button onClick={() => setCat('all')}
-                className={`shrink-0 rounded-xl px-3.5 py-2.5 text-[13px] font-bold transition ${cat === 'all' ? 'bg-ink-900 text-white' : 'bg-ink-50 text-ink-600 hover:bg-ink-100'}`}>
+                className={`shrink-0 rounded-xl px-3.5 py-2.5 text-[13px] font-bold transition ${cat === 'all' ? 'bg-ember-500 text-white' : 'bg-ink-50 text-ink-600 hover:bg-ink-100'}`}>
                 الكل
               </button>
               {(data?.categories || []).map((c) => (
                 <button key={c.id} onClick={() => setCat(c.id)}
-                  className={`shrink-0 rounded-xl px-3.5 py-2.5 text-[13px] font-bold transition ${cat === c.id ? 'bg-ink-900 text-white' : 'bg-ink-50 text-ink-600 hover:bg-ink-100'}`}>
+                  className={`shrink-0 rounded-xl px-3.5 py-2.5 text-[13px] font-bold transition ${cat === c.id ? 'bg-ember-500 text-white' : 'bg-ink-50 text-ink-600 hover:bg-ink-100'}`}>
                   {c.name}
                 </button>
               ))}
@@ -150,7 +150,7 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
             const inCart = lines.find((l) => l.itemId === it.id)?.qty || 0;
             return (
               <button key={it.id} onClick={() => add(it.id)}
-                className="group relative text-right bg-white rounded-2xl border border-ink-100 shadow-card p-4 hover:border-ember-300 hover:shadow-pop transition active:scale-[.98]">
+                className="group relative text-right bg-surface rounded-2xl border border-ink-100 shadow-card p-4 hover:border-ember-300 hover:shadow-pop transition active:scale-[.98]">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="font-bold text-[14px] leading-tight truncate">{it.name}</div>
@@ -182,7 +182,7 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
         <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-ink-50 p-1 mb-3">
           {(['dine_in', 'takeaway', 'delivery'] as const).map((t) => (
             <button key={t} onClick={() => setType(t)}
-              className={`rounded-lg py-2 text-[12px] font-bold transition ${type === t ? 'bg-white shadow-sm text-ink-900' : 'text-ink-500'}`}>
+              className={`rounded-lg py-2 text-[12px] font-bold transition ${type === t ? 'bg-surface shadow-sm text-ink-900' : 'text-ink-500'}`}>
               {ORDER_TYPE[t]}
             </button>
           ))}
@@ -197,7 +197,7 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
                 return (
                   <button key={t.id} onClick={() => setTableId(t.id)} disabled={busy}
                     className={`rounded-xl py-2 text-[11px] font-bold border transition
-                      ${tableId === t.id ? 'bg-ink-900 text-white border-ink-900' : busy ? 'bg-ink-50 text-ink-300 border-ink-100' : 'bg-white text-ink-600 border-ink-200 hover:border-ink-400'}`}>
+                      ${tableId === t.id ? 'bg-ember-500 text-white border-ember-500' : busy ? 'bg-ink-50 text-ink-300 border-ink-100' : 'bg-surface text-ink-600 border-ink-200 hover:border-ink-400'}`}>
                     {t.label.replace('طاولة ', '')}
                   </button>
                 );
@@ -223,9 +223,9 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
             return (
               <div key={l.itemId} className="flex items-center gap-2.5 animate-in">
                 <div className="flex items-center gap-1 rounded-lg bg-ink-50 p-0.5">
-                  <button onClick={() => dec(l.itemId)} className="w-6 h-6 grid place-items-center rounded-md bg-white text-ink-600 hover:text-rose-500"><Icon name="minus" className="w-3 h-3" /></button>
+                  <button onClick={() => dec(l.itemId)} className="w-6 h-6 grid place-items-center rounded-md bg-surface text-ink-600 hover:text-rose-500"><Icon name="minus" className="w-3 h-3" /></button>
                   <span className="w-5 text-center text-[12px] font-extrabold num">{l.qty}</span>
-                  <button onClick={() => add(l.itemId)} className="w-6 h-6 grid place-items-center rounded-md bg-white text-ink-600 hover:text-ember-600"><Icon name="plus" className="w-3 h-3" /></button>
+                  <button onClick={() => add(l.itemId)} className="w-6 h-6 grid place-items-center rounded-md bg-surface text-ink-600 hover:text-ember-600"><Icon name="plus" className="w-3 h-3" /></button>
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="text-[13px] font-bold truncate">{it.name}</div>
@@ -275,7 +275,7 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
           {([['cash', 'كاش', 'cash'], ['card', 'بطاقة', 'card'], ['wallet', 'محفظة', 'wallet']] as const).map(([k, label, icon]) => (
             <button key={k} onClick={() => setMethod(k)}
               className={`rounded-2xl border-2 py-3 flex flex-col items-center gap-1.5 text-[12px] font-bold transition
-                ${method === k ? 'border-ember-500 bg-ember-50 text-ember-700' : 'border-ink-100 bg-white text-ink-500 hover:border-ink-200'}`}>
+                ${method === k ? 'border-ember-500 bg-ember-50 text-ember-700' : 'border-ink-100 bg-surface text-ink-500 hover:border-ink-200'}`}>
               <Icon name={icon} className="w-5 h-5" />
               {label}
             </button>

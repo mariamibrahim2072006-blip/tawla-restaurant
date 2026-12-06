@@ -101,7 +101,7 @@ export default function Orders() {
       <div className="flex items-center gap-2">
         {TABS.map((t) => (
           <button key={t.key} onClick={() => setTab(t.key)}
-            className={`rounded-xl px-4 py-2.5 text-[13px] font-bold transition ${tab === t.key ? 'bg-ink-900 text-white' : 'bg-white text-ink-600 border border-ink-100 hover:border-ink-200'}`}>
+            className={`rounded-xl px-4 py-2.5 text-[13px] font-bold transition ${tab === t.key ? 'bg-ember-500 text-white' : 'bg-surface text-ink-600 border border-ink-100 hover:border-ink-200'}`}>
             {t.label}
           </button>
         ))}

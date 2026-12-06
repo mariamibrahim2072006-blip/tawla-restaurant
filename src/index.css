@@ -2,27 +2,91 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Brand palette (spec section 1). Light is the default; [data-theme="dark"]
+   flips the same variables so every component class follows along. */
+:root {
+  --bg: 248 243 234;        /* warm cream #F8F3EA */
+  --surface: 255 255 255;
+
+  --ink-50: 250 246 239;
+  --ink-100: 241 234 223;
+  --ink-200: 232 220 203;   /* beige #E8DCCB */
+  --ink-300: 211 196 174;
+  --ink-400: 167 151 133;
+  --ink-500: 122 108 94;
+  --ink-600: 90 78 68;
+  --ink-700: 64 56 51;
+  --ink-800: 44 39 35;
+  --ink-900: 32 28 26;      /* charcoal #201C1A */
+  --ink-950: 20 17 16;
+
+  --ember-50: 247 238 240;
+  --ember-100: 239 220 224;
+  --ember-200: 219 179 187;
+  --ember-300: 196 131 143;
+  --ember-400: 156 74 88;
+  --ember-500: 88 28 39;    /* burgundy #581C27 */
+  --ember-600: 74 23 32;
+  --ember-700: 60 18 26;
+  --ember-800: 46 14 20;
+  --ember-900: 32 9 14;
+
+  --gold: 198 163 106;      /* muted gold #C6A36A */
+}
+
+[data-theme='dark'] {
+  --bg: 18 15 14;
+  --surface: 28 24 21;
+
+  --ink-50: 34 29 26;
+  --ink-100: 44 39 35;
+  --ink-200: 60 53 47;
+  --ink-300: 82 73 64;
+  --ink-400: 143 128 112;
+  --ink-500: 176 162 146;
+  --ink-600: 198 186 171;
+  --ink-700: 218 208 195;
+  --ink-800: 235 227 216;
+  --ink-900: 248 243 234;
+  --ink-950: 12 10 9;
+
+  --ember-50: 44 24 28;
+  --ember-100: 58 29 35;
+  --ember-200: 92 42 52;
+  --ember-300: 136 66 80;
+  --ember-400: 178 100 114;
+  --ember-500: 112 37 49;
+  --ember-600: 132 47 60;
+  --ember-700: 150 60 74;
+  --ember-800: 168 76 90;
+  --ember-900: 190 96 110;
+}
+
 @layer base {
   html { -webkit-font-smoothing: antialiased; }
   body {
-    @apply bg-[#f6f4f0] text-ink-900 font-sans;
+    @apply bg-bg text-ink-900 font-sans;
     font-feature-settings: "ss01";
+    transition: background-color .25s ease, color .25s ease;
   }
+  h1, h2, .display { @apply font-display; letter-spacing: 0; }
   * { -webkit-tap-highlight-color: transparent; }
-  ::selection { background: #ffdba8; }
+  ::selection { background: rgb(var(--gold) / .35); }
 }
 
 @layer components {
-  .card { @apply bg-white rounded-2xl shadow-card border border-ink-100/70; }
+  .card { @apply bg-surface rounded-2xl shadow-card border border-ink-100/70; }
   .btn { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition active:scale-[.98] disabled:opacity-40 disabled:pointer-events-none; }
-  .btn-primary { @apply btn bg-ember-500 text-white hover:bg-ember-600 shadow-[0_6px_18px_-6px_rgba(254,125,18,.7)]; }
-  .btn-dark { @apply btn bg-ink-900 text-white hover:bg-ink-800; }
+  .btn-primary { @apply btn bg-ember-500 text-white hover:bg-ember-600 shadow-[0_10px_24px_-12px_rgba(88,28,39,.85)]; }
+  .btn-gold { @apply btn bg-gold-400 text-ember-900 hover:bg-gold-500; }
+  .btn-dark { @apply btn bg-ink-900 text-bg hover:bg-ink-800; }
   .btn-ghost { @apply btn bg-ink-50 text-ink-700 hover:bg-ink-100; }
-  .btn-outline { @apply btn border border-ink-200 bg-white text-ink-700 hover:border-ink-300; }
-  .field { @apply w-full rounded-xl border border-ink-200 bg-white px-3.5 py-2.5 text-sm outline-none transition focus:border-ember-400 focus:ring-4 focus:ring-ember-100; }
+  .btn-outline { @apply btn border border-ink-200 bg-surface text-ink-700 hover:border-gold-400; }
+  .field { @apply w-full rounded-xl border border-ink-200 bg-surface px-3.5 py-2.5 text-sm outline-none transition focus:border-gold-400 focus:ring-4 focus:ring-gold-400/20; }
   .label { @apply block text-xs font-semibold text-ink-500 mb-1.5; }
   .chip { @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold; }
   .num { font-variant-numeric: tabular-nums; }
+  .rule-gold { height: 1px; background: linear-gradient(90deg, rgb(var(--gold)), transparent); }
 }
 
 @keyframes slide-up { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
@@ -32,7 +96,7 @@
 
 /* thin scrollbars */
 .scroll-thin::-webkit-scrollbar { width: 8px; height: 8px; }
-.scroll-thin::-webkit-scrollbar-thumb { background: #d9d9e0; border-radius: 99px; }
+.scroll-thin::-webkit-scrollbar-thumb { background: rgb(var(--ink-300)); border-radius: 99px; }
 .scroll-thin::-webkit-scrollbar-track { background: transparent; }
 
 @media print {

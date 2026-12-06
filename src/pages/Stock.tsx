@@ -74,7 +74,7 @@ export default function Stock() {
           </div>
           <div className="flex flex-wrap gap-2">
             {low.map((i) => (
-              <span key={i.id} className="rounded-xl bg-white border border-rose-200 px-3 py-1.5 text-[12px] font-bold text-rose-700">
+              <span key={i.id} className="rounded-xl bg-surface border border-rose-200 px-3 py-1.5 text-[12px] font-bold text-rose-700">
                 {i.name}: {EGP(i.qty)} {i.unit} <span className="text-rose-400 font-semibold">(الحد {EGP(i.low_threshold)})</span>
               </span>
             ))}
