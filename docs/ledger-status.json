@@ -1044,7 +1044,32 @@
   },
   "s13-13": {
     "status": "done",
-    "note": "Attendance log for any day, picked with a date field: employee, clock in, clock out and hours worked (GET /api/hr/attendance?date=).",
+    "note": "Attendance reports: the day log (clock in, out, breaks, lateness, overtime, hours) for any date, plus a per-employee summary over the last 7 or 30 days with days present, late days, late minutes, absent days, overtime and hours worked (GET /api/hr/attendance and /api/hr/attendance/summary?days=).",
+    "phase": 8
+  },
+  "s13-12": {
+    "status": "done",
+    "note": "Breaks on the attendance row: بدء الاستراحة and إنهاء الاستراحة buttons on the open shift (POST /api/hr/attendance/:id/break). Each break is a row in attendance_breaks with start, end and minutes; the total is stored on the attendance row and subtracted from hours worked. An open break closes itself at clock-out.",
+    "phase": 8
+  },
+  "s13-14": {
+    "status": "done",
+    "note": "Lateness measured against the shift the employee is scheduled for that day: at clock-in the server compares the time to employee_shifts.starts_at, subtracts the grace period from hr_settings (10 minutes by default) and stores minutes_late. A late row gets a متأخر chip with its minutes, and the day summary adds up late minutes.",
+    "phase": 8
+  },
+  "s13-15": {
+    "status": "done",
+    "note": "Absence: the attendance screen lists everyone scheduled today with no record, and سجّل غياب writes an absence row (POST /api/hr/attendance/absent) that carries the day but no clock-in. Absences count in the day summary and in the per-employee period summary.",
+    "phase": 8
+  },
+  "s13-16": {
+    "status": "done",
+    "note": "Overtime: at clock-out the server measures the time past the scheduled shift end, subtracts the overtime grace (10 minutes by default), stores overtime_minutes and shows it on the row as +N د إضافي and in the summaries.",
+    "phase": 8
+  },
+  "s13-26": {
+    "status": "done",
+    "note": "Overtime is recorded per attendance row in minutes (overtime_minutes) and totalled per employee over the chosen period in the attendance summary, so it is ready to feed payroll.",
     "phase": 8
   }
 }

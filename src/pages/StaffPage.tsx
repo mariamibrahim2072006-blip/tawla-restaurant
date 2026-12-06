@@ -12,7 +12,15 @@ type Employee = {
   emergency_name: string | null; emergency_phone: string | null; notes: string | null; national_id: string | null;
   address: string | null; user_id: number | null;
 };
-type Att = { id: number; employee: string | null; position: string | null; check_in: string; check_out: string | null; hours: string | null };
+type Att = {
+  id: number; employee: string | null; position: string | null; check_in: string | null; check_out: string | null;
+  hours: string | null; day_status: string; minutes_late: number; overtime_minutes: number; break_minutes: number;
+  breaks_count: number; open_break_id: number | null; open_break_at: string | null; work_date: string | null;
+};
+type AttSummary = { present: number; late: number; absent: number; late_minutes: number; overtime_minutes: number; break_minutes: number };
+type Absent = { employee_id: number; employee: string | null; position: string | null; shift_name: string | null; starts_at: string | null };
+type PeriodRow = { employee_id: number; employee: string | null; position: string | null; days_present: number; late_days: number;
+  late_minutes: number; absent_days: number; overtime_minutes: number; break_minutes: number; hours: string | null };
 type Doc = { id: number; title: string; kind: string | null; reference: string | null; issued_on: string | null; expires_on: string | null };
 
 const EMP_STATUS: Record<string, { label: string; cls: string }> = {
@@ -36,6 +44,10 @@ export default function StaffPage() {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [branches, setBranches] = useState<{ id: number; name: string }[]>([]);
   const [attendance, setAttendance] = useState<Att[]>([]);
+  const [attSummary, setAttSummary] = useState<AttSummary | null>(null);
+  const [absent, setAbsent] = useState<Absent[]>([]);
+  const [period, setPeriod] = useState<PeriodRow[]>([]);
+  const [periodDays, setPeriodDays] = useState(7);
   const [attDate, setAttDate] = useState('');
   const [empOpen, setEmpOpen] = useState(false);
   const [empEdit, setEmpEdit] = useState<Employee | null>(null);
@@ -56,11 +68,19 @@ export default function StaffPage() {
   }, []);
   const loadAttendance = useCallback(async (date = '') => {
     try {
-      const res = await api<{ attendance: Att[] }>(`/hr/attendance${date ? `?date=${date}` : ''}`);
+      const res = await api<{ attendance: Att[]; summary: AttSummary; absent: Absent[] }>(`/hr/attendance${date ? `?date=${date}` : ''}`);
       setAttendance(res.attendance);
+      setAttSummary(res.summary);
+      setAbsent(res.absent || []);
     } catch {}
   }, []);
-  useEffect(() => { loadHr(); loadAttendance(); }, [loadHr, loadAttendance]);
+  const loadPeriod = useCallback(async (days = 7) => {
+    try {
+      const res = await api<{ rows: PeriodRow[] }>(`/hr/attendance/summary?days=${days}`);
+      setPeriod(res.rows);
+    } catch {}
+  }, []);
+  useEffect(() => { loadHr(); loadAttendance(); loadPeriod(); }, [loadHr, loadAttendance, loadPeriod]);
 
   const saveEmployee = async () => {
     if (ef.full_name.trim().length < 2) return push('اسم الموظف مطلوب', 'err');
@@ -99,6 +119,28 @@ export default function StaffPage() {
       push(dir === 'in' ? 'تم تسجيل الحضور' : 'تم تسجيل الانصراف');
       await loadHr();
       await loadAttendance(attDate);
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const toggleBreak = async (a: Att) => {
+    try {
+      await api(`/hr/attendance/${a.id}/break`, { method: 'POST', body: { action: a.open_break_id ? 'end' : 'start' } });
+      push(a.open_break_id ? 'انتهت الاستراحة' : 'بدأت الاستراحة');
+      await loadAttendance(attDate);
+      await loadPeriod(periodDays);
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const markAbsent = async (employeeId: number) => {
+    try {
+      await api('/hr/attendance/absent', { method: 'POST', body: { employee_id: employeeId, date: attDate || undefined } });
+      push('تم تسجيل الغياب');
+      await loadAttendance(attDate);
+      await loadPeriod(periodDays);
     } catch (e: any) {
       push(e.message, 'err');
     }
@@ -239,21 +281,106 @@ export default function StaffPage() {
       </Card>
 
       <Card className="p-5 lg:col-span-2">
-        <SectionTitle title="الحضور والانصراف" sub="سجل اليوم، مع عدد الساعات"
+        <SectionTitle title="الحضور والانصراف" sub="سجل اليوم، مع عدد الساعات والتأخير والإضافي"
           action={<input type="date" className="field !py-1.5 !px-2 !w-auto text-[12px]" value={attDate}
             onChange={(e) => { setAttDate(e.target.value); loadAttendance(e.target.value); }} />} />
+        {attSummary && (
+          <div className="flex flex-wrap gap-2 mb-3 text-[11px] font-bold">
+            <span className="rounded-lg px-2.5 py-1 bg-emerald-50 text-emerald-700">حاضر {attSummary.present}</span>
+            <span className="rounded-lg px-2.5 py-1 bg-amber-50 text-amber-700">متأخر {attSummary.late}</span>
+            <span className="rounded-lg px-2.5 py-1 bg-rose-50 text-rose-600">غائب {attSummary.absent}</span>
+            <span className="rounded-lg px-2.5 py-1 bg-cream-100 text-ink-600">تأخير {attSummary.late_minutes} د</span>
+            <span className="rounded-lg px-2.5 py-1 bg-cream-100 text-ink-600">إضافي {attSummary.overtime_minutes} د</span>
+            <span className="rounded-lg px-2.5 py-1 bg-cream-100 text-ink-600">استراحات {attSummary.break_minutes} د</span>
+          </div>
+        )}
         {attendance.length === 0 ? (
           <p className="py-6 text-center text-[12px] text-ink-400">لا توجد سجلات حضور لهذا اليوم</p>
         ) : (
           <div className="divide-y divide-ink-50">
             {attendance.map((a) => (
-              <div key={a.id} className="py-2.5 flex items-center gap-3 text-[12px]">
-                <span className="font-bold flex-1">{a.employee || '—'} <span className="text-ink-400 font-normal">{a.position || ''}</span></span>
-                <span className="num text-ink-500">{new Date(a.check_in).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</span>
-                <span className="num text-ink-400">{a.check_out ? new Date(a.check_out).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : 'لم يسجل انصراف'}</span>
+              <div key={a.id} className="py-2.5 flex flex-wrap items-center gap-2 text-[12px]">
+                <span className="font-bold flex-1 min-w-[9rem]">{a.employee || '—'} <span className="text-ink-400 font-normal">{a.position || ''}</span></span>
+                {a.day_status === 'absent' ? (
+                  <span className="rounded-lg px-2 py-0.5 text-[10px] font-bold bg-rose-100 text-rose-600">غائب</span>
+                ) : a.day_status === 'late' ? (
+                  <span className="rounded-lg px-2 py-0.5 text-[10px] font-bold bg-amber-100 text-amber-700">متأخر {a.minutes_late} د</span>
+                ) : (
+                  <span className="rounded-lg px-2 py-0.5 text-[10px] font-bold bg-emerald-100 text-emerald-700">حاضر</span>
+                )}
+                {a.check_in && <span className="num text-ink-500">{new Date(a.check_in).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</span>}
+                <span className="num text-ink-400">{a.check_out ? new Date(a.check_out).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : a.check_in ? 'لم يسجل انصراف' : '—'}</span>
+                {a.check_in && !a.check_out && (
+                  <button onClick={() => toggleBreak(a)}
+                    className={`text-[10px] font-bold rounded-lg px-2 py-1 ${a.open_break_id ? 'bg-amber-100 text-amber-700' : 'bg-cream-100 text-ink-600'}`}>
+                    {a.open_break_id ? 'إنهاء الاستراحة' : 'استراحة'}
+                  </button>
+                )}
+                {a.break_minutes > 0 && <span className="num text-[10px] text-ink-400">استراحة {a.break_minutes} د</span>}
                 <span className="num font-bold w-16 text-left">{a.hours ? `${a.hours} س` : '—'}</span>
+                {a.overtime_minutes > 0 && <span className="num text-[10px] font-bold text-emerald-700">+{a.overtime_minutes} د إضافي</span>}
               </div>
             ))}
+          </div>
+        )}
+      </Card>
+
+      <Card className="p-5">
+        <SectionTitle title="الغياب" sub={attDate ? `المجدولون بدون حضور في ${attDate}` : 'المجدولون اليوم بدون تسجيل حضور'} />
+        {absent.length === 0 ? (
+          <p className="py-4 text-center text-[12px] text-ink-400">كل من عليه شيفت سجّل حضوره</p>
+        ) : (
+          <div className="divide-y divide-ink-50">
+            {absent.map((x) => (
+              <div key={x.employee_id} className="py-2 flex items-center gap-2 text-[12px]">
+                <span className="font-bold flex-1">{x.employee || '—'} <span className="text-ink-400 font-normal">{x.shift_name || ''}</span></span>
+                <button onClick={() => markAbsent(x.employee_id)}
+                  className="text-[10px] font-bold rounded-lg px-2 py-1 bg-rose-50 text-rose-600">سجّل غياب</button>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      <Card className="p-5 lg:col-span-2">
+        <SectionTitle title="ملخص الحضور" sub="حضور، تأخير، غياب وإضافي لكل موظف"
+          action={
+            <select className="field !py-1.5 !px-2 !w-auto text-[12px]" value={periodDays}
+              onChange={(e) => { const d = Number(e.target.value); setPeriodDays(d); loadPeriod(d); }}>
+              <option value={7}>آخر ٧ أيام</option>
+              <option value={30}>آخر ٣٠ يوم</option>
+            </select>
+          } />
+        {period.length === 0 ? (
+          <p className="py-6 text-center text-[12px] text-ink-400">لا توجد سجلات في هذه الفترة</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-[12px]">
+              <thead>
+                <tr className="text-ink-400 text-[11px]">
+                  <th className="text-right font-bold py-1.5">الموظف</th>
+                  <th className="text-center font-bold">أيام حضور</th>
+                  <th className="text-center font-bold">أيام تأخير</th>
+                  <th className="text-center font-bold">دقائق تأخير</th>
+                  <th className="text-center font-bold">أيام غياب</th>
+                  <th className="text-center font-bold">إضافي (د)</th>
+                  <th className="text-center font-bold">ساعات العمل</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-ink-50">
+                {period.map((r) => (
+                  <tr key={r.employee_id}>
+                    <td className="py-2 font-bold">{r.employee || '—'} <span className="text-ink-400 font-normal">{r.position || ''}</span></td>
+                    <td className="text-center num">{r.days_present}</td>
+                    <td className="text-center num text-amber-700">{r.late_days}</td>
+                    <td className="text-center num text-amber-700">{r.late_minutes}</td>
+                    <td className="text-center num text-rose-600">{r.absent_days}</td>
+                    <td className="text-center num text-emerald-700">{r.overtime_minutes}</td>
+                    <td className="text-center num font-bold">{r.hours || 0}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </Card>

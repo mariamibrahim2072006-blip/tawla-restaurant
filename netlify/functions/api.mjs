@@ -60,6 +60,12 @@ function permissionFor(path, method) {
   if (path === '/staff' || path.startsWith('/staff/')) {
     return method === 'GET' ? 'staff.read' : 'staff.write';
   }
+  // Clocking yourself in or out and taking a break is open to any signed-in person;
+  // the handler limits it to their own employee record. Managing other people's
+  // attendance still needs staff.write.
+  if (/^\/hr\/attendance\/(clock-in|clock-out|absent)$/.test(path) || /^\/hr\/attendance\/\d+\/break$/.test(path)) {
+    return 'hr.self';
+  }
   // HR records, documents and attendance sit with the staff permission pair.
   if (path.startsWith('/hr')) return method === 'GET' ? 'staff.read' : 'staff.write';
   if (path === '/settings') return method === 'GET' ? 'settings.read' : 'settings.write';
@@ -180,6 +186,22 @@ async function userIdOf(auth) {
   if (!auth) return null;
   const [u] = await db()`select id from users where name = ${auth.name} and deleted_at is null order by id limit 1`;
   return u ? Number(u.id) : null;
+}
+
+// The employee record behind the signed-in login, so a cashier or cook can clock
+// themselves in without staff.write.
+async function myEmployeeId(auth) {
+  if (!auth) return null;
+  const [e] = await db()`select e.id from employees e
+    join users u on u.id = e.user_id
+    where u.name = ${auth.name} and e.deleted_at is null order by e.id limit 1`;
+  return e ? Number(e.id) : null;
+}
+
+// Grace periods for lateness and overtime, in one row.
+async function hrSettings() {
+  const [s] = await db()`select grace_minutes, overtime_grace_minutes from hr_settings where id = 1`;
+  return s || { grace_minutes: 10, overtime_grace_minutes: 10 };
 }
 
 // Stock lives per branch. ingredients.qty stays the org total and is recomputed
@@ -460,7 +482,7 @@ export default async function handler(req) {
 
   // Server-side authorization: the role in the signed token decides, never the UI.
   const needed = permissionFor(path, method);
-  if (!can(auth.role, needed)) {
+  if (!can(auth.role, needed) && needed !== 'hr.self') {
     await audit(req, 'authz.denied', { actor: auth.id, entity: path, entityId: auth.id, meta: { permission: needed, role: auth.role, method } });
     return json({ error: 'غير مصرح لك بهذا الإجراء', code: 'forbidden', permission: needed }, 403);
   }
@@ -1622,34 +1644,157 @@ export default async function handler(req) {
       const day = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
       const rows = await db()`select a.*, coalesce(e.full_name, u.name) as employee, e.position,
           case when a.check_out is null then null
-               else round(extract(epoch from (a.check_out - a.check_in)) / 3600.0, 2) end as hours
+               else greatest(0, round(extract(epoch from (a.check_out - a.check_in)) / 3600.0 - coalesce(a.break_minutes, 0) / 60.0, 2)) end as hours,
+          (select count(*)::int from attendance_breaks b where b.attendance_id = a.id) as breaks_count,
+          (select b.id from attendance_breaks b where b.attendance_id = a.id and b.ended_at is null order by b.id desc limit 1) as open_break_id,
+          (select b.started_at from attendance_breaks b where b.attendance_id = a.id and b.ended_at is null order by b.id desc limit 1) as open_break_at
         from attendance a
         left join employees e on e.id = a.employee_id
         left join users u on u.id = e.user_id
-        where (a.check_in at time zone ${TZ})::date = coalesce(${day}::date, (now() at time zone ${TZ})::date)
-        order by a.check_in desc`;
-      return json({ attendance: rows });
+        where a.work_date = coalesce(${day}::date, (now() at time zone ${TZ})::date)
+        order by a.check_in desc nulls last, a.id desc`;
+      const [summary] = await db()`select
+          count(*) filter (where day_status in ('present', 'late'))::int as present,
+          count(*) filter (where day_status = 'late')::int as late,
+          count(*) filter (where day_status = 'absent')::int as absent,
+          coalesce(sum(minutes_late), 0)::int as late_minutes,
+          coalesce(sum(overtime_minutes), 0)::int as overtime_minutes,
+          coalesce(sum(break_minutes), 0)::int as break_minutes
+        from attendance where work_date = coalesce(${day}::date, (now() at time zone ${TZ})::date)`;
+      const absent = await db()`select e.id as employee_id, coalesce(e.full_name, u.name) as employee, e.position,
+          es.starts_at, es.ends_at, s.name as shift_name
+        from employee_shifts es
+        join employees e on e.id = es.employee_id
+        left join users u on u.id = e.user_id
+        left join shifts s on s.id = es.shift_id
+        where es.work_date = coalesce(${day}::date, (now() at time zone ${TZ})::date)
+          and e.deleted_at is null
+          and not exists (select 1 from attendance a where a.employee_id = e.id
+            and a.work_date = coalesce(${day}::date, (now() at time zone ${TZ})::date))
+        order by coalesce(e.full_name, u.name)`;
+      return json({ attendance: rows, summary, absent, settings: await hrSettings() });
+    }
+
+    if (path === '/hr/attendance/summary' && method === 'GET') {
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('to') || '') ? url.searchParams.get('to') : null;
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('from') || '') ? url.searchParams.get('from') : null;
+      const days = Math.min(365, Math.max(1, num(url.searchParams.get('days'), 7)));
+      const [w] = await db()`select coalesce(${from}::date, (now() at time zone ${TZ})::date - ${days - 1}::int) as d1,
+          coalesce(${to}::date, (now() at time zone ${TZ})::date) as d2`;
+      const rows = await db()`select e.id as employee_id, coalesce(e.full_name, u.name) as employee, e.position,
+          count(*) filter (where a.day_status in ('present', 'late'))::int as days_present,
+          count(*) filter (where a.day_status = 'late')::int as late_days,
+          coalesce(sum(a.minutes_late), 0)::int as late_minutes,
+          count(*) filter (where a.day_status = 'absent')::int as absent_days,
+          coalesce(sum(a.overtime_minutes), 0)::int as overtime_minutes,
+          coalesce(sum(a.break_minutes), 0)::int as break_minutes,
+          round(greatest(0, coalesce(sum(case when a.check_out is null then 0
+            else extract(epoch from (a.check_out - a.check_in)) / 3600.0 - coalesce(a.break_minutes, 0) / 60.0 end), 0)), 2) as hours
+        from attendance a
+        left join employees e on e.id = a.employee_id
+        left join users u on u.id = e.user_id
+        where a.work_date between ${w.d1}::date and ${w.d2}::date
+        group by e.id, u.name, e.position
+        order by hours desc, employee`;
+      return json({ rows, from: w.d1, to: w.d2 });
+    }
+
+    if (path === '/hr/attendance/absent' && method === 'POST') {
+      const employeeId = num(body.employee_id);
+      if (!employeeId) return json({ error: 'اختر الموظف' }, 400);
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || '')) ? String(body.date) : null;
+      const [day] = await db()`select coalesce(${date}::date, (now() at time zone ${TZ})::date) as d`;
+      const [exists] = await db()`select id from attendance where employee_id = ${employeeId} and work_date = ${day.d}::date`;
+      if (exists) return json({ error: 'يوجد سجل لهذا الموظف في هذا اليوم' }, 400);
+      const [row] = await db()`insert into attendance (employee_id, work_date, method, day_status, note)
+        values (${employeeId}, ${day.d}::date, 'manual', 'absent', ${body.note || null}) returning *`;
+      await audit(req, 'hr.attendance.absent', { actor: auth.id, entity: 'employee', entityId: employeeId });
+      return json({ attendance: row }, 201);
+    }
+
+    const hrBreak = path.match(/^\/hr\/attendance\/(\d+)\/break$/);
+    if (hrBreak && method === 'POST') {
+      const attendanceId = Number(hrBreak[1]);
+      const [row] = await db()`select * from attendance where id = ${attendanceId}`;
+      if (!row) return json({ error: 'سجل الحضور غير موجود' }, 404);
+      if (!can(auth.role, 'staff.write')) {
+        const mine = await myEmployeeId(auth);
+        if (!mine || mine !== Number(row.employee_id)) return json({ error: 'لا يمكنك تسجيل استراحة لموظف آخر' }, 403);
+      }
+      if (row.check_out) return json({ error: 'السجل مغلق بانصراف' }, 400);
+      if (body.action === 'end') {
+        const [open] = await db()`select id from attendance_breaks
+          where attendance_id = ${attendanceId} and ended_at is null order by id desc limit 1`;
+        if (!open) return json({ error: 'لا توجد استراحة مفتوحة' }, 400);
+        await db()`update attendance_breaks set ended_at = now(),
+            minutes = greatest(1, floor(extract(epoch from (now() - started_at)) / 60)::int)
+          where id = ${open.id}`;
+        const [tot] = await db()`select coalesce(sum(minutes), 0)::int as m from attendance_breaks where attendance_id = ${attendanceId}`;
+        const [a] = await db()`update attendance set break_minutes = ${tot.m} where id = ${attendanceId} returning *`;
+        return json({ attendance: a });
+      }
+      const [open] = await db()`select id from attendance_breaks
+        where attendance_id = ${attendanceId} and ended_at is null limit 1`;
+      if (open) return json({ error: 'هناك استراحة مفتوحة بالفعل' }, 400);
+      const [b] = await db()`insert into attendance_breaks (attendance_id, employee_id, reason)
+        values (${attendanceId}, ${row.employee_id}, ${body.reason || null}) returning *`;
+      await audit(req, 'hr.attendance.break', { actor: auth.id, entity: 'employee', entityId: row.employee_id });
+      return json({ break: b }, 201);
     }
 
     if (path === '/hr/attendance/clock-in' && method === 'POST') {
-      const employeeId = num(body.employee_id);
+      let employeeId = num(body.employee_id);
+      if (!can(auth.role, 'staff.write')) {
+        const mine = await myEmployeeId(auth);
+        if (!mine) return json({ error: 'لا يوجد سجل موظف مرتبط بحسابك' }, 400);
+        employeeId = mine;
+      }
       if (!employeeId) return json({ error: 'اختر الموظف' }, 400);
       const [emp] = await db()`select id, status from employees where id = ${employeeId} and deleted_at is null`;
       if (!emp) return json({ error: 'الموظف غير موجود' }, 404);
       if (emp.status === 'terminated') return json({ error: 'الموظف منتهي الخدمة' }, 400);
       const [open] = await db()`select id from attendance where employee_id = ${employeeId} and check_out is null order by id desc limit 1`;
       if (open) return json({ error: 'مسجل حضور بالفعل، سجّل الانصراف أولاً' }, 400);
-      const [row] = await db()`insert into attendance (employee_id, check_in, method) values (${employeeId}, now(), 'manual') returning *`;
-      await audit(req, 'hr.attendance.in', { actor: auth.id, entity: 'employee', entityId: employeeId });
-      return json({ attendance: row }, 201);
+      const [today] = await db()`select id from attendance
+        where employee_id = ${employeeId} and work_date = (now() at time zone ${TZ})::date
+          and day_status in ('present', 'late') limit 1`;
+      if (today) return json({ error: 'لهذا الموظف سجل حضور اليوم بالفعل' }, 400);
+      const settings = await hrSettings();
+      const [shift] = await db()`select starts_at, ends_at,
+          greatest(0, floor(extract(epoch from (now() - starts_at)) / 60)::int - ${settings.grace_minutes}) as late_minutes
+        from employee_shifts
+        where employee_id = ${employeeId} and work_date = (now() at time zone ${TZ})::date
+        order by id desc limit 1`;
+      const late = shift ? num(shift.late_minutes) : 0;
+      const [row] = await db()`insert into attendance (employee_id, work_date, check_in, method, minutes_late, day_status, scheduled_start, scheduled_end)
+        values (${employeeId}, (now() at time zone ${TZ})::date, now(), 'manual', ${late},
+                ${late > 0 ? 'late' : 'present'}, ${shift ? shift.starts_at : null}, ${shift ? shift.ends_at : null})
+        returning *`;
+      await audit(req, 'hr.attendance.in', { actor: auth.id, entity: 'employee', entityId: employeeId, meta: { late } });
+      return json({ attendance: row, late_minutes: late }, 201);
     }
 
     if (path === '/hr/attendance/clock-out' && method === 'POST') {
-      const employeeId = num(body.employee_id);
+      let employeeId = num(body.employee_id);
+      if (!can(auth.role, 'staff.write')) {
+        const mine = await myEmployeeId(auth);
+        if (!mine) return json({ error: 'لا يوجد سجل موظف مرتبط بحسابك' }, 400);
+        employeeId = mine;
+      }
       if (!employeeId) return json({ error: 'اختر الموظف' }, 400);
       const [open] = await db()`select id from attendance where employee_id = ${employeeId} and check_out is null order by id desc limit 1`;
       if (!open) return json({ error: 'لا يوجد حضور مفتوح لهذا الموظف' }, 400);
-      const [row] = await db()`update attendance set check_out = now() where id = ${open.id} returning *`;
+      // An open break ends with the shift.
+      await db()`update attendance_breaks set ended_at = now(),
+          minutes = greatest(1, floor(extract(epoch from (now() - started_at)) / 60)::int)
+        where attendance_id = ${open.id} and ended_at is null`;
+      const [tot] = await db()`select coalesce(sum(minutes), 0)::int as m from attendance_breaks where attendance_id = ${open.id}`;
+      const settings = await hrSettings();
+      const [row] = await db()`update attendance set check_out = now(),
+          break_minutes = ${tot.m},
+          overtime_minutes = case when scheduled_end is null then 0
+            else greatest(0, floor(extract(epoch from (now() - scheduled_end)) / 60)::int - ${settings.overtime_grace_minutes}) end
+        where id = ${open.id} returning *`;
       await audit(req, 'hr.attendance.out', { actor: auth.id, entity: 'employee', entityId: employeeId });
       return json({ attendance: row });
     }

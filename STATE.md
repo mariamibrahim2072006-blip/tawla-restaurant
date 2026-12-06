@@ -174,11 +174,32 @@ Slice A is live and verified on the staff screen under الموارد البشر
 - New routes are mapped in `permissionFor()`: `/hr*` reads need `staff.read`, writes need
   `staff.write`.
 
-Still to build in phase 8: break tracking, late arrival and absence flags, overtime,
-shift planning and assignments, shift swapping, leave requests, holidays, payroll
-calculation with bonuses and deductions, payslips, payroll reports, evaluations,
-productivity metrics, staff tasks and activity logs. Employment status is recorded but
-does not yet block a suspended or terminated person from logging in.
+Slice B adds attendance depth, live and verified:
+
+- Breaks: start and end on the open shift, stored per break in `attendance_breaks`, totalled
+  on the row and subtracted from hours worked; an open break closes at clock-out.
+- Lateness: at clock-in the server compares the time with the employee's `employee_shifts`
+  row for the day, subtracts the grace period from `hr_settings` (10 minutes) and stores
+  `minutes_late`; the row shows a متأخر chip.
+- Absence: the screen lists everyone scheduled today with no record and سجّل غياب writes an
+  absence row with no clock-in.
+- Overtime: measured at clock-out past the scheduled end, minus the overtime grace, stored
+  in `overtime_minutes` and totalled per employee.
+- Reports: the day log for any date plus a per-employee summary over 7 or 30 days (days
+  present, late days and minutes, absent days, overtime, hours).
+- `db/schema-v8b.sql` adds `work_date`, the break and overtime columns, `day_status` with a
+  check constraint, `attendance_breaks`, `hr_settings`, two seeded shifts and a week of
+  assignments for the active employees. Sample attendance rows for today were inserted to
+  show the screens; the clock-in, break, clock-out and absence paths were first exercised
+  through the API with the manager token.
+- Clocking yourself in or out is allowed for any signed-in role, limited to the employee
+  record behind that login (`hr.self`); managing other people's attendance still needs
+  `staff.write`.
+
+Still to build in phase 8: shift planning and assignments screens, shift swapping, leave
+requests, holidays, payroll calculation with bonuses and deductions, payslips, payroll
+reports, evaluations, productivity metrics, staff tasks and activity logs. Employment
+status is recorded but does not yet block a suspended or terminated person from logging in.
 
 ## Phase 6 — kitchen display
 
