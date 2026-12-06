@@ -113,6 +113,9 @@ const json = (data, status = 200) =>
   });
 
 const num = (v, d = 0) => {
+  // A missing or empty value must fall back to the stated default, not to zero:
+  // Number(null) is 0, which silently turned an absent ?limit= into "limit 0".
+  if (v === null || v === undefined || v === '') return d;
   const n = Number(v);
   return Number.isFinite(n) ? n : d;
 };
