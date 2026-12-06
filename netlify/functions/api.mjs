@@ -593,6 +593,14 @@ export default async function handler(req) {
     const supplierMatch = path.match(/^\/suppliers\/(\d+)$/);
     if (supplierMatch) {
       const id = Number(supplierMatch[1]);
+      if (method === 'GET') {
+        const [s] = await db()`select * from suppliers where id = ${id} and deleted_at is null`;
+        if (!s) return json({ error: 'المورد غير موجود' }, 404);
+        const products = await db()`select sp.*, i.name as ingredient, i.unit as ingredient_unit
+          from supplier_products sp join ingredients i on i.id = sp.ingredient_id
+          where sp.supplier_id = ${id} order by i.name`;
+        return json({ supplier: s, products });
+      }
       if (method === 'PATCH') {
         const [row] = await db()`update suppliers set
             name = coalesce(${body.name ?? null}, name),

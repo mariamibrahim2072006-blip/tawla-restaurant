@@ -82,8 +82,15 @@ Slice C — done and verified on the live site 2026-12-06 21:50:
   active staff member a users row (the token carries the staff id, the accounting tables
   reference users; without it a cook's request had no name).
 
-Not done in phase 7: the supplier product catalog has an API and a count on the supplier card
-but no screen to edit it; supplier performance is computed by the API but has no screen; stock
+Slice C, second pass — done and verified 2026-12-06 21:53:
+- Supplier catalog screen: a button on each supplier card opens the prices that supplier gives
+  per ingredient, with add/update/remove (`GET /api/suppliers/:id`, `POST /api/supplier-products`,
+  `DELETE /api/supplier-products/:id`).
+- Supplier performance on the card: deliveries, on-time ratio against the expected date, late
+  count and average lead days (`GET /api/suppliers/performance`). Verified after receiving
+  PO-1009: 1 delivery, 0.0 days average, spend 7,940.
+
+Not done in phase 7: stock
 transfers between branches; FIFO valuation (sales still deduct the average cost, not a specific
 batch); recipe versioning; expiry has no automatic alert or auto-waste job.
 

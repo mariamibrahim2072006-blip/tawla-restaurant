@@ -33,6 +33,12 @@ type RequestRow = {
   total: string; note: string | null; requested_by_name: string | null; decided_by_name: string | null;
   decision_note: string | null; purchase_order_id: number | null; items_count: number; created_at: string;
 };
+type SupplierProduct = {
+  id: number; supplier_id: number; ingredient_id: number; unit: string | null;
+  unit_cost: string; min_order: string; is_preferred: boolean;
+  ingredient: string | null; ingredient_unit: string | null;
+};
+type Perf = { id: number; orders: number; received: number; on_time: number; late: number; avg_lead_days: string | null };
 type Invoice = {
   id: number; supplier_id: number; supplier_name: string | null; po_code: string | null; number: string;
   issued_on: string; due_on: string | null; total: string; paid: string; status: string; note: string | null;
@@ -111,6 +117,10 @@ export default function Suppliers() {
 
   const [newInvoice, setNewInvoice] = useState(false);
   const [inf, setInf] = useState({ supplier_id: '', number: '', total: '', due_on: '', purchase_order_id: '' });
+  const [catalogFor, setCatalogFor] = useState<Supplier | null>(null);
+  const [catalog, setCatalog] = useState<SupplierProduct[]>([]);
+  const [cpf, setCpf] = useState({ ingredient_id: '', unit_cost: '', min_order: '' });
+  const [perf, setPerf] = useState<Record<number, Perf>>({});
   const [paying, setPaying] = useState<Invoice | null>(null);
   const [payf, setPayf] = useState({ amount: '', method: 'cash', reference: '' });
 
@@ -137,6 +147,8 @@ export default function Suppliers() {
     try {
       if (tab === 'suppliers') {
         setSuppliers((await api<{ suppliers: Supplier[] }>('/suppliers')).suppliers);
+        const rows = (await api<{ performance: Perf[] }>('/suppliers/performance')).performance;
+        setPerf(Object.fromEntries(rows.map((r) => [Number(r.id), r])));
       } else if (tab === 'purchases') {
         setPurchases((await api<{ purchases: Purchase[] }>('/purchases')).purchases);
       } else if (tab === 'requests') {
@@ -275,6 +287,51 @@ export default function Suppliers() {
       await api(`/purchases/${p.id}/delivery`, { method: 'POST', body: { delivery_status: status } });
       push(`التسليم: ${DELIVERY[status] || status}`, 'ok');
       await load();
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const openCatalog = async (s: Supplier) => {
+    setCatalogFor(s);
+    setCpf({ ingredient_id: '', unit_cost: '', min_order: '' });
+    try {
+      const res = await api<{ products: SupplierProduct[] }>(`/suppliers/${s.id}`);
+      setCatalog(res.products);
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const saveCatalogLine = async () => {
+    if (!catalogFor) return;
+    if (!Number(cpf.ingredient_id) || Number(cpf.unit_cost) <= 0) return push('اختر المادة وأدخل السعر', 'err');
+    setBusy(true);
+    try {
+      await api('/supplier-products', {
+        method: 'POST',
+        body: {
+          supplier_id: catalogFor.id, ingredient_id: Number(cpf.ingredient_id),
+          unit_cost: Number(cpf.unit_cost), min_order: Number(cpf.min_order) || 0,
+        },
+      });
+      push('تم حفظ الصنف على المورد', 'ok');
+      setCpf({ ingredient_id: '', unit_cost: '', min_order: '' });
+      const res = await api<{ products: SupplierProduct[] }>(`/suppliers/${catalogFor.id}`);
+      setCatalog(res.products);
+    } catch (e: any) {
+      push(e.message, 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteCatalogLine = async (id: number) => {
+    if (!catalogFor) return;
+    try {
+      await api(`/supplier-products/${id}`, { method: 'DELETE' });
+      const res = await api<{ products: SupplierProduct[] }>(`/suppliers/${catalogFor.id}`);
+      setCatalog(res.products);
     } catch (e: any) {
       push(e.message, 'err');
     }
@@ -434,6 +491,21 @@ export default function Suppliers() {
                 </div>
                 {Number(s.due) > 0 && (
                   <div className="mt-2 text-[11px] font-bold text-rose-600">مستحق للمورد: <span className="num">{money(s.due, currency)}</span></div>
+                )}
+                {perf[s.id] && perf[s.id].received > 0 && (
+                  <div className="mt-1 text-[11px] text-ink-500">
+                    تسليمات: <b className="num text-ink-900">{perf[s.id].received}</b>
+                    {perf[s.id].on_time + perf[s.id].late > 0 && (
+                      <> · التزام الموعد: <b className="num text-ink-900">{perf[s.id].on_time}/{perf[s.id].on_time + perf[s.id].late}</b></>
+                    )}
+                    {perf[s.id].late > 0 ? <span className="text-rose-600"> · متأخر {perf[s.id].late}</span> : null}
+                    {perf[s.id].avg_lead_days ? <span className="num"> · متوسط {perf[s.id].avg_lead_days} يوم</span> : null}
+                  </div>
+                )}
+                {canWrite && (
+                  <button className="btn-ghost !py-1.5 !px-2 text-[11px] mt-2" onClick={() => openCatalog(s)}>
+                    أصناف المورد ({s.products_count})
+                  </button>
                 )}
               </Card>
             ))}
@@ -771,6 +843,45 @@ export default function Suppliers() {
             <button className="btn-primary w-full mt-2" disabled={busy} onClick={submitReceive}>تأكيد الاستلام</button>
           </>
         )}
+      </Modal>
+
+      <Modal open={!!catalogFor} onClose={() => setCatalogFor(null)} title={`أصناف ${catalogFor?.name || ''}`} wide>
+        <p className="text-[12px] text-ink-500 mb-3">أسعار هذا المورد لكل مادة. تُستخدم في المقارنة وفي تعبئة أوامر الشراء.</p>
+        <div className="grid grid-cols-12 gap-2 items-end">
+          <div className="col-span-6">
+            <select className="field" value={cpf.ingredient_id} onChange={(e) => setCpf({ ...cpf, ingredient_id: e.target.value })}>
+              <option value="">اختر المادة</option>
+              {ingredients.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.unit})</option>)}
+            </select>
+          </div>
+          <div className="col-span-3">
+            <input className="field num" placeholder="سعر الوحدة" inputMode="decimal" value={cpf.unit_cost}
+              onChange={(e) => setCpf({ ...cpf, unit_cost: e.target.value })} />
+          </div>
+          <div className="col-span-2">
+            <input className="field num" placeholder="أقل كمية" inputMode="decimal" value={cpf.min_order}
+              onChange={(e) => setCpf({ ...cpf, min_order: e.target.value })} />
+          </div>
+          <button className="col-span-1 btn-primary !py-2 !px-0" disabled={busy} onClick={saveCatalogLine}>
+            <Icon name="plus" className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="space-y-1.5 mt-3">
+          {catalog.length === 0 ? (
+            <p className="text-[12px] text-ink-400">لا توجد أصناف مسجلة لهذا المورد.</p>
+          ) : (
+            catalog.map((c) => (
+              <div key={c.id} className="flex items-center gap-2 rounded-xl border border-ink-100 px-2.5 py-1.5">
+                <span className="text-[12px] font-bold flex-1">{c.ingredient || ingName(c.ingredient_id)}</span>
+                <span className="text-[11px] text-ink-400">أقل {Number(c.min_order)}</span>
+                <span className="text-[12px] font-extrabold num">{money(c.unit_cost, currency)}</span>
+                <button className="text-ink-400 hover:text-rose-600" onClick={() => deleteCatalogLine(c.id)}>
+                  <Icon name="trash" className="w-4 h-4" />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
       </Modal>
 
       <Modal open={newRequest} onClose={() => setNewRequest(false)} title="طلب شراء جديد" wide>

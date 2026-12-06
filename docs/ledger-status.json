@@ -926,13 +926,13 @@
     "phase": 7
   },
   "s12-4": {
-    "status": "partial",
-    "note": "Supplier products are stored (supplier_products: ingredient, unit cost, minimum order, preferred) with an API, and the supplier card counts them; there is no screen to edit the catalog yet.",
+    "status": "done",
+    "note": "Supplier catalog screen on the supplier card: lists the prices this supplier gives per ingredient and adds, updates or removes a line (GET /api/suppliers/:id, POST /api/supplier-products).",
     "phase": 7
   },
   "s12-12": {
-    "status": "partial",
-    "note": "Performance is computed from the orders (count, received, on-time, late, average lead days, spend) at GET /api/suppliers/performance; no screen shows it yet.",
+    "status": "done",
+    "note": "Supplier performance on the card: deliveries count, on-time ratio against the expected date, late count and average lead days, from GET /api/suppliers/performance.",
     "phase": 7
   }
 }
