@@ -1,6 +1,6 @@
 # STATE — where the build is right now
 
-Last updated: 2026-12-06 17:50 EET
+Last updated: 2026-12-06 18:27 EET
 
 ## Live
 
@@ -51,12 +51,25 @@ Done in Phase 1:
 - Audit log writes: `auth.login`, `auth.login.failed`, `auth.login.throttled`,
   `authz.denied` (with actor, route, permission, IP).
 
-## Next (Phase 2)
+## Next (rest of Phase 2, then Phase 3)
 
-1. Replace plain-text PINs with scrypt hashes, add lockout after failed attempts. (RBAC itself is done.)
-2. Password login for managers, sessions table, logout-everywhere, audit log writes.
-3. RBAC enforcement per route from `roles`/`permissions`.
-4. Move API handlers onto the v2 tables (`users`, `branches`, `system_settings`).
+1. Password login for managers alongside the PIN (needs `staff.email` + `password_hash`),
+   which also makes per-account lockout possible; PIN-only auth cannot attribute a failed
+   attempt to an account, which is why throttling is per IP today.
+2. `sessions` table wiring: logout everywhere, refresh rotation.
+3. Move API handlers onto the v2 tables (`users`, `branches`, `system_settings`) so role and
+   branch come from the data model rather than the v1 `staff` row.
+4. Phase 3: public site as a second Vite entry (`site.html` + `src/site/`), rewritten to
+   `/site` so the POS stays at `/`. Public menu → cart → checkout posting to the same
+   `/api/orders`, then a customer order-tracking page. Then KDS in Phase 6.
+
+## Notes for the next run
+
+- Deploy command, DB URL pattern and ledger regeneration are in "How to work on it".
+- The API refuses a request before any query runs when the role lacks the permission, so
+  every new route must be added to `permissionFor()` in `netlify/functions/api.mjs` or it
+  defaults to `settings.write` (manager only). That default is deliberate: fail closed.
+- Demo PINs: 1234 manager (أحمد سيد), 2345 cashier (منة الله حسن).
 
 ## How to work on it
 
