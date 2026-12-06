@@ -198,6 +198,90 @@ async function myEmployeeId(auth) {
   return e ? Number(e.id) : null;
 }
 
+// ---------------------------------------------------------------- payroll
+// One employee's pay for a run: base, overtime, bonuses, absence and other
+// deductions, net. Monthly salary is divided over 26 working days and 8 hours a
+// day; a daily-paid employee earns the daily rate per attended day; an hourly
+// one earns the hourly rate per worked hour.
+async function payrollLine(run, employee, att, adjustments) {
+  const salary = Number(employee.salary || 0);
+  const period = employee.salary_period || 'month';
+  const daysPresent = Number(att?.days_present || 0);
+  const daysAbsent = Number(att?.days_absent || 0);
+  const daysLeave = Number(att?.days_leave || 0);
+  const unpaidLeave = Number(att?.unpaid_leave_days || 0);
+  const hours = Number(att?.hours || 0);
+  const otMinutes = Number(att?.ot_minutes || 0);
+  const daily = period === 'month' ? salary / 26 : period === 'day' ? salary : salary * 8;
+  const hourly = period === 'month' ? salary / (26 * 8) : period === 'day' ? salary / 8 : salary;
+  const base = period === 'month' ? salary : period === 'day' ? salary * daysPresent : salary * hours;
+  const overtimePay = Math.round((otMinutes / 60) * hourly * 100) / 100;
+  const absenceDeduction = Math.round((daysAbsent + unpaidLeave) * daily * 100) / 100;
+  const bonus = Math.round(adjustments.filter((a) => a.kind === 'bonus').reduce((s, a) => s + Number(a.amount), 0) * 100) / 100;
+  const otherDeduction = Math.round(adjustments.filter((a) => a.kind === 'deduction').reduce((s, a) => s + Number(a.amount), 0) * 100) / 100;
+  const gross = Math.round((base + overtimePay + bonus) * 100) / 100;
+  const deductions = Math.round((absenceDeduction + otherDeduction) * 100) / 100;
+  const net = Math.round((gross - deductions) * 100) / 100;
+  return {
+    employee_id: employee.id, base: Math.round(base * 100) / 100, overtime_pay: overtimePay, overtime_minutes: otMinutes,
+    absence_deduction: absenceDeduction, bonus, other_deduction: otherDeduction,
+    days_present: daysPresent, days_absent: daysAbsent, days_leave: daysLeave, hours: Math.round(hours * 100) / 100,
+    gross, deductions, net,
+    note: [daysLeave ? `إجازة ${daysLeave} يوم` : '', unpaidLeave ? `بدون راتب ${unpaidLeave} يوم` : ''].filter(Boolean).join(' · ') || null,
+  };
+}
+
+async function payrollRecalculate(runId) {
+  const [run] = await db()`select * from payroll_runs where id = ${runId}`;
+  if (!run) return null;
+  const employees = await db()`select e.*, coalesce(e.full_name, u.name) as name from employees e
+    left join users u on u.id = e.user_id
+    where e.deleted_at is null and e.status <> 'terminated' order by e.id`;
+  const att = await db()`select a.employee_id,
+      count(*) filter (where a.day_status in ('present', 'late'))::int as days_present,
+      count(*) filter (where a.day_status = 'absent')::int as days_absent,
+      count(*) filter (where a.day_status = 'leave')::int as days_leave,
+      coalesce(sum(a.overtime_minutes), 0)::int as ot_minutes,
+      coalesce(sum(case when a.check_out is null then 0
+        else extract(epoch from (a.check_out - a.check_in)) / 3600.0 - coalesce(a.break_minutes, 0) / 60.0 end), 0) as hours
+    from attendance a
+    where a.work_date between ${run.period_start}::date and ${run.period_end}::date
+    group by a.employee_id`;
+  const unpaid = await db()`select lr.employee_id, coalesce(sum(lr.days), 0)::int as unpaid_leave_days
+    from leave_requests lr
+    where lr.status = 'approved' and lr.kind = 'unpaid'
+      and lr.from_date <= ${run.period_end}::date and lr.to_date >= ${run.period_start}::date
+    group by lr.employee_id`;
+  const adjustments = await db()`select * from payroll_adjustments where run_id = ${runId}`;
+  const attBy = new Map(att.map((r) => [Number(r.employee_id), r]));
+  const unpaidBy = new Map(unpaid.map((r) => [Number(r.employee_id), r]));
+  let totalGross = 0;
+  let totalDeductions = 0;
+  let totalNet = 0;
+  for (const emp of employees) {
+    const a = attBy.get(Number(emp.id)) || {};
+    a.unpaid_leave_days = unpaidBy.get(Number(emp.id))?.unpaid_leave_days || 0;
+    const line = await payrollLine(run, emp, a, adjustments.filter((x) => Number(x.employee_id) === Number(emp.id)));
+    await db()`insert into payroll_items (run_id, employee_id, base, overtime_pay, overtime_minutes, absence_deduction,
+        bonus, other_deduction, days_present, days_absent, days_leave, hours, gross, deductions, net, note)
+      values (${runId}, ${emp.id}, ${line.base}, ${line.overtime_pay}, ${line.overtime_minutes}, ${line.absence_deduction},
+        ${line.bonus}, ${line.other_deduction}, ${line.days_present}, ${line.days_absent}, ${line.days_leave},
+        ${line.hours}, ${line.gross}, ${line.deductions}, ${line.net}, ${line.note})
+      on conflict (run_id, employee_id) do update set
+        base = excluded.base, overtime_pay = excluded.overtime_pay, overtime_minutes = excluded.overtime_minutes,
+        absence_deduction = excluded.absence_deduction, bonus = excluded.bonus, other_deduction = excluded.other_deduction,
+        days_present = excluded.days_present, days_absent = excluded.days_absent, days_leave = excluded.days_leave,
+        hours = excluded.hours, gross = excluded.gross, deductions = excluded.deductions, net = excluded.net, note = excluded.note`;
+    totalGross += line.gross;
+    totalDeductions += line.deductions;
+    totalNet += line.net;
+  }
+  const [updated] = await db()`update payroll_runs set total_gross = ${Math.round(totalGross * 100) / 100},
+      total_deductions = ${Math.round(totalDeductions * 100) / 100}, total_net = ${Math.round(totalNet * 100) / 100}
+    where id = ${runId} returning *`;
+  return updated;
+}
+
 // Grace periods for lateness and overtime, in one row.
 async function hrSettings() {
   const [s] = await db()`select grace_minutes, overtime_grace_minutes from hr_settings where id = 1`;
@@ -2026,6 +2110,131 @@ export default async function handler(req) {
     if (hrHoliday && method === 'DELETE') {
       await db()`delete from holidays where id = ${Number(hrHoliday[1])}`;
       return json({ ok: true });
+    }
+
+    // ---------- HR: payroll (sections 13.23-13.28) ----------
+    if (path === '/hr/payroll' && method === 'GET') {
+      const runs = await db()`select pr.*, b.name as branch_name,
+          (select count(*)::int from payroll_items pi where pi.run_id = pr.id) as employees
+        from payroll_runs pr left join branches b on b.id = pr.branch_id
+        order by pr.period_end desc, pr.id desc limit 50`;
+      return json({ runs });
+    }
+
+    if (path === '/hr/payroll/run' && method === 'POST') {
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(String(body.period_start || '')) ? String(body.period_start) : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(String(body.period_end || '')) ? String(body.period_end) : null;
+      if (!from || !to) return json({ error: 'فترة الرواتب مطلوبة' }, 400);
+      if (to < from) return json({ error: 'نهاية الفترة قبل بدايتها' }, 400);
+      const [exists] = await db()`select id from payroll_runs where period_start = ${from}::date and period_end = ${to}::date`;
+      if (exists) return json({ error: 'توجد مسيّر رواتب لهذه الفترة', run_id: exists.id }, 400);
+      const [run] = await db()`insert into payroll_runs (branch_id, period_start, period_end, status, created_by, note)
+        values (coalesce(${num(body.branch_id) || null}::int, (select id from branches order by id limit 1)), ${from}::date, ${to}::date, 'draft', ${await userIdOf(auth)}, ${body.note || null})
+        returning *`;
+      const computed = await payrollRecalculate(run.id);
+      await audit(req, 'hr.payroll.run', { actor: auth.id, entity: 'payroll_run', entityId: run.id, meta: { from, to } });
+      return json({ run: computed }, 201);
+    }
+
+    const hrPayroll = path.match(/^\/hr\/payroll\/(\d+)(?:\/(recalc|approve|pay|payslip\/(\d+)))?$/);
+    if (hrPayroll) {
+      const runId = Number(hrPayroll[1]);
+      const action = hrPayroll[2];
+      const slipEmployee = hrPayroll[3] ? Number(hrPayroll[3]) : null;
+      const [run] = await db()`select * from payroll_runs where id = ${runId}`;
+      if (!run) return json({ error: 'مسيّر الرواتب غير موجود' }, 404);
+      if (action === 'recalc' && method === 'POST') {
+        if (run.status !== 'draft') return json({ error: 'لا يمكن إعادة الحساب بعد الاعتماد' }, 400);
+        return json({ run: await payrollRecalculate(runId) });
+      }
+      if (action === 'approve' && method === 'POST') {
+        if (run.status !== 'draft') return json({ error: 'المسيّر معتمد بالفعل' }, 400);
+        await payrollRecalculate(runId);
+        const [row] = await db()`update payroll_runs set status = 'approved', approved_by = ${await userIdOf(auth)},
+            approved_at = now() where id = ${runId} returning *`;
+        await audit(req, 'hr.payroll.approve', { actor: auth.id, entity: 'payroll_run', entityId: runId });
+        return json({ run: row });
+      }
+      if (action === 'pay' && method === 'POST') {
+        if (run.status !== 'approved') return json({ error: 'اعتمد المسيّر أولاً' }, 400);
+        const [row] = await db()`update payroll_runs set status = 'paid' where id = ${runId} returning *`;
+        await audit(req, 'hr.payroll.pay', { actor: auth.id, entity: 'payroll_run', entityId: runId });
+        return json({ run: row });
+      }
+      if (action && action.startsWith('payslip') && method === 'GET' && slipEmployee) {
+        const [item] = await db()`select pi.*, coalesce(e.full_name, u.name) as employee, e.position, e.department,
+            e.salary_period, e.branch_id, b.name as branch_name
+          from payroll_items pi
+          left join employees e on e.id = pi.employee_id left join users u on u.id = e.user_id
+          left join branches b on b.id = e.branch_id
+          where pi.run_id = ${runId} and pi.employee_id = ${slipEmployee}`;
+        if (!item) return json({ error: 'لا يوجد قسيمة لهذا الموظف في هذا المسيّر' }, 404);
+        const adjustments = await db()`select kind, label, amount from payroll_adjustments
+          where run_id = ${runId} and employee_id = ${slipEmployee} order by id`;
+        const settings = await getSettings();
+        return json({ payslip: { ...item, period_start: run.period_start, period_end: run.period_end,
+          run_status: run.status, adjustments, restaurant: settings.restaurant_name || 'طاولة' } });
+      }
+      if (!action && method === 'GET') {
+        const items = await db()`select pi.*, coalesce(e.full_name, u.name) as employee, e.position
+          from payroll_items pi
+          left join employees e on e.id = pi.employee_id
+          left join users u on u.id = e.user_id
+          where pi.run_id = ${runId} order by pi.net desc, pi.id`;
+        const adjustments = await db()`select pa.*, coalesce(e.full_name, u.name) as employee from payroll_adjustments pa
+          left join employees e on e.id = pa.employee_id
+          left join users u on u.id = e.user_id
+          where pa.run_id = ${runId} order by pa.id`;
+        return json({ run, items, adjustments });
+      }
+    }
+
+    if (path === '/hr/payroll/report' && method === 'GET') {
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('from') || '') ? url.searchParams.get('from') : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('to') || '') ? url.searchParams.get('to') : null;
+      const [w] = await db()`select coalesce(${from}::date, (now() at time zone ${TZ})::date - 90) as d1,
+          coalesce(${to}::date, (now() at time zone ${TZ})::date) as d2`;
+      const runs = await db()`select pr.id, pr.period_start, pr.period_end, pr.status, pr.total_gross,
+          pr.total_deductions, pr.total_net, (select count(*)::int from payroll_items pi where pi.run_id = pr.id) as employees
+        from payroll_runs pr where pr.period_end between ${w.d1}::date and ${w.d2}::date
+        order by pr.period_end desc`;
+      const [totals] = await db()`select coalesce(sum(total_gross), 0) as gross, coalesce(sum(total_deductions), 0) as deductions,
+          coalesce(sum(total_net), 0) as net, count(*)::int as runs
+        from payroll_runs where period_end between ${w.d1}::date and ${w.d2}::date and status <> 'cancelled'`;
+      const byEmployee = await db()`select coalesce(e.full_name, u.name) as employee, e.position,
+          coalesce(sum(pi.gross), 0) as gross, coalesce(sum(pi.deductions), 0) as deductions, coalesce(sum(pi.net), 0) as net,
+          count(*)::int as runs
+        from payroll_items pi
+        join payroll_runs pr on pr.id = pi.run_id
+        left join employees e on e.id = pi.employee_id left join users u on u.id = e.user_id
+        where pr.period_end between ${w.d1}::date and ${w.d2}::date and pr.status <> 'cancelled'
+        group by 1, 2 order by net desc`;
+      return json({ runs, totals, byEmployee, from: w.d1, to: w.d2 });
+    }
+
+    const hrAdjust = path.match(/^\/hr\/payroll\/(\d+)\/adjust$/);
+    if (hrAdjust && method === 'POST') {
+      const runId = Number(hrAdjust[1]);
+      const [run] = await db()`select * from payroll_runs where id = ${runId}`;
+      if (!run) return json({ error: 'مسيّر الرواتب غير موجود' }, 404);
+      if (run.status !== 'draft') return json({ error: 'لا يمكن التعديل بعد الاعتماد' }, 400);
+      const employeeId = num(body.employee_id);
+      const kind = body.kind === 'deduction' ? 'deduction' : 'bonus';
+      const label = String(body.label || '').trim();
+      const amount = num(body.amount);
+      if (!employeeId || !label || amount <= 0) return json({ error: 'الموظف والبيان والمبلغ مطلوبون' }, 400);
+      const [row] = await db()`insert into payroll_adjustments (run_id, employee_id, kind, label, amount, created_by)
+        values (${runId}, ${employeeId}, ${kind}, ${label.slice(0, 120)}, ${amount}, ${await userIdOf(auth)}) returning *`;
+      const updated = await payrollRecalculate(runId);
+      await audit(req, 'hr.payroll.adjust', { actor: auth.id, entity: 'employee', entityId: employeeId, meta: { kind, amount } });
+      return json({ adjustment: row, run: updated }, 201);
+    }
+
+    const hrAdjustDel = path.match(/^\/hr\/payroll\/(\d+)\/adjust\/(\d+)$/);
+    if (hrAdjustDel && method === 'DELETE') {
+      const runId = Number(hrAdjustDel[1]);
+      await db()`delete from payroll_adjustments where id = ${Number(hrAdjustDel[2])} and run_id = ${runId}`;
+      return json({ run: await payrollRecalculate(runId) });
     }
 
     if (path === '/staff' && method === 'GET') {

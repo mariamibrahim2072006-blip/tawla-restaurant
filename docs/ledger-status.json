@@ -1069,7 +1069,7 @@
   },
   "s13-26": {
     "status": "done",
-    "note": "Overtime is recorded per attendance row in minutes (overtime_minutes) and totalled per employee over the chosen period in the attendance summary, so it is ready to feed payroll.",
+    "note": "Overtime feeds pay: the run reads overtime minutes per employee from the attendance log and pays them at the hourly rate, shown as أجر إضافي on the item and on the payslip.",
     "phase": 8
   },
   "s13-17": {
@@ -1100,6 +1100,31 @@
   "s13-22": {
     "status": "done",
     "note": "Holidays with a name, date and kind (public, religious, company), listed with delete and added from the staff screen (GET/POST /api/hr/holidays, DELETE /api/hr/holidays/:id). Holidays falling in the displayed week are flagged in the schedule header.",
+    "phase": 8
+  },
+  "s13-23": {
+    "status": "done",
+    "note": "A payroll run covers a period and calculates every active employee: base pay from the salary and its pay cycle (a monthly salary over 26 working days and 8 hours a day, a daily rate per attended day, an hourly rate per worked hour), overtime pay at the hourly rate from the overtime minutes in the attendance log, absence deducted at the daily rate, then bonuses and deductions. Runs are draft, approved or paid; totals are stored on the run (POST /api/hr/payroll/run, GET /api/hr/payroll/:id).",
+    "phase": 8
+  },
+  "s13-24": {
+    "status": "done",
+    "note": "Bonuses are payroll adjustments with a label and an amount, added to a draft run per employee and folded into gross (POST /api/hr/payroll/:id/adjust).",
+    "phase": 8
+  },
+  "s13-25": {
+    "status": "done",
+    "note": "Deductions are the same adjustments with kind deduction, plus the automatic absence deduction; both are subtracted from gross to give net.",
+    "phase": 8
+  },
+  "s13-27": {
+    "status": "done",
+    "note": "Payslip per employee per run: restaurant name, period, employee, position and branch, days present, absent and on leave, hours, base, overtime pay with its minutes, each bonus and deduction with its label, absence deduction and the net (GET /api/hr/payroll/:id/payslip/:employeeId), opened from the run screen.",
+    "phase": 8
+  },
+  "s13-28": {
+    "status": "done",
+    "note": "Payroll report over a date range: every run with its status, employee count, gross, deductions and net, the range totals, and a per-employee total across runs (GET /api/hr/payroll/report). The staff screen shows the range net and run count on the payroll card.",
     "phase": 8
   }
 }

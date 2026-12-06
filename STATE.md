@@ -214,10 +214,28 @@ Slice C adds shifts, scheduling, swaps, leave and holidays, live and verified:
 - Holidays: name, date, kind, add and delete; holidays in the displayed week are flagged in
   the schedule header.
 
-Still to build in phase 8: payroll calculation with bonuses and deductions, payslips,
-payroll reports, evaluations, productivity metrics, staff tasks and activity logs.
-Employment status is recorded but does not yet block a suspended or terminated person from
-logging in. Approved leave does not yet mark the employee's status as on leave.
+Slice D adds payroll, live and verified:
+
+- `db/schema-v8d.sql`: payroll_runs totals and approval fields, payroll_items columns for
+  base, overtime pay and minutes, absence deduction, bonus, other deduction, days and
+  hours, plus `payroll_adjustments` and unique indexes on run period and run + employee.
+- A run covers a period and pays every active employee: base from the salary and its pay
+  cycle (monthly over 26 days of 8 hours, daily per attended day, hourly per worked hour),
+  overtime at the hourly rate from the attendance log, absence deducted at the daily rate,
+  bonuses and deductions from adjustments. Draft, then approved, then paid.
+- Adjustments (bonuses and deductions) are labelled rows on a draft run, folded into gross
+  and net.
+- Payslip per employee per run, opened from the run screen: restaurant, period, employee,
+  position and branch, days present/absent/leave, hours, base, overtime with minutes, each
+  adjustment with its label, absence deduction, net.
+- Payroll report over a date range: runs with status and totals, range totals and a
+  per-employee total across runs.
+
+Still to build in phase 8: evaluations, productivity metrics, staff tasks and activity
+logs. Employment status is recorded but does not yet block a suspended or terminated person
+from logging in. Approved leave does not yet mark the employee's status as on leave.
+Payroll uses the current salary on the employee record (no salary history), and only
+سارة محمود has a salary entered, so the other staff show 0 in the runs.
 
 ## Phase 6 — kitchen display
 

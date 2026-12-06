@@ -31,6 +31,22 @@ type Swap = { id: number; from_employee: string | null; to_employee: string | nu
   work_date: string; status: string; note: string | null; employee_shift_id: number };
 type Leave = { id: number; employee: string | null; kind: string; from_date: string; to_date: string; days: number;
   status: string; reason: string | null };
+type PayRun = { id: number; period_start: string; period_end: string; status: string; total_gross: string | null;
+  total_deductions: string | null; total_net: string | null; employees: number; note: string | null };
+type PayItem = { id: number; employee_id: number; employee: string | null; position: string | null; base: string; overtime_pay: string;
+  bonus: string; absence_deduction: string; other_deduction: string; gross: string; deductions: string; net: string;
+  days_present: string; days_absent: string; days_leave: string; overtime_minutes: number; hours: string; note: string | null };
+type PayAdj = { id: number; employee_id: number; employee: string | null; kind: string; label: string; amount: string };
+type Payslip = PayItem & { period_start: string; period_end: string; run_status: string; branch_name: string | null;
+  department: string | null; adjustments: { kind: string; label: string; amount: string }[]; restaurant: string };
+type PayReport = { totals: { gross: string; deductions: string; net: string; runs: number } };
+
+const RUN_STATUS: Record<string, { label: string; cls: string }> = {
+  draft: { label: 'مسودة', cls: 'bg-amber-100 text-amber-700' },
+  approved: { label: 'معتمد', cls: 'bg-emerald-100 text-emerald-700' },
+  paid: { label: 'مدفوع', cls: 'bg-ink-100 text-ink-600' },
+  cancelled: { label: 'ملغي', cls: 'bg-rose-100 text-rose-600' },
+};
 
 const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const startOfWeek = (d: Date) => {
@@ -90,6 +106,12 @@ export default function StaffPage() {
   const [holForm, setHolForm] = useState({ name: '', holiday_date: '', kind: 'public' });
   const [swapForm, setSwapForm] = useState({ employee_shift_id: '', to_employee_id: '', note: '' });
   const [leaveForm, setLeaveForm] = useState({ employee_id: '', kind: 'annual', from_date: '', to_date: '', reason: '' });
+  const [runs, setRuns] = useState<PayRun[]>([]);
+  const [payReport, setPayReport] = useState<PayReport | null>(null);
+  const [runDetail, setRunDetail] = useState<{ run: PayRun; items: PayItem[]; adjustments: PayAdj[] } | null>(null);
+  const [payForm, setPayForm] = useState({ period_start: '', period_end: '' });
+  const [adjForm, setAdjForm] = useState({ employee_id: '', kind: 'bonus', label: '', amount: '' });
+  const [slip, setSlip] = useState<Payslip | null>(null);
   const [swapOpen, setSwapOpen] = useState(false);
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [docFor, setDocFor] = useState<Employee | null>(null);
@@ -153,6 +175,75 @@ export default function StaffPage() {
     } catch {}
   }, []);
   useEffect(() => { loadShifts(); loadSchedule(weekStart); loadRequests(); loadHolidays(); }, [loadShifts, loadSchedule, loadRequests, loadHolidays]);
+
+  const loadPayroll = useCallback(async () => {
+    try {
+      const [rs, rep] = await Promise.all([
+        api<{ runs: PayRun[] }>('/hr/payroll'),
+        api<PayReport>('/hr/payroll/report'),
+      ]);
+      setRuns(rs.runs);
+      setPayReport(rep);
+    } catch {}
+  }, []);
+  useEffect(() => { loadPayroll(); }, [loadPayroll]);
+
+  const openRun = async (id: number) => {
+    try {
+      const res = await api<{ run: PayRun; items: PayItem[]; adjustments: PayAdj[] }>(`/hr/payroll/${id}`);
+      setRunDetail(res);
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const createRun = async () => {
+    if (!payForm.period_start || !payForm.period_end) return push('اختر فترة الرواتب', 'err');
+    try {
+      await api('/hr/payroll/run', { method: 'POST', body: payForm });
+      setPayForm({ period_start: '', period_end: '' });
+      await loadPayroll();
+      push('تم إنشاء مسيّر الرواتب');
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const addAdjust = async () => {
+    if (!runDetail) return;
+    if (!adjForm.employee_id || !adjForm.label.trim() || !Number(adjForm.amount)) return push('الموظف والبيان والمبلغ مطلوبون', 'err');
+    try {
+      await api(`/hr/payroll/${runDetail.run.id}/adjust`, { method: 'POST', body: { ...adjForm, employee_id: Number(adjForm.employee_id), amount: Number(adjForm.amount) } });
+      setAdjForm({ employee_id: '', kind: 'bonus', label: '', amount: '' });
+      await openRun(runDetail.run.id);
+      await loadPayroll();
+      push('تم إضافة البند');
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const payAction = async (action: 'approve' | 'pay') => {
+    if (!runDetail) return;
+    try {
+      await api(`/hr/payroll/${runDetail.run.id}/${action}`, { method: 'POST', body: {} });
+      await openRun(runDetail.run.id);
+      await loadPayroll();
+      push(action === 'approve' ? 'تم اعتماد المسيّر' : 'تم تسجيل الصرف');
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const openSlip = async (employeeId: number) => {
+    if (!runDetail) return;
+    try {
+      const res = await api<{ payslip: Payslip }>(`/hr/payroll/${runDetail.run.id}/payslip/${employeeId}`);
+      setSlip(res.payslip);
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
 
   const weekDays = (() => {
     const base = new Date(weekStart + 'T00:00:00');
@@ -569,6 +660,30 @@ export default function StaffPage() {
         )}
       </Card>
 
+      <Card className="p-5 lg:col-span-2">
+        <SectionTitle title="الرواتب" sub="مسيّرات الرواتب، المكافآت والخصومات"
+          action={payReport ? <span className="num text-[11px] text-ink-500">صافي {Number(payReport.totals.net).toLocaleString('ar-EG')} ج.م · {payReport.totals.runs} مسيّر</span> : undefined} />
+        {runs.length === 0 ? (
+          <p className="py-4 text-center text-[12px] text-ink-400">لا مسيّرات رواتب بعد</p>
+        ) : (
+          <div className="divide-y divide-ink-50">
+            {runs.map((r) => (
+              <button key={r.id} onClick={() => openRun(r.id)} className="w-full py-2 flex items-center gap-2 text-[12px] text-right">
+                <span className="font-bold flex-1 num" dir="ltr">{String(r.period_start).slice(0, 10)} → {String(r.period_end).slice(0, 10)}</span>
+                <span className="text-[10px] text-ink-400">{r.employees} موظف</span>
+                <span className="num font-bold">{Number(r.total_net || 0).toLocaleString('ar-EG')} ج.م</span>
+                <span className={`rounded-lg px-2 py-0.5 text-[10px] font-bold ${RUN_STATUS[r.status]?.cls || ''}`}>{RUN_STATUS[r.status]?.label || r.status}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-2 mt-3">
+          <Field label="من"><input className="field" type="date" value={payForm.period_start} onChange={(e) => setPayForm({ ...payForm, period_start: e.target.value })} /></Field>
+          <Field label="إلى"><input className="field" type="date" value={payForm.period_end} onChange={(e) => setPayForm({ ...payForm, period_end: e.target.value })} /></Field>
+        </div>
+        <button className="btn-dark w-full mt-1" onClick={createRun}>إنشاء مسيّر رواتب</button>
+      </Card>
+
       <Card className="p-5">
         <SectionTitle title="الشيفتات" sub="مواعيد العمل الأسبوعية" />
         <div className="divide-y divide-ink-50">
@@ -736,6 +851,116 @@ export default function StaffPage() {
           </select>
         </Field>
         <button className="btn-primary w-full" onClick={add}>إضافة</button>
+      </Modal>
+
+      <Modal open={!!runDetail} onClose={() => setRunDetail(null)} title="مسيّر رواتب" wide>
+        {runDetail && (
+          <>
+            <div className="flex flex-wrap gap-2 mb-2 text-[11px] font-bold">
+              <span className="rounded-lg px-2.5 py-1 bg-ink-100 text-ink-600" dir="ltr">
+                {String(runDetail.run.period_start).slice(0, 10)} → {String(runDetail.run.period_end).slice(0, 10)}
+              </span>
+              <span className="rounded-lg px-2.5 py-1 bg-cream-100 text-ink-600">إجمالي {Number(runDetail.run.total_gross || 0).toLocaleString('ar-EG')}</span>
+              <span className="rounded-lg px-2.5 py-1 bg-rose-50 text-rose-600">خصومات {Number(runDetail.run.total_deductions || 0).toLocaleString('ar-EG')}</span>
+              <span className="rounded-lg px-2.5 py-1 bg-emerald-50 text-emerald-700">صافي {Number(runDetail.run.total_net || 0).toLocaleString('ar-EG')}</span>
+              <span className={`rounded-lg px-2.5 py-1 ${RUN_STATUS[runDetail.run.status]?.cls || ''}`}>{RUN_STATUS[runDetail.run.status]?.label || runDetail.run.status}</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-[11px]">
+                <thead>
+                  <tr className="text-ink-400">
+                    <th className="text-right font-bold py-1">الموظف</th>
+                    <th className="text-center font-bold">الأساسي</th>
+                    <th className="text-center font-bold">إضافي</th>
+                    <th className="text-center font-bold">مكافآت</th>
+                    <th className="text-center font-bold">غياب</th>
+                    <th className="text-center font-bold">إجمالي</th>
+                    <th className="text-center font-bold">صافي</th>
+                    <th className="text-center font-bold">قسيمة</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-ink-50">
+                  {runDetail.items.map((it) => (
+                    <tr key={it.id}>
+                      <td className="py-1.5 font-bold whitespace-nowrap">{it.employee || '—'} <span className="text-ink-400 font-normal">{it.position || ''}</span></td>
+                      <td className="text-center num">{Number(it.base).toLocaleString('ar-EG')}</td>
+                      <td className="text-center num text-emerald-700">{Number(it.overtime_pay).toLocaleString('ar-EG')}</td>
+                      <td className="text-center num text-emerald-700">{Number(it.bonus).toLocaleString('ar-EG')}</td>
+                      <td className="text-center num text-rose-600">{Number(it.absence_deduction).toLocaleString('ar-EG')}</td>
+                      <td className="text-center num">{Number(it.gross).toLocaleString('ar-EG')}</td>
+                      <td className="text-center num font-bold">{Number(it.net).toLocaleString('ar-EG')}</td>
+                      <td className="text-center"><button className="text-[10px] font-bold text-ink-600" onClick={() => openSlip(it.employee_id)}>عرض</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {runDetail.adjustments.length > 0 && (
+              <div className="mt-3 text-[11px]">
+                <p className="font-bold mb-1">البنود</p>
+                {runDetail.adjustments.map((a) => (
+                  <div key={a.id} className="flex items-center gap-2 py-0.5 text-ink-500">
+                    <span className="flex-1">{a.employee} · {a.label}</span>
+                    <span className={`num font-bold ${a.kind === 'bonus' ? 'text-emerald-700' : 'text-rose-600'}`}>
+                      {a.kind === 'bonus' ? '+' : '−'}{Number(a.amount).toLocaleString('ar-EG')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {runDetail.run.status === 'draft' && (
+              <div className="mt-3">
+                <div className="grid grid-cols-2 gap-2">
+                  <Field label="الموظف">
+                    <select className="field" value={adjForm.employee_id} onChange={(e) => setAdjForm({ ...adjForm, employee_id: e.target.value })}>
+                      <option value="">اختر الموظف</option>
+                      {runDetail.items.map((it) => <option key={it.employee_id} value={it.employee_id}>{it.employee}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="النوع">
+                    <select className="field" value={adjForm.kind} onChange={(e) => setAdjForm({ ...adjForm, kind: e.target.value })}>
+                      <option value="bonus">مكافأة</option>
+                      <option value="deduction">خصم</option>
+                    </select>
+                  </Field>
+                  <Field label="البيان"><input className="field" value={adjForm.label} onChange={(e) => setAdjForm({ ...adjForm, label: e.target.value })} placeholder="مكافأة التزام، خصم تأخير…" /></Field>
+                  <Field label="المبلغ"><input className="field num" value={adjForm.amount} onChange={(e) => setAdjForm({ ...adjForm, amount: e.target.value })} inputMode="decimal" /></Field>
+                </div>
+                <button className="btn-ghost w-full mt-1" onClick={addAdjust}>إضافة بند</button>
+                <button className="btn-dark w-full mt-2" onClick={() => payAction('approve')}>اعتماد المسيّر</button>
+              </div>
+            )}
+            {runDetail.run.status === 'approved' && (
+              <button className="btn-dark w-full mt-3" onClick={() => payAction('pay')}>تسجيل الصرف</button>
+            )}
+          </>
+        )}
+      </Modal>
+
+      <Modal open={!!slip} onClose={() => setSlip(null)} title="قسيمة راتب">
+        {slip && (
+          <div className="text-[12px]">
+            <div className="text-center mb-2">
+              <p className="font-bold text-[14px]">{slip.restaurant}</p>
+              <p className="text-[11px] text-ink-400">قسيمة راتب · <span dir="ltr">{String(slip.period_start).slice(0, 10)} → {String(slip.period_end).slice(0, 10)}</span></p>
+            </div>
+            <div className="divide-y divide-ink-50">
+              <div className="flex py-1.5"><span className="flex-1 text-ink-500">الموظف</span><span className="font-bold">{slip.employee}</span></div>
+              <div className="flex py-1.5"><span className="flex-1 text-ink-500">الوظيفة</span><span>{slip.position || '—'} · {slip.branch_name || ''}</span></div>
+              <div className="flex py-1.5"><span className="flex-1 text-ink-500">أيام الحضور / الغياب / الإجازة</span><span className="num">{Number(slip.days_present)} / {Number(slip.days_absent)} / {Number(slip.days_leave)}</span></div>
+              <div className="flex py-1.5"><span className="flex-1 text-ink-500">ساعات العمل</span><span className="num">{Number(slip.hours)}</span></div>
+              <div className="flex py-1.5"><span className="flex-1 text-ink-500">الراتب الأساسي</span><span className="num">{Number(slip.base).toLocaleString('ar-EG')}</span></div>
+              <div className="flex py-1.5"><span className="flex-1 text-ink-500">أجر إضافي ({slip.overtime_minutes} د)</span><span className="num">{Number(slip.overtime_pay).toLocaleString('ar-EG')}</span></div>
+              {slip.adjustments.map((a, i) => (
+                <div key={i} className="flex py-1.5"><span className="flex-1 text-ink-500">{a.label}</span>
+                  <span className={`num ${a.kind === 'bonus' ? 'text-emerald-700' : 'text-rose-600'}`}>{a.kind === 'bonus' ? '+' : '−'}{Number(a.amount).toLocaleString('ar-EG')}</span></div>
+              ))}
+              <div className="flex py-1.5"><span className="flex-1 text-ink-500">خصم غياب</span><span className="num text-rose-600">−{Number(slip.absence_deduction).toLocaleString('ar-EG')}</span></div>
+              <div className="flex py-2 font-bold"><span className="flex-1">الصافي</span><span className="num text-[14px]">{Number(slip.net).toLocaleString('ar-EG')} ج.م</span></div>
+            </div>
+            <p className="text-[10px] text-ink-400 text-center mt-2">حالة المسيّر: {RUN_STATUS[slip.run_status]?.label || slip.run_status}</p>
+          </div>
+        )}
       </Modal>
 
       <Modal open={swapOpen} onClose={() => setSwapOpen(false)} title="طلب تبديل شيفت">
