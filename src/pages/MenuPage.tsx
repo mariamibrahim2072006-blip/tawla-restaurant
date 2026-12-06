@@ -1,10 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Icon from '../components/Icon';
 import { Card, Empty, Field, Modal, useToast } from '../components/ui';
 import { useStore } from '../store';
 import { api } from '../lib/api';
 import { money } from '../lib/format';
 import type { MenuItem } from '../types';
+
+type RecipeLine = { ingredient_id: number; qty: string; ingredient: string; unit: string; cost_per_unit: string; line_cost: number };
+type RecipeItem = { id: number; name: string; price: string; cost: number; margin: number; margin_pct: number | null; lines: RecipeLine[] };
 
 export default function MenuPage() {
   const { data, refresh, currency } = useStore();
@@ -14,6 +17,45 @@ export default function MenuPage() {
   const [form, setForm] = useState({ name: '', price: '', category_id: '', description: '' });
   const [catOpen, setCatOpen] = useState(false);
   const [catName, setCatName] = useState('');
+  const [recipes, setRecipes] = useState<Record<number, RecipeItem>>({});
+  const [recipeFor, setRecipeFor] = useState<RecipeItem | null>(null);
+  const [recipeLines, setRecipeLines] = useState<{ ingredient_id: string; qty: string }[]>([]);
+
+  const loadRecipes = async () => {
+    try {
+      const res = await api<{ items: RecipeItem[] }>('/menu/recipes');
+      const map: Record<number, RecipeItem> = {};
+      for (const it of res.items) map[it.id] = it;
+      setRecipes(map);
+    } catch {}
+  };
+  useEffect(() => { loadRecipes(); }, []);
+
+  const openRecipe = (id: number) => {
+    const r = recipes[id];
+    setRecipeFor(r || ({ id, name: '', price: '0', cost: 0, margin: 0, margin_pct: null, lines: [] } as RecipeItem));
+    setRecipeLines((r?.lines || []).map((l) => ({ ingredient_id: String(l.ingredient_id), qty: String(Number(l.qty)) })));
+  };
+
+  const saveRecipe = async () => {
+    if (!recipeFor) return;
+    const lines = recipeLines
+      .filter((l) => Number(l.ingredient_id) > 0 && Number(l.qty) > 0)
+      .map((l) => ({ ingredient_id: Number(l.ingredient_id), qty: Number(l.qty) }));
+    try {
+      await api(`/menu/items/${recipeFor.id}/recipe`, { method: 'PUT', body: { lines } });
+      push('تم حفظ مكونات الصنف');
+      setRecipeFor(null);
+      await loadRecipes();
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const recipeCost = recipeLines.reduce((sum, l) => {
+    const ing = (data?.ingredients || []).find((i) => i.id === Number(l.ingredient_id));
+    return sum + (Number(l.qty) || 0) * Number(ing?.cost_per_unit || 0);
+  }, 0);
 
   const items = data?.items || [];
   const cats = data?.categories || [];
@@ -100,7 +142,22 @@ export default function MenuPage() {
                     </div>
                     <div className="text-[11px] text-ink-400 truncate">{it.description || '—'}</div>
                   </div>
-                  <div className="font-extrabold num text-[14px] w-24 text-left">{money(it.price, currency)}</div>
+                  <div className="text-left w-32">
+                    <div className="font-extrabold num text-[14px]">{money(it.price, currency)}</div>
+                    {recipes[it.id] && recipes[it.id].lines.length > 0 && (
+                      <div className="text-[10px] text-ink-400 num">
+                        تكلفة {money(recipes[it.id].cost, currency)}
+                        {recipes[it.id].margin_pct != null && (
+                          <span className={Number(recipes[it.id].margin_pct) < 30 ? ' text-rose-600' : ' text-emerald-600'}>
+                            {' '}· هامش {recipes[it.id].margin_pct}%
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <button onClick={() => openRecipe(it.id)} title="المكونات والتكلفة" className="text-[11px] font-bold rounded-lg px-2.5 py-1.5 bg-ink-50 text-ink-500 hover:bg-ink-100">
+                    التكلفة
+                  </button>
                   <button onClick={() => toggle(it)} className={`text-[11px] font-bold rounded-lg px-2.5 py-1.5 ${it.active ? 'bg-ink-50 text-ink-500 hover:bg-ink-100' : 'bg-emerald-50 text-emerald-700'}`}>
                     {it.active ? 'إيقاف' : 'تفعيل'}
                   </button>
@@ -122,6 +179,39 @@ export default function MenuPage() {
         </Field>
         <Field label="الوصف"><textarea className="field" rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
         <button className="btn-primary w-full mt-1" onClick={save}>حفظ</button>
+      </Modal>
+
+      <Modal open={!!recipeFor} onClose={() => setRecipeFor(null)} title={`مكونات ${items.find((i) => i.id === recipeFor?.id)?.name || ''}`} wide>
+        <p className="text-[12px] text-ink-500 mb-3">كل سطر: المادة والكمية المستهلكة في الطبق الواحد. التكلفة تُحسب بسعر الوحدة الحالي في المخزون.</p>
+        <div className="space-y-2">
+          {recipeLines.map((line, idx) => (
+            <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+              <div className="col-span-8">
+                <select className="field" value={line.ingredient_id}
+                  onChange={(e) => setRecipeLines(recipeLines.map((l, i) => (i === idx ? { ...l, ingredient_id: e.target.value } : l)))}>
+                  <option value="">اختر المادة</option>
+                  {(data?.ingredients || []).map((i) => <option key={i.id} value={i.id}>{i.name} ({i.unit})</option>)}
+                </select>
+              </div>
+              <div className="col-span-3">
+                <input className="field num" inputMode="decimal" placeholder="الكمية" value={line.qty}
+                  onChange={(e) => setRecipeLines(recipeLines.map((l, i) => (i === idx ? { ...l, qty: e.target.value } : l)))} />
+              </div>
+              <button className="col-span-1 grid place-items-center h-10 rounded-xl text-ink-400 hover:text-rose-600"
+                onClick={() => setRecipeLines(recipeLines.filter((_, i) => i !== idx))}>
+                <Icon name="trash" className="w-4 h-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+        <button className="btn-ghost mt-2" onClick={() => setRecipeLines([...recipeLines, { ingredient_id: '', qty: '' }])}>
+          <Icon name="plus" className="w-4 h-4" /> إضافة مادة
+        </button>
+        <div className="flex items-center justify-between mt-4 pt-3 border-t border-ink-100 text-[13px]">
+          <span className="font-bold text-ink-500">تكلفة الطبق</span>
+          <span className="font-extrabold num">{money(recipeCost, currency)}</span>
+        </div>
+        <button className="btn-primary w-full mt-3" onClick={saveRecipe}>حفظ المكونات</button>
       </Modal>
 
       <Modal open={catOpen} onClose={() => setCatOpen(false)} title="قسم جديد">

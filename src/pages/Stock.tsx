@@ -7,6 +7,7 @@ import { money, EGP, arDateTime } from '../lib/format';
 import type { Ingredient } from '../types';
 
 type Movement = { id: number; ingredient: string; unit: string; delta: string; reason: string; created_at: string };
+type Batch = { id: number; ingredient: string | null; unit: string | null; batch_no: string | null; qty: string; expires_on: string | null; days_left: number | null };
 
 export default function Stock() {
   const { data, refresh, currency } = useStore();
@@ -17,6 +18,10 @@ export default function Stock() {
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({ name: '', unit: 'كجم', qty: '', low_threshold: '', cost_per_unit: '' });
   const [movements, setMovements] = useState<Movement[]>([]);
+  const [countOpen, setCountOpen] = useState(false);
+  const [counts, setCounts] = useState<Record<number, string>>({});
+  const [batches, setBatches] = useState<Batch[]>([]);
+  const [expired, setExpired] = useState(0);
 
   const ingredients = data?.ingredients || [];
   const low = ingredients.filter((i) => Number(i.qty) <= Number(i.low_threshold));
@@ -28,7 +33,32 @@ export default function Stock() {
       setMovements(res.movements);
     } catch {}
   };
-  useEffect(() => { loadMovements(); }, []);
+  const loadExpiry = async () => {
+    try {
+      const res = await api<{ batches: Batch[]; expired: number }>('/stock/expiry?days=30');
+      setBatches(res.batches);
+      setExpired(res.expired);
+    } catch {}
+  };
+  useEffect(() => { loadMovements(); loadExpiry(); }, []);
+
+  const submitCount = async () => {
+    const items = Object.entries(counts)
+      .filter(([, v]) => v !== '')
+      .map(([id, v]) => ({ ingredient_id: Number(id), counted_qty: Number(v) }));
+    if (!items.length) return push('أدخل كمية واحدة على الأقل', 'err');
+    try {
+      const res = await api<{ results: { name?: string; delta: number }[] }>('/stock/count', { method: 'POST', body: { items } });
+      const changed = res.results.filter((r) => r.delta !== 0).length;
+      push(changed ? `تم تسوية ${changed} مادة بعد الجرد` : 'لا فروق في الجرد', 'ok');
+      setCountOpen(false);
+      setCounts({});
+      refresh();
+      loadMovements();
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
 
   const doAdjust = async () => {
     if (!adjusting) return;
@@ -62,8 +92,11 @@ export default function Stock() {
         <Stat label="عدد المواد" value={String(ingredients.length)} icon="box" />
         <Stat label="مواد تحت الحد" value={String(low.length)} icon="alert" tone={low.length ? 'warn' : 'good'} hint="تنبيه تلقائي عند النقص" />
         <Stat label="قيمة المخزون" value={money(value, currency)} icon="stock" tone="dark" />
-        <Card className="p-4 flex items-center justify-center">
+        <Card className="p-4 flex flex-col gap-2 justify-center">
           <button className="btn-primary w-full" onClick={() => setCreating(true)}><Icon name="plus" className="w-4 h-4" /> مادة جديدة</button>
+          <button className="btn-outline w-full" onClick={() => { setCounts({}); setCountOpen(true); }}>
+            <Icon name="check" className="w-4 h-4" /> جرد المخزون
+          </button>
         </Card>
       </div>
 
@@ -80,6 +113,28 @@ export default function Stock() {
             ))}
           </div>
         </div>
+      )}
+
+      {(batches.length > 0 || expired > 0) && (
+        <Card className="overflow-hidden">
+          <div className="px-4 py-3 border-b border-ink-100 bg-ink-50/50 flex items-center justify-between">
+            <h3 className="font-extrabold text-[15px]">الصلاحية (٣٠ يوماً)</h3>
+            <span className={`text-[11px] font-bold ${expired ? 'text-rose-600' : 'text-ink-400'}`}>
+              {expired ? `${expired} دفعة منتهية` : `${batches.length} دفعة قريبة`}
+            </span>
+          </div>
+          <div className="divide-y divide-ink-50">
+            {batches.slice(0, 6).map((b) => (
+              <div key={b.id} className="px-4 py-2.5 flex items-center gap-3 text-[12px]">
+                <span className="font-bold flex-1">{b.ingredient || '—'} <span className="text-ink-400 font-normal num">{b.batch_no}</span></span>
+                <span className="num text-ink-500">{EGP(b.qty)} {b.unit || ''}</span>
+                <span className={`num font-bold ${b.days_left != null && b.days_left < 0 ? 'text-rose-600' : b.days_left != null && b.days_left <= 7 ? 'text-amber-600' : 'text-ink-500'}`}>
+                  {b.expires_on ? (b.days_left != null && b.days_left < 0 ? `منتهية منذ ${Math.abs(b.days_left)} يوم` : `باقي ${b.days_left} يوم`) : 'بدون تاريخ'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </Card>
       )}
 
       <Card className="overflow-hidden">
@@ -152,6 +207,24 @@ export default function Stock() {
           </select>
         </Field>
         <button className="btn-primary w-full" onClick={doAdjust}>حفظ</button>
+      </Modal>
+
+      <Modal open={countOpen} onClose={() => setCountOpen(false)} title="جرد المخزون" wide>
+        <p className="text-[12px] text-ink-500 mb-3">اكتب الكمية الفعلية التي عددتها. الفرق يُسجَّل كحركة جرد ويصحّح الرصيد.</p>
+        <div className="space-y-2 max-h-[50vh] overflow-auto scroll-thin">
+          {ingredients.map((i) => (
+            <div key={i.id} className="grid grid-cols-12 gap-2 items-center">
+              <div className="col-span-6 text-[13px] font-bold">{i.name}</div>
+              <div className="col-span-3 text-[11px] text-ink-400 num">بالنظام {EGP(i.qty)} {i.unit}</div>
+              <div className="col-span-3">
+                <input className="field num" inputMode="decimal" placeholder="المعدود"
+                  value={counts[i.id] ?? ''}
+                  onChange={(e) => setCounts({ ...counts, [i.id]: e.target.value })} />
+              </div>
+            </div>
+          ))}
+        </div>
+        <button className="btn-primary w-full mt-4" onClick={submitCount}>حفظ الجرد</button>
       </Modal>
 
       <Modal open={creating} onClose={() => setCreating(false)} title="مادة جديدة">

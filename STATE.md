@@ -29,9 +29,9 @@ Last updated: 2026-12-06 21:35 EET
 - `db/schema-v3.sql` applied to the live database: stations per category, kitchen timestamps,
   priority, per-item station and start/ready times.
 
-## Phase 7 — inventory, suppliers, procurement (first slice)
+## Phase 7 — inventory, suppliers, procurement (slices A and B)
 
-Done and verified on the live site 2026-12-06 21:32:
+Slice A — done and verified on the live site 2026-12-06 21:32:
 - Suppliers: profiles with contact, phone, email, address, payment terms; spent total per supplier.
 - Purchase orders: create with lines (ingredient, qty, unit cost), code PO-xxxx, status sent.
 - Goods receiving: per-line received qty, partial allowed; raises stock, averages cost_per_unit,
@@ -44,9 +44,26 @@ Done and verified on the live site 2026-12-06 21:32:
 - db/schema-v4.sql: purchase_items, inventory_batches and waste_logs now reference ingredients
   (the table the app's stock actually lives in) instead of the empty inventory_items.
 
-Not done in phase 7: purchase requests and approvals, supplier invoices and payments, price
-comparison across suppliers, expiry tracking UI, FIFO valuation, stock counts and transfers,
-recipe versioning and recipe cost screens.
+Slice B — done and verified on the live site 2026-12-06 21:41:
+- Recipe costs on the menu screen: every row shows `تكلفة 108.25 ج.م · هامش 50.8%` from
+  `GET /api/menu/recipes`, which joins recipes to ingredients and multiplies qty by
+  cost_per_unit. A recipe editor modal per dish adds, edits and removes ingredient lines
+  (`PUT /api/menu/items/:id/recipe`).
+- Stock counts: `جرد المخزون` modal on the Stock screen lists every ingredient with its
+  current quantity; posting a count sets the quantity and writes a stock_movements row with
+  reason `count` (`POST /api/stock/count`). Verified: lamb 12 -> 11.5.
+- Expiry: the receiving modal takes an optional expiry date, stored on the inventory_batches
+  row; the Stock screen shows a `الصلاحية (٣٠ يوماً)` card with each batch, its days left and
+  an expired count (`GET /api/stock/expiry?days=30`).
+- Supplier price comparison: fourth tab `مقارنة الأسعار` compares the last paid unit cost per
+  ingredient across suppliers and flags the cheapest with `الأرخص`
+  (`GET /api/purchases/prices`).
+
+Not done in phase 7: purchase requests and approvals, supplier invoices and payments,
+supplier categories and products, delivery tracking and supplier performance, stock transfers
+between branches, FIFO valuation (sales still deduct the average cost, not a specific batch),
+automatic consumption already works through the recipe on order close but recipe versioning
+does not, and expiry has no automatic alert or auto-waste job.
 
 ## Phase 6 — kitchen display
 

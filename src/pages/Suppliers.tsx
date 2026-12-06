@@ -19,6 +19,10 @@ type Purchase = {
   status: string; total: string; ordered_at: string; expected_at: string | null;
   note: string | null; items_count: number; items?: PurchaseLine[];
 };
+type PriceRow = {
+  ingredient_id: number; ingredient: string | null; unit: string | null;
+  supplier_id: number | null; supplier: string | null; unit_cost: string; ordered_at: string; code: string | null;
+};
 type Waste = {
   id: number; ingredient_id: number; qty: string; reason: string | null; cost: string;
   note: string | null; created_at: string; ingredient: string | null; unit: string | null;
@@ -44,12 +48,14 @@ const TABS = [
   { key: 'suppliers', label: 'الموردين' },
   { key: 'purchases', label: 'أوامر الشراء' },
   { key: 'waste', label: 'الهالك' },
+  { key: 'prices', label: 'مقارنة الأسعار' },
 ] as const;
 
 export default function Suppliers() {
   const { data, currency, refresh } = useStore();
   const { push } = useToast();
-  const [tab, setTab] = useState<'suppliers' | 'purchases' | 'waste'>('suppliers');
+  const [tab, setTab] = useState<'suppliers' | 'purchases' | 'waste' | 'prices'>('suppliers');
+  const [prices, setPrices] = useState<PriceRow[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [purchases, setPurchases] = useState<Purchase[]>([]);
   const [waste, setWaste] = useState<Waste[]>([]);
@@ -67,6 +73,7 @@ export default function Suppliers() {
 
   const [receiving, setReceiving] = useState<Purchase | null>(null);
   const [receiveQty, setReceiveQty] = useState<Record<number, string>>({});
+  const [receiveExpiry, setReceiveExpiry] = useState('');
 
   const [wf, setWf] = useState({ ingredient_id: '', qty: '', reason: 'damaged', note: '' });
 
@@ -80,6 +87,8 @@ export default function Suppliers() {
         setSuppliers((await api<{ suppliers: Supplier[] }>('/suppliers')).suppliers);
       } else if (tab === 'purchases') {
         setPurchases((await api<{ purchases: Purchase[] }>('/purchases')).purchases);
+      } else if (tab === 'prices') {
+        setPrices((await api<{ prices: PriceRow[] }>('/purchases/prices')).prices);
       } else {
         const res = await api<{ waste: Waste[]; today: { cost: string; n: number } }>('/waste');
         setWaste(res.waste);
@@ -161,7 +170,7 @@ export default function Suppliers() {
     if (!items.length) return push('أدخل الكميات المستلمة', 'err');
     setBusy(true);
     try {
-      await api(`/purchases/${receiving.id}/receive`, { method: 'POST', body: { items } });
+      await api(`/purchases/${receiving.id}/receive`, { method: 'POST', body: { items, expires_on: receiveExpiry || null } });
       push('تم استلام الكميات وإضافتها للمخزون', 'ok');
       setReceiving(null);
       await load();
@@ -280,6 +289,52 @@ export default function Suppliers() {
                 )}
               </Card>
             ))}
+          </div>
+        )
+      ) : tab === 'prices' ? (
+        prices.length === 0 ? (
+          <Empty text="لا توجد أسعار مسجلة بعد. أنشئ أمر شراء أولاً." icon="reports" />
+        ) : (
+          <div className="space-y-2">
+            {Object.values(
+              prices.reduce<Record<number, { ingredient: string; unit: string; rows: PriceRow[] }>>((acc, r) => {
+                const k = Number(r.ingredient_id);
+                if (!acc[k]) acc[k] = { ingredient: r.ingredient || '—', unit: r.unit || '', rows: [] };
+                acc[k].rows.push(r);
+                return acc;
+              }, {}),
+            ).map((group) => {
+              const sorted = [...group.rows].sort((a, b) => Number(a.unit_cost) - Number(b.unit_cost));
+              const cheapest = Number(sorted[0]?.unit_cost || 0);
+              return (
+                <Card key={group.ingredient} className="p-3.5">
+                  <div className="flex items-center gap-2 mb-2">
+                    <span className="font-extrabold text-[14px]">{group.ingredient}</span>
+                    <span className="text-[11px] text-ink-400">/ {group.unit}</span>
+                    <div className="flex-1" />
+                    <span className="text-[11px] text-ink-400">{sorted.length} مورد</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {sorted.map((r) => {
+                      const isCheapest = Number(r.unit_cost) === cheapest;
+                      const diff = cheapest > 0 ? Math.round(((Number(r.unit_cost) - cheapest) / cheapest) * 1000) / 10 : 0;
+                      return (
+                        <div key={`${r.supplier_id}-${r.ingredient_id}`} className={`flex items-center gap-2 rounded-xl px-2.5 py-1.5 ${isCheapest ? 'bg-emerald-50 border border-emerald-200' : 'border border-ink-100'}`}>
+                          <span className="text-[12px] font-bold flex-1">{r.supplier || 'بدون مورد'}</span>
+                          <span className="text-[10px] text-ink-400 num">{r.code}</span>
+                          <span className="text-[12px] font-extrabold num">{money(r.unit_cost, currency)}</span>
+                          {isCheapest ? (
+                            <span className="text-[10px] font-bold text-emerald-700">الأرخص</span>
+                          ) : (
+                            <span className="text-[10px] num text-rose-600">+{diff}%</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </Card>
+              );
+            })}
           </div>
         )
       ) : (
@@ -419,7 +474,12 @@ export default function Suppliers() {
                 );
               })}
             </div>
-            <button className="btn-primary w-full mt-4" disabled={busy} onClick={submitReceive}>تأكيد الاستلام</button>
+            <div className="mt-3">
+              <Field label="تاريخ انتهاء الصلاحية (اختياري، يُسجَّل على الدفعة)">
+                <input className="field" type="date" value={receiveExpiry} onChange={(e) => setReceiveExpiry(e.target.value)} />
+              </Field>
+            </div>
+            <button className="btn-primary w-full mt-2" disabled={busy} onClick={submitReceive}>تأكيد الاستلام</button>
           </>
         )}
       </Modal>

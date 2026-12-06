@@ -854,6 +854,96 @@ export default async function handler(req) {
         return json({ ok: true });
       }
     }
+    // Recipe lines drive the plate cost. Cost is qty x the ingredient's current
+    // cost_per_unit; the margin is the menu price minus that cost.
+    if (path === '/menu/recipes' && method === 'GET') {
+      const items = await db()`select id, name, price, category_id, active from menu_items where deleted_at is null order by sort, id`;
+      const lines = await db()`select r.item_id, r.ingredient_id, r.qty, i.name as ingredient, i.unit, i.cost_per_unit
+        from recipes r join ingredients i on i.id = r.ingredient_id order by r.item_id, r.ingredient_id`;
+      const byItem = new Map();
+      for (const l of lines) {
+        const k = Number(l.item_id);
+        if (!byItem.has(k)) byItem.set(k, []);
+        byItem.get(k).push({ ...l, line_cost: Math.round(Number(l.qty) * Number(l.cost_per_unit) * 100) / 100 });
+      }
+      const out = items.map((it) => {
+        const mine = byItem.get(Number(it.id)) || [];
+        const cost = Math.round(mine.reduce((sum, l) => sum + Number(l.line_cost), 0) * 100) / 100;
+        const price = Number(it.price) || 0;
+        return {
+          ...it,
+          lines: mine,
+          cost,
+          margin: Math.round((price - cost) * 100) / 100,
+          margin_pct: price > 0 ? Math.round(((price - cost) / price) * 1000) / 10 : null,
+        };
+      });
+      return json({ items: out });
+    }
+
+    const recipeMatch = path.match(/^\/menu\/items\/(\d+)\/recipe$/);
+    if (recipeMatch && method === 'PUT') {
+      const id = Number(recipeMatch[1]);
+      const [item] = await db()`select id from menu_items where id = ${id}`;
+      if (!item) return json({ error: 'الصنف غير موجود' }, 404);
+      const lines = Array.isArray(body.lines)
+        ? body.lines.filter((l) => num(l.ingredient_id) > 0 && num(l.qty) > 0)
+        : [];
+      await db()`delete from recipes where item_id = ${id}`;
+      for (const l of lines) {
+        await db()`insert into recipes (item_id, ingredient_id, qty) values (${id}, ${num(l.ingredient_id)}, ${num(l.qty)})`;
+      }
+      await audit(req, 'menu.recipe.update', { actor: auth.id, entity: 'menu_item', entityId: id, meta: { lines: lines.length } });
+      return json({ ok: true, lines: lines.length });
+    }
+
+    // Batches from goods receiving, with expiry.
+    if (path === '/stock/expiry' && method === 'GET') {
+      const days = Math.max(0, Math.min(365, num(url.searchParams.get('days'), 30)));
+      const batches = await db()`select b.id, b.ingredient_id, i.name as ingredient, i.unit, b.batch_no, b.qty,
+          b.unit_cost, b.received_at, b.expires_on,
+          case when b.expires_on is null then null else (b.expires_on - (now() at time zone ${TZ})::date) end as days_left
+        from inventory_batches b left join ingredients i on i.id = b.ingredient_id
+        where b.qty > 0 and (b.expires_on is null or b.expires_on <= (now() at time zone ${TZ})::date + ${days}::int)
+        order by b.expires_on nulls last, b.id desc limit 100`;
+      const expired = batches.filter((b) => b.days_left != null && Number(b.days_left) < 0).length;
+      return json({ batches, expired, days });
+    }
+
+    // A stock count: the manager types what they counted and the difference is
+    // written as a movement with reason 'count'.
+    if (path === '/stock/count' && method === 'POST') {
+      const rows = Array.isArray(body.items) ? body.items.filter((i) => num(i.ingredient_id) > 0 && i.counted_qty !== undefined && i.counted_qty !== '') : [];
+      if (!rows.length) return json({ error: 'أدخل كمية واحدة على الأقل' }, 400);
+      const results = [];
+      for (const r of rows) {
+        const [ing] = await db()`select id, name, qty from ingredients where id = ${num(r.ingredient_id)}`;
+        if (!ing) continue;
+        const counted = num(r.counted_qty, 0);
+        const delta = Math.round((counted - Number(ing.qty)) * 1000) / 1000;
+        if (delta === 0) { results.push({ id: ing.id, delta: 0 }); continue; }
+        await db()`update ingredients set qty = ${counted}, updated_at = now() where id = ${ing.id}`;
+        await db()`insert into stock_movements (ingredient_id, delta, reason) values (${ing.id}, ${delta}, 'count')`;
+        results.push({ id: ing.id, name: ing.name, delta });
+      }
+      await audit(req, 'stock.count', { actor: auth.id, entity: 'ingredients', meta: { rows: results.length } });
+      return json({ ok: true, results });
+    }
+
+    // Last unit cost per supplier for each ingredient, so the cheapest can be seen.
+    if (path === '/purchases/prices' && method === 'GET') {
+      const rows = await db()`select distinct on (pi.ingredient_id, p.supplier_id)
+          pi.ingredient_id, i.name as ingredient, i.unit, p.supplier_id, s.name as supplier,
+          pi.unit_cost, p.ordered_at, p.code
+        from purchase_items pi
+        join purchase_orders p on p.id = pi.purchase_order_id
+        left join suppliers s on s.id = p.supplier_id
+        left join ingredients i on i.id = pi.ingredient_id
+        where p.status in ('sent','partial','received') and pi.unit_cost > 0
+        order by pi.ingredient_id, p.supplier_id, p.ordered_at desc`;
+      return json({ prices: rows });
+    }
+
     if (path === '/menu/categories' && method === 'POST') {
       const name = String(body.name || '').trim();
       if (!name) return json({ error: 'اسم القسم مطلوب' }, 400);

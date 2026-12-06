@@ -854,5 +854,45 @@
     "status": "done",
     "note": "Spent total per supplier on the supplier card.",
     "phase": 7
+  },
+  "s11-11": {
+    "status": "done",
+    "note": "Stock count sheet per ingredient; posting a count sets the quantity and writes a movement with reason count.",
+    "phase": 7
+  },
+  "s11-16": {
+    "status": "done",
+    "note": "Batches are created on receiving (batch no = PO code, qty, unit cost, expiry) and listed on the stock screen with days left; sales do not draw down a specific batch yet (see FIFO).",
+    "phase": 7
+  },
+  "s11-23": {
+    "status": "done",
+    "note": "Recipe editor on the menu screen: each dish lists its ingredients (recipes table, PUT /api/menu/items/:id/recipe).",
+    "phase": 7
+  },
+  "s11-24": {
+    "status": "done",
+    "note": "Quantity per ingredient line in the recipe, in the ingredient unit.",
+    "phase": 7
+  },
+  "s11-25": {
+    "status": "done",
+    "note": "Recipe cost per dish computed from ingredient cost_per_unit and shown on every menu row (GET /api/menu/recipes).",
+    "phase": 7
+  },
+  "s11-26": {
+    "status": "done",
+    "note": "Cost per serving shown with selling price and margin percent on each menu row.",
+    "phase": 7
+  },
+  "s12-15": {
+    "status": "done",
+    "note": "Price comparison tab compares the last paid unit cost per ingredient across suppliers and flags the cheapest (GET /api/purchases/prices).",
+    "phase": 7
+  },
+  "s11-15": {
+    "status": "partial",
+    "note": "Expiry is captured on receiving and listed on the stock screen with days left and an expired count; no automatic alert or auto-waste at expiry.",
+    "phase": 7
   }
 }
