@@ -1,0 +1,12 @@
+const B='https://tawla-restaurant.vercel.app';
+const j = async (r) => { const t = await r.text(); try { return JSON.parse(t); } catch { return {raw:t.slice(0,300)}; } };
+const mgr = (await j(await fetch(B+'/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pin:'1234'})}))).token;
+const H = {'content-type':'application/json', authorization:'Bearer '+mgr};
+const ord = await j(await fetch(B+'/api/public/orders',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({type:'delivery',customer_name:'تجربة سائق',customer_phone:'01000000999',address:'١٢ شارع التحرير، الدقي',items:[{item_id:1,qty:1}]})}));
+console.log('order', JSON.stringify(ord).slice(0,200));
+const orderId = (ord.order||{}).id;
+const dl = await j(await fetch(B+'/api/delivery/orders',{method:'POST',headers:H,body:JSON.stringify({order_id:orderId,zone_id:1})}));
+console.log('delivery', JSON.stringify(dl).slice(0,160));
+const deliveryId = (dl.delivery||{}).id;
+const as = await j(await fetch(B+`/api/delivery/${deliveryId}/assign`,{method:'POST',headers:H,body:JSON.stringify({driver_id:2})}));
+console.log('assigned', JSON.stringify(as).slice(0,120));

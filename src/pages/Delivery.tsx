@@ -90,6 +90,7 @@ export default function Delivery() {
       setProof(null);
       setProofNote('');
       await load('board');
+      if (isDriver) await loadMine();
     } catch (e: any) { push(e.message, 'err'); } finally { setBusy(false); }
   };
 
