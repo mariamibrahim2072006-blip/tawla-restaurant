@@ -1,10 +1,14 @@
 import { neon } from '@neondatabase/serverless';
+import { getConnectionString } from '@netlify/database';
 import fs from 'node:fs';
 import path from 'node:path';
 
 export const config = { path: '/api/_migrate' };
 
-const DB_URL = process.env.DATABASE_URL || process.env.NETLIFY_DATABASE_URL || process.env.DATABASE_URL_UNPOOLED || process.env.NETLIFY_DATABASE_URL_UNPOOLED;
+const DB_URL = (() => {
+  if (process.env.DATABASE_URL) return process.env.DATABASE_URL;
+  try { return getConnectionString(); } catch (e) { return null; }
+})();
 
 export default async function handler(req) {
   const secret = req.headers.get('x-migrate-secret');

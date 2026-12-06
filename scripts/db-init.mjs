@@ -12,13 +12,13 @@ const sql = neon(url);
 
 async function runSchema() {
   const file = path.join(process.cwd(), 'db', 'schema.sql');
-  const text = fs.readFileSync(file, 'utf8');
+  const text = fs.readFileSync(file, 'utf8').split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
   const statements = text
     .split(/;\s*\n/)
     .map((s) => s.trim())
-    .filter((s) => s && !s.startsWith('--'));
+    .filter((s) => s.length > 0);
   for (const st of statements) {
-    await sql.query(st);
+    await sql([st]);
   }
   console.log('schema ready:', statements.length, 'statements');
 }

@@ -15,6 +15,13 @@ type Summary = {
   stock: { value: string; low: number };
 };
 
+
+const fmtDay = (iso: string) => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return `${d.getDate()}/${d.getMonth() + 1}`;
+};
+
 export default function Reports() {
   const { currency } = useStore();
   const { push } = useToast();
@@ -59,7 +66,7 @@ export default function Reports() {
       <div className="grid lg:grid-cols-3 gap-4">
         <Card className="lg:col-span-2 p-5">
           <SectionTitle title="مبيعات آخر ١٤ يوم" sub="الإيراد اليومي" />
-          <AreaChart data={(s?.days || []).map((d) => ({ label: `${d.day}`.slice(5), value: Number(d.revenue) }))} max={maxDay} currency={currency} />
+          <AreaChart data={(s?.days || []).map((d) => ({ label: fmtDay(d.day), value: Number(d.revenue) }))} max={maxDay} currency={currency} />
         </Card>
 
         <Card className="p-5">

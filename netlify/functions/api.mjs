@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 
 export const config = { path: '/api/*' };
 
-const DB_URL = () => process.env.DATABASE_URL || process.env.NETLIFY_DATABASE_URL || process.env.DATABASE_URL_UNPOOLED || process.env.NETLIFY_DATABASE_URL_UNPOOLED;
+const DB_URL = () => process.env.TAWLA_DATABASE_URL || process.env.DATABASE_URL || process.env.NETLIFY_DATABASE_URL || null;
 let _sql = null;
 const db = () => {
   if (!_sql) {
