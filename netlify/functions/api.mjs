@@ -25,18 +25,20 @@ const ROLE_PERMISSIONS = {
     'orders.read', 'orders.write', 'orders.cancel', 'menu.read', 'menu.write',
     'tables.read', 'tables.write', 'stock.read', 'stock.write', 'stock.movements',
     'reports.read', 'staff.read', 'staff.write', 'settings.read', 'settings.write',
-    'finance.read', 'finance.write',
+    'finance.read', 'finance.write', 'kitchen.read', 'kitchen.write',
   ],
   cashier: [
     'orders.read', 'orders.write', 'orders.cancel', 'menu.read',
     'tables.read', 'tables.write', 'stock.read', 'settings.read',
+    'kitchen.read', 'kitchen.write',
   ],
   waiter: [
     'orders.read', 'orders.write', 'menu.read', 'tables.read', 'tables.write',
-    'stock.read', 'settings.read',
+    'stock.read', 'settings.read', 'kitchen.read',
   ],
   kitchen: [
     'orders.read', 'menu.read', 'stock.read', 'settings.read',
+    'kitchen.read', 'kitchen.write',
   ],
   accountant: [
     'orders.read', 'reports.read', 'finance.read', 'settings.read',
@@ -66,6 +68,9 @@ function permissionFor(path, method) {
     if (/\/cancel$/.test(path)) return 'orders.cancel';
     return method === 'GET' ? 'orders.read' : 'orders.write';
   }
+  // The kitchen board is its own permission pair, so a cook can move orders
+  // through preparation without being able to create, discount or cancel them.
+  if (path.startsWith('/kitchen')) return method === 'GET' ? 'kitchen.read' : 'kitchen.write';
   return 'settings.write';
 }
 
@@ -173,6 +178,56 @@ async function loadOrder(id) {
   const items = await db()`select * from order_items where order_id = ${id} order by id`;
   const [t] = o.table_id ? await db()`select label, zone from dining_tables where id = ${o.table_id}` : [null];
   return { ...o, items, table_label: t ? `${t.zone} · ${t.label}` : null };
+}
+
+// ---------------------------------------------------------------- kitchen (KDS)
+// The stations from the spec (9.17-9.22). A menu category is mapped to one of
+// them; an item with no mapping falls back to the hot kitchen.
+const STATIONS = [
+  { key: 'grill', label: 'المشويات' },
+  { key: 'hot', label: 'المطبخ الساخن' },
+  { key: 'cold', label: 'البارد' },
+  { key: 'bakery', label: 'المخبوزات' },
+  { key: 'drinks', label: 'المشروبات' },
+  { key: 'desserts', label: 'الحلويات' },
+];
+const STATION_KEYS = STATIONS.map((s) => s.key);
+const KITCHEN_FLOW = ['open', 'preparing', 'ready', 'served'];
+
+function stationFor(item, categoryStation) {
+  if (item.station && STATION_KEYS.includes(item.station)) return item.station;
+  if (categoryStation && STATION_KEYS.includes(categoryStation)) return categoryStation;
+  return 'hot';
+}
+
+/** Audit trail of every status change (spec section 9 / order_status_history). */
+async function recordStatus(orderId, from, to, actorId, note = null) {
+  try {
+    await db()`insert into order_status_history (order_id, from_status, to_status, changed_by, note)
+      values (${orderId}, ${from ?? null}, ${to}, ${actorId ?? null}, ${note})`;
+  } catch {}
+}
+
+/** Moves an order along the preparation flow and records who did it. */
+async function moveOrderStatus(orderId, status, actorId, note = null) {
+  const [o] = await db()`select id, status from orders where id = ${orderId}`;
+  if (!o) return { error: 'الطلب غير موجود', status: 404 };
+  if (['paid', 'cancelled'].includes(o.status)) return { error: 'الطلب مغلق ولا يمكن تغيير حالته', status: 400 };
+  if (o.status === status) return { order: await loadOrder(orderId) };
+  await db()`update orders set status = ${status},
+      kitchen_started_at = case when ${status} = 'preparing' then coalesce(kitchen_started_at, now()) else kitchen_started_at end,
+      kitchen_ready_at = case when ${status} = 'ready' then coalesce(kitchen_ready_at, now()) else kitchen_ready_at end
+    where id = ${orderId}`;
+  if (status === 'preparing') {
+    await db()`update order_items set status = 'preparing', started_at = coalesce(started_at, now())
+      where order_id = ${orderId} and status = 'new'`;
+  }
+  if (status === 'ready' || status === 'served') {
+    await db()`update order_items set status = 'ready', ready_at = coalesce(ready_at, now())
+      where order_id = ${orderId} and status <> 'ready'`;
+  }
+  await recordStatus(orderId, o.status, status, actorId, note);
+  return { order: await loadOrder(orderId) };
 }
 
 export default async function handler(req) {
@@ -406,9 +461,10 @@ export default async function handler(req) {
       }
       if (action === 'status' && method === 'PATCH') {
         const status = String(body.status || '');
-        if (!['open', 'preparing', 'ready', 'served'].includes(status)) return json({ error: 'حالة غير معروفة' }, 400);
-        await db()`update orders set status = ${status} where id = ${id} and status in ('open','preparing','ready','served')`;
-        const o = await loadOrder(id);
+        if (!KITCHEN_FLOW.includes(status)) return json({ error: 'حالة غير معروفة' }, 400);
+        const res = await moveOrderStatus(id, status, auth.id);
+        if (res.error) return json({ error: res.error }, res.status);
+        const o = res.order;
         return json({ order: o && { ...o, code: o.code || orderCode(o.id) } });
       }
       if (action === 'cancel' && method === 'POST') {
@@ -481,6 +537,117 @@ export default async function handler(req) {
       await deductStock(order.id, items.map((i) => ({ item_id: num(i.item_id), qty: num(i.qty, 1) })));
       const fresh = await loadOrder(order.id);
       return json({ order: fresh }, 201);
+    }
+
+    // ---------- kitchen display (KDS) ----------
+    if (path === '/kitchen/orders' && method === 'GET') {
+      const station = String(url.searchParams.get('station') || '');
+      const [clock] = await db()`select now() as now`;
+      const orders = await db()`select o.id, o.code, o.type, o.status, o.notes, o.created_at,
+          o.kitchen_priority, o.kitchen_started_at, o.kitchen_ready_at,
+          o.customer_name, o.source, t.label as table_label, t.zone as table_zone
+        from orders o left join dining_tables t on t.id = o.table_id
+        where o.status in ('open','preparing','ready') and o.deleted_at is null
+        order by o.kitchen_priority desc, o.created_at asc limit 80`;
+      const ids = orders.map((o) => Number(o.id));
+      let items = [];
+      let allergenRows = [];
+      if (ids.length) {
+        items = await db()`select oi.id, oi.order_id, oi.item_id, oi.name, oi.qty, oi.notes, oi.status,
+            oi.station, oi.started_at, oi.ready_at, c.station as category_station,
+            coalesce(m.prep_minutes, 0)::int as prep_minutes
+          from order_items oi
+          left join menu_items m on m.id = oi.item_id
+          left join categories c on c.id = m.category_id
+          where oi.order_id = any(${ids}::int[]) order by oi.id`;
+        const productIds = [...new Set(items.map((i) => Number(i.item_id)).filter(Boolean))];
+        if (productIds.length) {
+          try {
+            allergenRows = await db()`select pa.product_id, a.name from product_allergens pa
+              join allergens a on a.id = pa.allergen_id
+              where pa.product_id = any(${productIds}::int[])`;
+          } catch {}
+        }
+      }
+      const byProduct = new Map();
+      for (const a of allergenRows) {
+        const k = Number(a.product_id);
+        if (!byProduct.has(k)) byProduct.set(k, []);
+        byProduct.get(k).push(a.name);
+      }
+      const shaped = orders.map((o) => ({
+        ...o,
+        items: items
+          .filter((i) => Number(i.order_id) === Number(o.id))
+          .map((i) => ({
+            ...i,
+            station: stationFor(i, i.category_station),
+            allergens: byProduct.get(Number(i.item_id)) || [],
+          })),
+      }));
+      const visible = station && STATION_KEYS.includes(station)
+        ? shaped.filter((o) => o.items.some((i) => i.station === station))
+        : shaped;
+      return json({ orders: visible, stations: STATIONS, server_now: clock.now });
+    }
+
+    const kitItemMatch = path.match(/^\/kitchen\/items\/(\d+)$/);
+    if (kitItemMatch && method === 'PATCH') {
+      const id = Number(kitItemMatch[1]);
+      const status = String(body.status || '');
+      if (!['new', 'preparing', 'ready'].includes(status)) return json({ error: 'حالة غير معروفة' }, 400);
+      const [it] = await db()`select oi.id, oi.order_id, oi.status, o.status as order_status
+        from order_items oi join orders o on o.id = oi.order_id where oi.id = ${id}`;
+      if (!it) return json({ error: 'الصنف غير موجود' }, 404);
+      if (['paid', 'cancelled'].includes(it.order_status)) return json({ error: 'الطلب مغلق' }, 400);
+      await db()`update order_items set status = ${status},
+          started_at = case when ${status} <> 'new' then coalesce(started_at, now()) else started_at end,
+          ready_at = case when ${status} = 'ready' then coalesce(ready_at, now()) else ready_at end
+        where id = ${id}`;
+      if (status !== 'new' && it.order_status === 'open') {
+        await db()`update orders set status = 'preparing', kitchen_started_at = coalesce(kitchen_started_at, now()) where id = ${it.order_id}`;
+        await recordStatus(it.order_id, 'open', 'preparing', auth.id, 'بدء التحضير من شاشة المطبخ');
+      }
+      await audit(req, 'kitchen.item.status', { actor: auth.id, entity: 'order_item', entityId: id, meta: { status } });
+      const [fresh] = await db()`select id, order_id, name, qty, status, station, started_at, ready_at from order_items where id = ${id}`;
+      return json({ item: fresh });
+    }
+
+    const kitOrderMatch = path.match(/^\/kitchen\/orders\/(\d+)\/status$/);
+    if (kitOrderMatch && method === 'PATCH') {
+      const id = Number(kitOrderMatch[1]);
+      const status = String(body.status || '');
+      if (!KITCHEN_FLOW.includes(status)) return json({ error: 'حالة غير معروفة' }, 400);
+      const res = await moveOrderStatus(id, status, auth.id, body.note ? String(body.note).slice(0, 200) : null);
+      if (res.error) return json({ error: res.error }, res.status);
+      await audit(req, 'kitchen.order.status', { actor: auth.id, entity: 'order', entityId: id, meta: { status } });
+      const o = res.order;
+      return json({ order: { ...o, code: o.code || orderCode(o.id) } });
+    }
+
+    const kitPriorityMatch = path.match(/^\/kitchen\/orders\/(\d+)\/priority$/);
+    if (kitPriorityMatch && method === 'PATCH') {
+      const id = Number(kitPriorityMatch[1]);
+      const p = Math.max(0, Math.min(2, num(body.priority, 0)));
+      const [row] = await db()`update orders set kitchen_priority = ${p} where id = ${id} returning id, kitchen_priority`;
+      return row ? json({ order: row }) : json({ error: 'الطلب غير موجود' }, 404);
+    }
+
+    if (path === '/kitchen/metrics' && method === 'GET') {
+      const [today] = await db()`select
+          count(*) filter (where status in ('served','paid'))::int as completed,
+          coalesce(round(avg(extract(epoch from (kitchen_ready_at - coalesce(kitchen_started_at, created_at))) / 60)::numeric, 1), 0) as avg_minutes,
+          coalesce(round(max(extract(epoch from (kitchen_ready_at - coalesce(kitchen_started_at, created_at))) / 60)::numeric, 1), 0) as slowest_minutes,
+          count(*) filter (where status in ('open','preparing'))::int as active
+        from orders
+        where (created_at at time zone ${TZ})::date = (now() at time zone ${TZ})::date`;
+      const stations = await db()`select coalesce(oi.station, 'hot') as station, count(*)::int as items
+        from order_items oi join orders o on o.id = oi.order_id
+        where oi.status = 'ready' and (o.created_at at time zone ${TZ})::date = (now() at time zone ${TZ})::date
+        group by 1`;
+      const [delayed] = await db()`select count(*)::int as n from orders
+        where status in ('open','preparing') and created_at < now() - interval '20 minutes'`;
+      return json({ today, stations, delayed: delayed.n });
     }
 
     // ---------- menu ----------
@@ -645,7 +812,7 @@ export default async function handler(req) {
       const pin = String(body.pin || '').trim();
       if (!name || pin.length < 4) return json({ error: 'الاسم ورمز من ٤ أرقام مطلوبان' }, 400);
       if (!/^[0-9]{4,8}$/.test(pin)) return json({ error: 'رمز من ٤ إلى ٨ أرقام' }, 400);
-      const [row] = await db()`insert into staff (name, role, pin_hash) values (${name}, ${body.role === 'manager' ? 'manager' : 'cashier'}, ${hashPin(pin)}) returning id, name, role, active`;
+      const [row] = await db()`insert into staff (name, role, pin_hash) values (${name}, ${['manager', 'cashier', 'waiter', 'kitchen', 'accountant', 'driver'].includes(body.role) ? body.role : 'cashier'}, ${hashPin(pin)}) returning id, name, role, active`;
       return json({ staff: row }, 201);
     }
     const staffMatch = path.match(/^\/staff\/(\d+)$/);

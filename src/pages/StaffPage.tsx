@@ -3,6 +3,7 @@ import Icon from '../components/Icon';
 import { Card, Field, Modal, SectionTitle, useToast } from '../components/ui';
 import { useStore } from '../store';
 import { api } from '../lib/api';
+import { ROLES, ROLE_LABEL } from '../lib/format';
 
 export default function StaffPage() {
   const { data, refresh } = useStore();
@@ -68,7 +69,7 @@ export default function StaffPage() {
               <div className="w-10 h-10 rounded-full bg-ember-500 text-white grid place-items-center font-extrabold">{st.name.slice(0, 1)}</div>
               <div className="flex-1 min-w-0">
                 <div className="font-bold text-[14px]">{st.name}</div>
-                <div className="text-[11px] text-ink-400">{st.role === 'manager' ? 'مدير' : 'كاشير'} {st.active ? '' : '· موقوف'}</div>
+                <div className="text-[11px] text-ink-400">{ROLE_LABEL[st.role] || st.role} {st.active ? '' : '· موقوف'}</div>
               </div>
               <button onClick={() => setEdit({ id: st.id, name: st.name, pin: '', role: st.role })} className="p-2 rounded-lg text-ink-400 hover:bg-ink-50"><Icon name="edit" className="w-4 h-4" /></button>
               <button onClick={() => toggle(st.id, st.active)} className={`text-[11px] font-bold rounded-lg px-2.5 py-1.5 ${st.active ? 'bg-ink-50 text-ink-500' : 'bg-emerald-50 text-emerald-700'}`}>
@@ -97,7 +98,7 @@ export default function StaffPage() {
         <Field label="رمز الدخول (٤ أرقام)"><input className="field num" value={form.pin} onChange={(e) => setForm({ ...form, pin: e.target.value })} inputMode="numeric" /></Field>
         <Field label="الصلاحية">
           <select className="field" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-            <option value="cashier">كاشير</option><option value="manager">مدير</option>
+            {ROLES.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
           </select>
         </Field>
         <button className="btn-primary w-full" onClick={add}>إضافة</button>
@@ -110,7 +111,7 @@ export default function StaffPage() {
             <Field label="رمز جديد (اتركه فارغاً للإبقاء على القديم)"><input className="field num" value={edit.pin} onChange={(e) => setEdit({ ...edit, pin: e.target.value })} /></Field>
             <Field label="الصلاحية">
               <select className="field" value={edit.role} onChange={(e) => setEdit({ ...edit, role: e.target.value })}>
-                <option value="cashier">كاشير</option><option value="manager">مدير</option>
+                {ROLES.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
               </select>
             </Field>
             <button className="btn-primary w-full" onClick={saveEdit}>حفظ</button>

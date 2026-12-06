@@ -1,12 +1,13 @@
 import { type ReactNode, useState } from 'react';
 import Icon from './Icon';
 import { useStore } from '../store';
-import { arDate } from '../lib/format';
+import { arDate, ROLE_LABEL } from '../lib/format';
 
-export type PageKey = 'cashier' | 'orders' | 'tables' | 'menu' | 'stock' | 'reports' | 'staff';
+export type PageKey = 'cashier' | 'kitchen' | 'orders' | 'tables' | 'menu' | 'stock' | 'reports' | 'staff';
 
 export const NAV: { key: PageKey; label: string; icon: string; perm: string }[] = [
-  { key: 'cashier', label: 'الكاشير', icon: 'cashier', perm: 'orders.read' },
+  { key: 'cashier', label: 'الكاشير', icon: 'cashier', perm: 'orders.write' },
+  { key: 'kitchen', label: 'شاشة المطبخ', icon: 'orders', perm: 'kitchen.read' },
   { key: 'orders', label: 'الطلبات', icon: 'orders', perm: 'orders.read' },
   { key: 'tables', label: 'الطاولات', icon: 'tables', perm: 'tables.read' },
   { key: 'menu', label: 'المنيو', icon: 'menu', perm: 'menu.write' },
@@ -20,6 +21,7 @@ export const allowedPages = (permissions: string[] = []) =>
 
 const TITLES: Record<PageKey, { title: string; sub: string }> = {
   cashier: { title: 'الكاشير', sub: 'أنشئ طلباً جديداً واختر الأصناف' },
+  kitchen: { title: 'شاشة المطبخ', sub: 'الطلبات الواردة، المؤقتات، والمحطات' },
   orders: { title: 'الطلبات', sub: 'متابعة الطلبات النشطة وحالتها' },
   tables: { title: 'الطاولات', sub: 'حالة الصالة والتراس لحظة بلحظة' },
   menu: { title: 'المنيو', sub: 'الأصناف والأسعار والأقسام' },
@@ -82,7 +84,7 @@ export default function Layout({ page, setPage, children }: { page: PageKey; set
             </div>
             <div className="min-w-0 flex-1">
               <div className="text-[13px] font-bold truncate">{data?.me?.name}</div>
-              <div className="text-[10px] text-white/40">{data?.me?.role === 'manager' ? 'مدير' : 'كاشير'}</div>
+              <div className="text-[10px] text-white/40">{ROLE_LABEL[data?.me?.role || ''] || data?.me?.role}</div>
             </div>
             <button onClick={logout} title="خروج" className="p-2 rounded-lg text-white/40 hover:text-white hover:bg-surface/10">
               <Icon name="logout" className="w-4 h-4" />

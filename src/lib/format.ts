@@ -50,3 +50,13 @@ export const ORDER_STATUS: Record<string, { label: string; cls: string }> = {
 };
 
 export const PAYMENT: Record<string, string> = { cash: 'كاش', card: 'بطاقة', wallet: 'محفظة إلكترونية' };
+
+export const ROLES: { key: string; label: string }[] = [
+  { key: 'manager', label: 'مدير' },
+  { key: 'cashier', label: 'كاشير' },
+  { key: 'waiter', label: 'ويتر' },
+  { key: 'kitchen', label: 'مطبخ' },
+  { key: 'accountant', label: 'محاسب' },
+  { key: 'driver', label: 'دليفري' },
+];
+export const ROLE_LABEL: Record<string, string> = Object.fromEntries(ROLES.map((r) => [r.key, r.label]));

@@ -4,6 +4,7 @@ import { ToastHost } from './components/ui';
 import { useStore } from './store';
 import Login from './pages/Login';
 import Cashier from './pages/Cashier';
+import Kitchen from './pages/Kitchen';
 import Orders from './pages/Orders';
 import Tables from './pages/Tables';
 import MenuPage from './pages/MenuPage';
@@ -39,6 +40,7 @@ export default function App() {
   return (
     <Layout page={safePage} setPage={(p) => { setPage(p); if (p !== 'cashier') setCashierTable(null); }}>
       {safePage === 'cashier' && <Cashier initialTable={cashierTable} onDone={() => setCashierTable(null)} />}
+      {safePage === 'kitchen' && <Kitchen />}
       {safePage === 'orders' && <Orders />}
       {safePage === 'tables' && <Tables onOpenTable={goCashier} />}
       {safePage === 'menu' && <MenuPage />}

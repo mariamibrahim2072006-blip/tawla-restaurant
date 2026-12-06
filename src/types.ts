@@ -28,3 +28,21 @@ export type Bootstrap = {
   tables: DiningTable[]; ingredients: Ingredient[]; low_stock: Ingredient[];
   open_orders: number; me: { id: number; name: string; role: string; permissions: string[] };
 };
+
+export type KitchenItem = {
+  id: number; order_id: number; item_id: number | null; name: string; qty: number;
+  notes: string | null; status: string; station: string;
+  started_at: string | null; ready_at: string | null; prep_minutes: number; allergens: string[];
+};
+export type KitchenOrder = {
+  id: number; code: string | null; type: string; status: string; notes: string | null;
+  created_at: string; kitchen_priority: number; kitchen_started_at: string | null;
+  kitchen_ready_at: string | null; customer_name: string | null; source: string | null;
+  table_label: string | null; table_zone: string | null; items: KitchenItem[];
+};
+export type KitchenStation = { key: string; label: string };
+export type KitchenMetrics = {
+  today: { completed: number; avg_minutes: string | number; slowest_minutes: string | number; active: number };
+  stations: { station: string; items: number }[];
+  delayed: number;
+};
