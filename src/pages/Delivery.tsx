@@ -33,7 +33,7 @@ const STATUS: Record<string, { label: string; cls: string }> = {
 const DRIVER_STATUS: Record<string, string> = { offline: 'خارج الخدمة', available: 'متاح', on_delivery: 'في توصيل' };
 
 export default function Delivery() {
-  const { currency } = useStore();
+  const { currency, data } = useStore();
   const { push } = useToast();
   const [tab, setTab] = useState<Tab>('board');
   const [board, setBoard] = useState<{ active: Delivery[]; recent: Delivery[]; drivers: { id: number; name: string; status: string }[] } | null>(null);
@@ -47,6 +47,15 @@ export default function Delivery() {
   const [zDraft, setZDraft] = useState({ name: '', fee: '', min_order: '', eta_min: '40', fee_per_km: '' });
   const [proof, setProof] = useState<{ d: Delivery; kind: 'delivered' | 'failed' } | null>(null);
   const [proofNote, setProofNote] = useState('');
+
+  const isDriver = data?.me?.role === 'driver';
+  const [mine, setMine] = useState<{ driver?: { id: number; name: string; status: string }; deliveries: Delivery[]; recent: { id: number; status: string; code: string; delivered_at?: string; proof_note?: string; failed_reason?: string }[] } | null>(null);
+
+  const loadMine = async () => {
+    setBusy(true);
+    try { setMine(await api('/delivery/mine')); } catch (e: any) { push(e.message, 'err'); } finally { setBusy(false); }
+  };
+  useEffect(() => { if (isDriver) loadMine(); }, [isDriver]);
 
   const load = async (t: Tab = tab) => {
     setBusy(true);
@@ -112,6 +121,69 @@ export default function Delivery() {
       await load('drivers');
     } catch (e: any) { push(e.message, 'err'); }
   };
+
+  if (isDriver) {
+    return (
+      <div className="space-y-5">
+        <div className="grid grid-cols-2 gap-3">
+          <Stat label="توصيلاتي الآن" value={String(mine?.deliveries.length || 0)} icon="orders" tone="dark" hint={mine?.driver?.name || ''} />
+          <Stat label="آخر التوصيلات" value={String(mine?.recent.length || 0)} icon="check" hint="سجل حديث" />
+        </div>
+        <Card className="p-0 overflow-hidden">
+          <div className="p-4 border-b border-ink-100"><SectionTitle title="توصيلاتي" sub="استلم ثم أكّد التسليم" /></div>
+          {!mine?.deliveries.length ? <Empty text="لا توصيلات مسندة إليك الآن" icon="orders" /> : (
+            <div className="divide-y divide-ink-100">
+              {mine.deliveries.map((d) => (
+                <div key={d.id} className="p-4 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-extrabold num">{d.code}</span>
+                    <span className={`chip ${STATUS[d.status]?.cls}`}>{STATUS[d.status]?.label}</span>
+                    <div className="flex-1" />
+                    <span className="num font-bold">{money(d.total, currency)}</span>
+                  </div>
+                  <div className="text-[12px] text-ink-600">{d.customer_name} · <span className="num">{d.customer_phone}</span></div>
+                  <div className="text-[12px] text-ink-500">{d.delivery_address}</div>
+                  <div className="text-[11px] text-ink-400">{d.zone_name || 'بدون منطقة'} · {arTime(d.created_at)}</div>
+                  <div className="flex gap-2 pt-1">
+                    {d.status === 'assigned' && <button onClick={() => move(d, 'picked_up')} className="btn-primary text-xs" disabled={busy}>استلمت الطلب</button>}
+                    {d.status === 'picked_up' && <button onClick={() => { setProof({ d, kind: 'delivered' }); setProofNote(''); }} className="btn-primary text-xs" disabled={busy}>تم التسليم</button>}
+                    <button onClick={() => { setProof({ d, kind: 'failed' }); setProofNote(''); }} className="btn-ghost text-xs text-rose-600" disabled={busy}>تعذر التوصيل</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+        <Card className="p-0 overflow-hidden">
+          <div className="p-4 border-b border-ink-100"><SectionTitle title="آخر ما سلّمته" /></div>
+          {!mine?.recent.length ? <Empty text="لا سجل بعد" /> : mine.recent.map((r) => (
+            <div key={r.id} className="flex items-center gap-2 p-3 border-b border-ink-100 text-sm">
+              <span className="num font-semibold">{r.code}</span>
+              <span className={`chip ${STATUS[r.status]?.cls}`}>{STATUS[r.status]?.label}</span>
+              <div className="flex-1" />
+              <span className="text-[11px] text-ink-400">{r.proof_note || r.failed_reason || ''}</span>
+            </div>
+          ))}
+        </Card>
+        <Modal open={!!proof} onClose={() => setProof(null)} title={proof?.kind === 'delivered' ? 'تأكيد التسليم' : 'سبب عدم التوصيل'}>
+          <div className="space-y-3">
+            <Field label={proof?.kind === 'delivered' ? 'اسم من استلم الطلب' : 'السبب'}>
+              <input value={proofNote} onChange={(e) => setProofNote(e.target.value)} className="field" />
+            </Field>
+            <div className="flex gap-2">
+              <button className="btn-primary flex-1" disabled={busy}
+                onClick={async () => {
+                  if (!proof) return;
+                  await move(proof.d, proof.kind, proof.kind === 'delivered' ? { proof_note: proofNote } : { failed_reason: proofNote });
+                  await loadMine();
+                }}>تأكيد</button>
+              <button className="btn-ghost" onClick={() => setProof(null)}>إلغاء</button>
+            </div>
+          </div>
+        </Modal>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">

@@ -13,7 +13,9 @@ const TABS = [
 ] as const;
 
 export default function Orders() {
-  const { currency, refresh } = useStore();
+  const { currency, refresh, data } = useStore();
+  const perms = data?.me?.permissions || [];
+  const can = (p: string) => perms.includes(p) || perms.includes('*');
   const { push } = useToast();
   const [tab, setTab] = useState<'active' | 'today' | 'all'>('active');
   const [orders, setOrders] = useState<Order[]>([]);
@@ -138,7 +140,7 @@ export default function Orders() {
                     </div>
                   </div>
                 </div>
-                {(o.status === 'open' || o.status === 'preparing' || o.status === 'ready' || o.status === 'served') && (
+                {can('orders.write') && (o.status === 'open' || o.status === 'preparing' || o.status === 'ready' || o.status === 'served') && (
                   <div className="mt-3 flex gap-2">
                     {o.status === 'open' && <button className="btn-ghost flex-1 py-2 text-[12px]" onClick={() => setStatus(o, 'preparing')}>بدء التحضير</button>}
                     {o.status === 'preparing' && <button className="btn-ghost flex-1 py-2 text-[12px]" onClick={() => setStatus(o, 'ready')}>جاهز</button>}
@@ -175,13 +177,13 @@ export default function Orders() {
               <div className="flex justify-between pt-2 border-t border-ink-100"><span className="font-extrabold">الإجمالي</span><span className="num font-extrabold">{money(detail.status === 'paid' ? detail.total : payTotal(detail), currency)}</span></div>
             </div>
             <div className="grid grid-cols-2 gap-2 mt-4">
-              {detail.status !== 'paid' && detail.status !== 'cancelled' && (
-                <>
-                  <button className="btn-outline" onClick={() => cancel(detail)}>إلغاء الطلب</button>
-                  <button className="btn-primary" onClick={() => { setPayOrder(detail); setMethod('cash'); }}>تحصيل</button>
-                </>
+              {can('orders.cancel') && detail.status !== 'paid' && detail.status !== 'cancelled' && (
+                <button className="btn-outline" onClick={() => cancel(detail)}>إلغاء الطلب</button>
               )}
-              {detail.status === 'paid' && <button className="btn-ghost col-span-2" onClick={() => setDetail(null)}>إغلاق</button>}
+              {can('orders.write') && detail.status !== 'paid' && detail.status !== 'cancelled' && (
+                <button className="btn-primary" onClick={() => { setPayOrder(detail); setMethod('cash'); }}>تحصيل</button>
+              )}
+              {(detail.status === 'paid' || !can('orders.write')) && <button className="btn-ghost col-span-2" onClick={() => setDetail(null)}>إغلاق</button>}
             </div>
           </div>
         )}

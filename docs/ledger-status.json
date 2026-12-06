@@ -1414,7 +1414,7 @@
   },
   "s15-2": {
     "status": "done",
-    "note": "Driver records with name, phone, vehicle and availability, added from the delivery screen (GET/POST /api/delivery/drivers, PATCH /api/delivery/drivers/:id).",
+    "note": "Driver records with name, phone, vehicle and availability, added from the delivery screen, and each driver can have a staff login with the driver role that opens only their own deliveries (GET/POST /api/delivery/drivers, PATCH /api/delivery/drivers/:id, GET /api/delivery/mine).",
     "phase": 10
   },
   "s15-3": {
@@ -1449,7 +1449,7 @@
   },
   "s15-9": {
     "status": "done",
-    "note": "Driver availability: offline, available or on delivery, set by the manager or automatically by assignment and completion, and only available drivers can be assigned.",
+    "note": "Driver availability: offline, available or on delivery, set by the manager or automatically by assignment and completion, and only available drivers can be assigned; a driver signed in on the driver role sees only their assigned deliveries and can move them to picked up, delivered or failed.",
     "phase": 10
   },
   "s15-10": {
@@ -1464,7 +1464,7 @@
   },
   "s15-13": {
     "status": "done",
-    "note": "Failed deliveries: a failure is recorded with its reason, the driver is freed, and the order is cancelled so it stops showing as live.",
+    "note": "Failed deliveries: a failure is recorded with its reason, the driver is freed, and the order is cancelled so it stops showing as live; a failed delivery can be reopened by a manager and sent out again (POST /api/delivery/:id/reopen).",
     "phase": 10
   },
   "s15-14": {
@@ -1474,7 +1474,12 @@
   },
   "s15": {
     "status": "partial",
-    "note": "Delivery orders, zones, fees, drivers, assignment, status, history, proof and performance are live; customer tracking of the delivery step and driver screens remain",
+    "note": "Delivery orders, zones, fees, drivers with logins, assignment, status, customer tracking, history, proof, failure and retry, and performance are live; driver earnings remain",
+    "phase": 10
+  },
+  "s15-11": {
+    "status": "done",
+    "note": "Customer delivery tracking: the storefront tracking page shows a four-step progress bar (بانتظار سائق، مع السائق، في الطريق، تم التسليم) with the estimated arrival, the driver name, the failure reason when it fails and the delivery time, read from the public tracking endpoint (GET /api/public/orders/:code?phone=).",
     "phase": 10
   }
 }

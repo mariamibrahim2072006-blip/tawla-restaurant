@@ -1,0 +1,14 @@
+import { neon } from '@neondatabase/serverless';
+import fs from 'node:fs';
+const sql = neon(fs.readFileSync('/downloads/.secrets/neon','utf8').trim());
+const q = async (label, s) => { try { console.log(label, JSON.stringify(await sql(s, []))); } catch(e){ console.log(label,'ERR',e.message); } };
+await q('orders', "select id, code, status, type, total, paid_total, created_at from orders where id in (108,109)");
+await q('items', "select order_id, count(*) from order_items where order_id in (108,109) group by 1");
+await q('hist', "select order_id, count(*) from order_status_history where order_id in (108,109) group by 1");
+await q('pays', "select id, order_id, amount from payments where order_id in (108,109)");
+await q('moves', "select order_id, count(*), sum(delta) from stock_movements where order_id in (108,109) group by 1");
+await q('deliv', "select id, order_id, driver_id, status from deliveries");
+await q('journal', "select id, ref_type, ref_id from journal_entries where ref_id in ('108','109') or ref_id in ('ORD-1108','ORD-1109')");
+await q('loyal', "select * from loyalty_transactions where order_id in (108,109)");
+await q('staff8', "select id, name, role, pin from staff where id=8");
+await q('drivers', "select id, name, phone, status from drivers");

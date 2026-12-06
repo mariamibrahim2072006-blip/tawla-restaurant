@@ -220,6 +220,38 @@ export default function Storefront() {
                 {track.items?.map((it: any, idx: number) => <li key={idx}>{it.qty} × {it.name}</li>)}
               </ul>
               <div className="mt-2 text-[13px] font-extrabold">الإجمالي {money(track.total, currency)}</div>
+              {track.delivery && (
+                <div className="mt-3 rounded-lg bg-surface border border-ink-100 p-3">
+                  <div className="text-[12px] font-bold text-ink-600 mb-2">حالة التوصيل</div>
+                  <div className="flex items-center gap-1">
+                    {(['pending', 'assigned', 'picked_up', 'delivered'] as const).map((s, i) => {
+                      const reached = ['pending', 'assigned', 'picked_up', 'delivered'].indexOf(track.delivery.status) >= i;
+                      return (
+                        <div key={s} className="flex-1">
+                          <div className={`h-1.5 rounded-full ${reached ? 'bg-ember-500' : 'bg-ink-100'}`} />
+                          <div className={`mt-1 text-[10px] ${reached ? 'text-ink-700 font-bold' : 'text-ink-300'}`}>
+                            {({ pending: 'بانتظار سائق', assigned: 'مع السائق', picked_up: 'في الطريق', delivered: 'تم التسليم' } as Record<string, string>)[s]}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {track.delivery.status === 'failed' && (
+                    <div className="mt-2 text-[12px] text-rose-600 font-semibold">تعذر التوصيل{track.delivery.failed_reason ? ` · ${track.delivery.failed_reason}` : ''} — سيتواصل معك المطعم.</div>
+                  )}
+                  {track.delivery.estimated_at && track.delivery.status !== 'delivered' && track.delivery.status !== 'failed' && (
+                    <div className="mt-2 text-[12px] text-ink-500">
+                      الوصول المتوقع: <b className="num">{new Date(track.delivery.estimated_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</b>
+                    </div>
+                  )}
+                  {track.delivery.driver_name && track.delivery.status !== 'delivered' && (
+                    <div className="text-[12px] text-ink-500">السائق: <b>{track.delivery.driver_name}</b></div>
+                  )}
+                  {track.delivery.delivered_at && (
+                    <div className="mt-1 text-[12px] text-emerald-700 font-semibold">تم التسليم {new Date(track.delivery.delivered_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </section>

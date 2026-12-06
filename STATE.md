@@ -1,6 +1,6 @@
 # STATE — where the build is right now
 
-Last updated: 2026-12-07 00:18 EET
+Last updated: 2026-12-07 00:40 EET
 
 ## Live
 
@@ -274,6 +274,40 @@ and its entries were then deleted, so the board is empty until she takes a real 
 Known gaps: the customer tracking page shows the order status but not the delivery step yet;
 there is no driver-side screen; delivery performance and reservation conversion in the
 section 19 report read from these tables and will fill as deliveries happen.
+
+## Phase 10 — delivery (slice B, customer tracking and the driver app)
+
+Done and verified 2026-12-07 00:40:
+- `db/schema-v10b.sql`: `drivers.user_id` links a driver record to the staff login that
+  drives it, with an index.
+- Driver sign-in: a staff account with the driver role gets `GET /api/delivery/mine`, which
+  returns only the deliveries assigned to that driver plus their recent history. The driver
+  is resolved from the token, never from a query parameter.
+- The delivery status route now refuses a move on a delivery that is not that driver's, so a
+  driver cannot touch another driver's order (managers still can).
+- `POST /api/delivery/:id/reopen` (manager only) puts a failed delivery back on the board and
+  frees the driver again, so a failure is not a dead end.
+- Storefront tracking card: a four-step progress bar (بانتظار سائق، مع السائق، في الطريق،
+  تم التسليم), the estimated arrival, the driver name, the failure reason when it fails and
+  the delivery time, all from `GET /api/public/orders/:code?phone=`.
+- التوصيل page for a driver login: only their own deliveries, with استلمت الطلب، تم التسليم
+  (proof name) and تعذر التوصيل (reason), plus "آخر ما سلّمته". A manager still sees the
+  full board.
+- The orders list hides بدء التحضير / جاهز / تم التقديم / تحصيل and the cancel and pay buttons
+  from a role that does not hold `orders.write` or `orders.cancel`, so a driver cannot see
+  actions the API would refuse.
+
+Verified 2026-12-07 00:35-00:38 in the browser as a driver login (pin 4567): the nav shows
+only الطلبات and التوصيل; the orders list is read-only; ORD-1109 sat in توصيلاتي with
+استلمت الطلب; after picking it up the card read في الطريق and offered تم التسليم; the proof
+modal took the receiver's name, the card moved to "آخر ما سلّمته" with تم التسليم and the
+toast "تم تحديث حالة التوصيل"; the public tracking endpoint returned the delivered step with
+the driver name. Trial balance stayed balanced at 93,591.37 both sides after the test rows
+were removed. The test driver login, driver record, both test orders and their deliveries
+were deleted, so the board is empty; the three zones stay because they are real Cairo zones.
+
+Known gaps: driver earnings (s15-15) are still to build, and delivery proof is a typed name,
+not a photo or a signature.
 
 ## Phase 9 — finance and accounting (slice A: the ledger)
 

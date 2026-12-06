@@ -74,6 +74,8 @@ function permissionFor(path, method) {
   if (path === '/stock/movements') return 'stock.movements';
   if (path.startsWith('/stock')) return method === 'GET' ? 'stock.read' : 'stock.write';
   if (path.startsWith('/tables')) return method === 'GET' ? 'tables.read' : 'tables.write';
+  if (path === '/delivery/mine') return 'orders.read';
+  if (/^\/delivery\/\d+\/status$/.test(path)) return 'orders.read';
   if (path.startsWith('/delivery')) return method === 'GET' ? 'orders.read' : 'orders.write';
   if (path.startsWith('/orders')) {
     if (/\/cancel$/.test(path)) return 'orders.cancel';
@@ -1886,6 +1888,19 @@ export default async function handler(req) {
       return json({ totals, top, hourly, byType, days, open_orders: openCount.n, stock: stockValue, date: day });
     }
 
+// The driver row behind the signed-in login: linked by user id, else by name, so a
+// driver can see their own deliveries without staff.write.
+async function myDriverId(auth) {
+  if (!auth) return null;
+  const uid = await userIdOf(auth);
+  if (uid) {
+    const [d] = await db()`select id from drivers where user_id = ${uid} and active order by id limit 1`;
+    if (d) return Number(d.id);
+  }
+  const [byName] = await db()`select id from drivers where name = ${auth.name} and active order by id limit 1`;
+  return byName ? Number(byName.id) : null;
+}
+
     // ---------- Delivery management (section 15) ----------
     if (path === '/delivery/zones' && method === 'GET') {
       const rows = await db()`select z.*, (select count(*)::int from deliveries d where d.zone_id = z.id) as orders
@@ -1967,6 +1982,21 @@ export default async function handler(req) {
       return json({ active: rows, recent: done, drivers: available });
     }
 
+    if (path === '/delivery/mine' && method === 'GET') {
+      const driverId = await myDriverId(auth);
+      if (!driverId) return json({ error: 'لا يوجد ملف سائق لهذا الحساب', deliveries: [], recent: [] }, 200);
+      const rows = await db()`select d.*, o.code, o.customer_name, o.customer_phone, o.delivery_address, o.total,
+          o.status as order_status, z.name as zone_name
+        from deliveries d join orders o on o.id = d.order_id left join delivery_zones z on z.id = d.zone_id
+        where d.driver_id = ${driverId} and d.status in ('assigned', 'picked_up') order by d.created_at`;
+      const recent = await db()`select d.id, d.status, d.delivered_at, d.proof_note, d.failed_reason, o.code
+        from deliveries d join orders o on o.id = d.order_id
+        where d.driver_id = ${driverId} and d.status in ('delivered', 'failed')
+        order by d.updated_at desc limit 15`;
+      const [me] = await db()`select id, name, status from drivers where id = ${driverId}`;
+      return json({ driver: me, deliveries: rows, recent });
+    }
+
     if (path === '/delivery/orders' && method === 'POST') {
       const orderId = num(body.order_id);
       const [o] = orderId ? await db()`select * from orders where id = ${orderId}` : [null];
@@ -2009,12 +2039,17 @@ export default async function handler(req) {
       return json({ delivery: row }, 201);
     }
 
-    const deliveryRoute = path.match(/^\/delivery\/(\d+)(?:\/(assign|status))?$/);
+    const deliveryRoute = path.match(/^\/delivery\/(\d+)(?:\/(assign|status|reopen))?$/);
     if (deliveryRoute) {
       const id = Number(deliveryRoute[1]);
       const sub = deliveryRoute[2];
       const [d] = await db()`select * from deliveries where id = ${id}`;
       if (!d) return json({ error: 'التوصيل غير موجود' }, 404);
+      // A driver works only their own runs; everyone else is already held by orders.write.
+      if (auth.role === 'driver') {
+        const mine = await myDriverId(auth);
+        if (!mine || Number(d.driver_id) !== Number(mine)) return json({ error: 'هذا التوصيل ليس لك' }, 403);
+      }
 
       if (sub === 'assign' && method === 'POST') {
         const driverId = num(body.driver_id);
@@ -2050,6 +2085,15 @@ export default async function handler(req) {
           await db()`update orders set status = 'cancelled' where id = ${d.order_id} and status in ('open', 'preparing', 'ready')`;
         }
         await audit(req, `delivery.${next}`, { actor: auth.id, entity: 'delivery', entityId: id });
+        return json({ delivery: row });
+      }
+
+      if (sub === 'reopen' && method === 'POST') {
+        if (auth.role === 'driver') return json({ error: 'إعادة الفتح للمدير' }, 403);
+        const [row] = await db()`update deliveries set status = 'pending', driver_id = null, failed_reason = null,
+            assigned_at = null, picked_up_at = null, updated_at = now() where id = ${id} returning *`;
+        await db()`update orders set status = 'open' where id = ${d.order_id} and status = 'cancelled'`;
+        await audit(req, 'delivery.reopen', { actor: auth.id, entity: 'delivery', entityId: id });
         return json({ delivery: row });
       }
     }
