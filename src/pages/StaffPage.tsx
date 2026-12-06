@@ -40,6 +40,31 @@ type PayAdj = { id: number; employee_id: number; employee: string | null; kind: 
 type Payslip = PayItem & { period_start: string; period_end: string; run_status: string; branch_name: string | null;
   department: string | null; adjustments: { kind: string; label: string; amount: string }[]; restaurant: string };
 type PayReport = { totals: { gross: string; deductions: string; net: string; runs: number } };
+type Task = { id: number; employee: string | null; position: string | null; title: string; description: string | null;
+  due_date: string | null; priority: string; status: string; completed_at: string | null; late: boolean };
+type Evaluation = { id: number; employee: string | null; position: string | null; period_start: string | null;
+  period_end: string | null; rating: number; strengths: string | null; improvements: string | null; created_at: string };
+type Productivity = { employee_id: number; employee: string | null; position: string | null; days_present: number;
+  late_minutes: number; overtime_minutes: number; hours: string; tasks_total: number; tasks_done: number;
+  tasks_late: number; orders: number; sales: string };
+type Activity = { id: number; action: string; entity: string | null; actor: string; created_at: string };
+
+const TASK_STATUS: Record<string, { label: string; cls: string }> = {
+  pending: { label: 'معلقة', cls: 'bg-amber-100 text-amber-700' },
+  in_progress: { label: 'جارية', cls: 'bg-cream-100 text-ink-600' },
+  done: { label: 'منجزة', cls: 'bg-emerald-100 text-emerald-700' },
+  cancelled: { label: 'ملغاة', cls: 'bg-ink-100 text-ink-500' },
+};
+const PRIORITY: Record<string, string> = { low: 'منخفضة', normal: 'عادية', high: 'عالية' };
+const ACTION_LABEL: Record<string, string> = {
+  'hr.task.create': 'مهمة جديدة', 'hr.evaluation.create': 'تقييم أداء', 'hr.employee.create': 'موظف جديد',
+  'hr.schedule.assign': 'إسناد شيفت', 'hr.schedule.bulk': 'جدول أسبوعي', 'hr.swap.request': 'طلب تبديل',
+  'hr.swap.decide': 'قرار تبديل', 'hr.leave.request': 'طلب إجازة', 'hr.leave.decide': 'قرار إجازة',
+  'hr.attendance.in': 'تسجيل حضور', 'hr.attendance.out': 'تسجيل انصراف', 'hr.attendance.absent': 'تسجيل غياب',
+  'hr.attendance.break': 'استراحة', 'hr.payroll.run': 'مسيّر رواتب', 'hr.payroll.approve': 'اعتماد مسيّر',
+  'hr.payroll.pay': 'صرف رواتب', 'hr.payroll.adjust': 'بند راتب', 'hr.shift.create': 'شيفت جديد',
+  'auth.login': 'دخول', 'auth.login.failed': 'دخول فاشل', 'authz.denied': 'محاولة غير مصرح بها',
+};
 
 const RUN_STATUS: Record<string, { label: string; cls: string }> = {
   draft: { label: 'مسودة', cls: 'bg-amber-100 text-amber-700' },
@@ -112,6 +137,12 @@ export default function StaffPage() {
   const [payForm, setPayForm] = useState({ period_start: '', period_end: '' });
   const [adjForm, setAdjForm] = useState({ employee_id: '', kind: 'bonus', label: '', amount: '' });
   const [slip, setSlip] = useState<Payslip | null>(null);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [evaluations, setEvaluations] = useState<Evaluation[]>([]);
+  const [productivity, setProductivity] = useState<Productivity[]>([]);
+  const [activity, setActivity] = useState<Activity[]>([]);
+  const [taskForm, setTaskForm] = useState({ employee_id: '', title: '', due_date: '', priority: 'normal' });
+  const [evalForm, setEvalForm] = useState({ employee_id: '', period_start: '', period_end: '', rating: '4', strengths: '', improvements: '' });
   const [swapOpen, setSwapOpen] = useState(false);
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [docFor, setDocFor] = useState<Employee | null>(null);
@@ -240,6 +271,59 @@ export default function StaffPage() {
     try {
       const res = await api<{ payslip: Payslip }>(`/hr/payroll/${runDetail.run.id}/payslip/${employeeId}`);
       setSlip(res.payslip);
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const loadTeam = useCallback(async () => {
+    try {
+      const [tk, ev, pr, ac] = await Promise.all([
+        api<{ tasks: Task[] }>('/hr/tasks'),
+        api<{ evaluations: Evaluation[] }>('/hr/evaluations'),
+        api<{ rows: Productivity[] }>('/hr/productivity?days=30'),
+        api<{ activity: Activity[] }>('/hr/activity?limit=40'),
+      ]);
+      setTasks(tk.tasks);
+      setEvaluations(ev.evaluations);
+      setProductivity(pr.rows);
+      setActivity(ac.activity);
+    } catch {}
+  }, []);
+  useEffect(() => { loadTeam(); }, [loadTeam]);
+
+  const addTask = async () => {
+    if (!taskForm.employee_id || !taskForm.title.trim()) return push('الموظف وعنوان المهمة مطلوبان', 'err');
+    try {
+      await api('/hr/tasks', { method: 'POST', body: { ...taskForm, employee_id: Number(taskForm.employee_id), due_date: taskForm.due_date || null } });
+      setTaskForm({ employee_id: '', title: '', due_date: '', priority: 'normal' });
+      await loadTeam();
+      push('تم إسناد المهمة');
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const setTaskStatus = async (id: number, status: string) => {
+    try {
+      await api(`/hr/tasks/${id}/status`, { method: 'POST', body: { status } });
+      await loadTeam();
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const addEvaluation = async () => {
+    if (!evalForm.employee_id) return push('اختر الموظف', 'err');
+    try {
+      await api('/hr/evaluations', {
+        method: 'POST',
+        body: { ...evalForm, employee_id: Number(evalForm.employee_id), rating: Number(evalForm.rating),
+          period_start: evalForm.period_start || null, period_end: evalForm.period_end || null },
+      });
+      setEvalForm({ employee_id: '', period_start: '', period_end: '', rating: '4', strengths: '', improvements: '' });
+      await loadTeam();
+      push('تم حفظ التقييم');
     } catch (e: any) {
       push(e.message, 'err');
     }
@@ -682,6 +766,150 @@ export default function StaffPage() {
           <Field label="إلى"><input className="field" type="date" value={payForm.period_end} onChange={(e) => setPayForm({ ...payForm, period_end: e.target.value })} /></Field>
         </div>
         <button className="btn-dark w-full mt-1" onClick={createRun}>إنشاء مسيّر رواتب</button>
+      </Card>
+
+      <Card className="p-5">
+        <SectionTitle title="المهام" sub="مهام الفريق وحالة كل مهمة" />
+        {tasks.length === 0 ? (
+          <p className="py-4 text-center text-[12px] text-ink-400">لا مهام مسندة</p>
+        ) : (
+          <div className="divide-y divide-ink-50 max-h-64 overflow-auto">
+            {tasks.slice(0, 12).map((tk) => (
+              <div key={tk.id} className="py-2 text-[12px]">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold flex-1">{tk.title}</span>
+                  <span className={`rounded-lg px-2 py-0.5 text-[10px] font-bold ${TASK_STATUS[tk.status]?.cls || ''}`}>{TASK_STATUS[tk.status]?.label || tk.status}</span>
+                </div>
+                <div className="flex items-center gap-2 mt-1 text-[10px] text-ink-400">
+                  <span>{tk.employee || '—'}</span>
+                  {tk.due_date && <span className="num" dir="ltr">· {String(tk.due_date).slice(0, 10)}</span>}
+                  <span>· {PRIORITY[tk.priority] || tk.priority}</span>
+                  {tk.late && <span className="text-rose-600 font-bold">· متأخرة</span>}
+                  {tk.status !== 'done' && (
+                    <button className="text-emerald-700 font-bold" onClick={() => setTaskStatus(tk.id, 'done')}>إنجاز</button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-2 mt-3">
+          <Field label="الموظف">
+            <select className="field" value={taskForm.employee_id} onChange={(e) => setTaskForm({ ...taskForm, employee_id: e.target.value })}>
+              <option value="">اختر الموظف</option>
+              {schedEmps.map((e) => <option key={e.id} value={e.id}>{e.employee}</option>)}
+            </select>
+          </Field>
+          <Field label="الأولوية">
+            <select className="field" value={taskForm.priority} onChange={(e) => setTaskForm({ ...taskForm, priority: e.target.value })}>
+              <option value="low">منخفضة</option>
+              <option value="normal">عادية</option>
+              <option value="high">عالية</option>
+            </select>
+          </Field>
+        </div>
+        <Field label="المهمة"><input className="field" value={taskForm.title} onChange={(e) => setTaskForm({ ...taskForm, title: e.target.value })} placeholder="جرد المخزن، تنظيف الماكينة…" /></Field>
+        <Field label="تاريخ الاستحقاق"><input className="field" type="date" value={taskForm.due_date} onChange={(e) => setTaskForm({ ...taskForm, due_date: e.target.value })} /></Field>
+        <button className="btn-dark w-full" onClick={addTask}>إسناد مهمة</button>
+      </Card>
+
+      <Card className="p-5">
+        <SectionTitle title="تقييمات الأداء" sub="تقييم دوري لكل موظف" />
+        {evaluations.length === 0 ? (
+          <p className="py-4 text-center text-[12px] text-ink-400">لا تقييمات بعد</p>
+        ) : (
+          <div className="divide-y divide-ink-50 max-h-48 overflow-auto">
+            {evaluations.map((ev) => (
+              <div key={ev.id} className="py-2 text-[12px]">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold flex-1">{ev.employee || '—'}</span>
+                  <span className="num text-amber-600 font-bold">{'★'.repeat(ev.rating)}{'☆'.repeat(5 - ev.rating)}</span>
+                </div>
+                <p className="text-[10px] text-ink-400 mt-0.5">
+                  {ev.period_start && ev.period_end ? <span className="num" dir="ltr">{String(ev.period_start).slice(0, 10)} → {String(ev.period_end).slice(0, 10)}</span> : 'بدون فترة'}
+                  {ev.strengths ? ` · ${ev.strengths}` : ''}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-2 mt-3">
+          <Field label="الموظف">
+            <select className="field" value={evalForm.employee_id} onChange={(e) => setEvalForm({ ...evalForm, employee_id: e.target.value })}>
+              <option value="">اختر الموظف</option>
+              {schedEmps.map((e) => <option key={e.id} value={e.id}>{e.employee}</option>)}
+            </select>
+          </Field>
+          <Field label="التقييم">
+            <select className="field" value={evalForm.rating} onChange={(e) => setEvalForm({ ...evalForm, rating: e.target.value })}>
+              <option value="5">٥ — ممتاز</option>
+              <option value="4">٤ — جيد جداً</option>
+              <option value="3">٣ — جيد</option>
+              <option value="2">٢ — ضعيف</option>
+              <option value="1">١ — ضعيف جداً</option>
+            </select>
+          </Field>
+          <Field label="من"><input className="field" type="date" value={evalForm.period_start} onChange={(e) => setEvalForm({ ...evalForm, period_start: e.target.value })} /></Field>
+          <Field label="إلى"><input className="field" type="date" value={evalForm.period_end} onChange={(e) => setEvalForm({ ...evalForm, period_end: e.target.value })} /></Field>
+        </div>
+        <Field label="نقاط القوة"><input className="field" value={evalForm.strengths} onChange={(e) => setEvalForm({ ...evalForm, strengths: e.target.value })} /></Field>
+        <Field label="ما يحتاج تحسيناً"><input className="field" value={evalForm.improvements} onChange={(e) => setEvalForm({ ...evalForm, improvements: e.target.value })} /></Field>
+        <button className="btn-dark w-full" onClick={addEvaluation}>حفظ التقييم</button>
+      </Card>
+
+      <Card className="p-5 lg:col-span-2">
+        <SectionTitle title="إنتاجية الفريق" sub="آخر ٣٠ يوم: حضور، مهام، طلبات ومبيعات" />
+        {productivity.length === 0 ? (
+          <p className="py-4 text-center text-[12px] text-ink-400">لا بيانات</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-[12px]">
+              <thead>
+                <tr className="text-ink-400 text-[11px]">
+                  <th className="text-right font-bold py-1.5">الموظف</th>
+                  <th className="text-center font-bold">أيام حضور</th>
+                  <th className="text-center font-bold">دقائق تأخير</th>
+                  <th className="text-center font-bold">ساعات</th>
+                  <th className="text-center font-bold">مهام منجزة</th>
+                  <th className="text-center font-bold">مهام متأخرة</th>
+                  <th className="text-center font-bold">طلبات</th>
+                  <th className="text-center font-bold">مبيعات</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-ink-50">
+                {productivity.map((r) => (
+                  <tr key={r.employee_id}>
+                    <td className="py-1.5 font-bold">{r.employee || '—'} <span className="text-ink-400 font-normal">{r.position || ''}</span></td>
+                    <td className="text-center num">{r.days_present}</td>
+                    <td className="text-center num text-amber-700">{r.late_minutes}</td>
+                    <td className="text-center num">{Number(r.hours).toFixed(1)}</td>
+                    <td className="text-center num text-emerald-700">{r.tasks_done}/{r.tasks_total}</td>
+                    <td className="text-center num text-rose-600">{r.tasks_late}</td>
+                    <td className="text-center num">{r.orders}</td>
+                    <td className="text-center num font-bold">{Number(r.sales).toLocaleString('ar-EG')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <Card className="p-5 lg:col-span-2">
+        <SectionTitle title="سجل النشاط" sub="كل إجراء على الموظفين والحضور والرواتب" />
+        {activity.length === 0 ? (
+          <p className="py-4 text-center text-[12px] text-ink-400">لا نشاط مسجل</p>
+        ) : (
+          <div className="divide-y divide-ink-50 max-h-72 overflow-auto">
+            {activity.map((a) => (
+              <div key={a.id} className="py-1.5 flex items-center gap-2 text-[11px]">
+                <span className="font-bold flex-1">{ACTION_LABEL[a.action] || a.action}</span>
+                <span className="text-ink-400">{a.actor}</span>
+                <span className="num text-ink-400" dir="ltr">{new Date(a.created_at).toLocaleString('ar-EG', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
 
       <Card className="p-5">

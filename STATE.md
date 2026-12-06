@@ -231,11 +231,25 @@ Slice D adds payroll, live and verified:
 - Payroll report over a date range: runs with status and totals, range totals and a
   per-employee total across runs.
 
-Still to build in phase 8: evaluations, productivity metrics, staff tasks and activity
-logs. Employment status is recorded but does not yet block a suspended or terminated person
-from logging in. Approved leave does not yet mark the employee's status as on leave.
-Payroll uses the current salary on the employee record (no salary history), and only
-سارة محمود has a salary entered, so the other staff show 0 in the runs.
+Slice E closes phase 8 — every item in section 13 is done and working:
+
+- `db/schema-v8e.sql`: `employee_evaluations` (rating 1–5 with period, strengths,
+  improvements) and `staff_tasks` (title, description, due date, priority, status,
+  completed_at).
+- Evaluations: saved per employee and listed with stars on the staff screen.
+- Staff tasks: assigned with a due date and priority, marked done or cancelled in one
+  click; a task finished after its due date counts as late.
+- Productivity: one table per employee over 30 days — days present, late minutes, hours,
+  tasks done out of assigned, late tasks, orders handled and the sales those orders carried.
+- Activity log: every HR action with who did it and when, read from `audit_logs` (employee
+  records, shifts and schedule, swaps, leave decisions, clock in and out, absences, breaks,
+  payroll runs, adjustments, approvals, logins).
+
+Phase 8 is complete: 32 of 32 items done. Honest gaps that remain: employment status is
+recorded but does not block a suspended or terminated person from logging in; approved leave
+does not change the employee's status to on leave; payroll reads the current salary (no
+salary history) and only سارة محمود has a salary entered, so the other staff show 0; staff
+cannot submit their own leave or swap requests yet; and a payslip has no PDF export.
 
 ## Phase 6 — kitchen display
 

@@ -2237,6 +2237,119 @@ export default async function handler(req) {
       return json({ run: await payrollRecalculate(runId) });
     }
 
+    // ---------- HR: evaluations, tasks, productivity, activity (sections 13.29-13.32) ----------
+    if (path === '/hr/evaluations' && method === 'GET') {
+      const employeeId = num(url.searchParams.get('employee_id'), 0);
+      const rows = await db()`select ev.*, coalesce(e.full_name, u.name) as employee, e.position
+        from employee_evaluations ev
+        left join employees e on e.id = ev.employee_id left join users u on u.id = e.user_id
+        where (${employeeId}::int = 0 or ev.employee_id = ${employeeId}::int)
+        order by ev.created_at desc limit 100`;
+      return json({ evaluations: rows });
+    }
+
+    if (path === '/hr/evaluations' && method === 'POST') {
+      const employeeId = num(body.employee_id);
+      const rating = Math.min(5, Math.max(1, num(body.rating, 3)));
+      if (!employeeId) return json({ error: 'اختر الموظف' }, 400);
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(String(body.period_start || '')) ? String(body.period_start) : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(String(body.period_end || '')) ? String(body.period_end) : null;
+      const [row] = await db()`insert into employee_evaluations (employee_id, period_start, period_end, rating, strengths, improvements, reviewer_id)
+        values (${employeeId}, ${from}::date, ${to}::date, ${rating}, ${body.strengths || null}, ${body.improvements || null}, ${await userIdOf(auth)})
+        returning *`;
+      await audit(req, 'hr.evaluation.create', { actor: auth.id, entity: 'employee', entityId: employeeId, meta: { rating } });
+      return json({ evaluation: row }, 201);
+    }
+
+    const hrEval = path.match(/^\/hr\/evaluations\/(\d+)$/);
+    if (hrEval && method === 'DELETE') {
+      await db()`delete from employee_evaluations where id = ${Number(hrEval[1])}`;
+      return json({ ok: true });
+    }
+
+    if (path === '/hr/tasks' && method === 'GET') {
+      const employeeId = num(url.searchParams.get('employee_id'), 0);
+      const status = ['pending', 'in_progress', 'done', 'cancelled'].includes(url.searchParams.get('status')) ? url.searchParams.get('status') : null;
+      const rows = await db()`select t.*, coalesce(e.full_name, u.name) as employee, e.position,
+          case when t.status = 'done' and t.due_date is not null and (t.completed_at at time zone ${TZ})::date > t.due_date then true else false end as late
+        from staff_tasks t
+        left join employees e on e.id = t.employee_id left join users u on u.id = e.user_id
+        where (${employeeId}::int = 0 or t.employee_id = ${employeeId}::int)
+          and (${status}::text is null or t.status = ${status}::text)
+        order by case t.status when 'pending' then 0 when 'in_progress' then 1 else 2 end, t.due_date nulls last, t.id desc
+        limit 200`;
+      return json({ tasks: rows });
+    }
+
+    if (path === '/hr/tasks' && method === 'POST') {
+      const employeeId = num(body.employee_id);
+      const title = String(body.title || '').trim();
+      if (!employeeId || !title) return json({ error: 'الموظف وعنوان المهمة مطلوبان' }, 400);
+      const due = /^\d{4}-\d{2}-\d{2}$/.test(String(body.due_date || '')) ? String(body.due_date) : null;
+      const priority = ['low', 'normal', 'high'].includes(body.priority) ? body.priority : 'normal';
+      const [row] = await db()`insert into staff_tasks (employee_id, title, description, due_date, priority, assigned_by)
+        values (${employeeId}, ${title.slice(0, 160)}, ${body.description || null}, ${due}::date, ${priority}, ${await userIdOf(auth)})
+        returning *`;
+      await audit(req, 'hr.task.create', { actor: auth.id, entity: 'employee', entityId: employeeId });
+      return json({ task: row }, 201);
+    }
+
+    const hrTask = path.match(/^\/hr\/tasks\/(\d+)(?:\/status)?$/);
+    if (hrTask) {
+      const id = Number(hrTask[1]);
+      if (method === 'POST' && /\/status$/.test(path)) {
+        const status = ['pending', 'in_progress', 'done', 'cancelled'].includes(body.status) ? body.status : null;
+        if (!status) return json({ error: 'الحالة غير صحيحة' }, 400);
+        const [row] = await db()`update staff_tasks set status = ${status},
+            completed_at = case when ${status} = 'done' then now() else null end
+          where id = ${id} returning *`;
+        return row ? json({ task: row }) : json({ error: 'المهمة غير موجودة' }, 404);
+      }
+      if (method === 'DELETE') {
+        await db()`delete from staff_tasks where id = ${id}`;
+        return json({ ok: true });
+      }
+    }
+
+    if (path === '/hr/productivity' && method === 'GET') {
+      const days = Math.min(365, Math.max(1, num(url.searchParams.get('days'), 30)));
+      const rows = await db()`select e.id as employee_id, coalesce(e.full_name, u.name) as employee, e.position,
+          coalesce(a.days_present, 0)::int as days_present,
+          coalesce(a.late_minutes, 0)::int as late_minutes,
+          coalesce(a.overtime_minutes, 0)::int as overtime_minutes,
+          coalesce(a.hours, 0) as hours,
+          coalesce(t.tasks_total, 0)::int as tasks_total,
+          coalesce(t.tasks_done, 0)::int as tasks_done,
+          coalesce(t.tasks_late, 0)::int as tasks_late,
+          coalesce(o.orders, 0)::int as orders,
+          coalesce(o.sales, 0) as sales
+        from employees e
+        left join users u on u.id = e.user_id
+        left join (select employee_id, count(*) filter (where day_status in ('present','late')) as days_present,
+              coalesce(sum(minutes_late), 0) as late_minutes, coalesce(sum(overtime_minutes), 0) as overtime_minutes,
+              coalesce(sum(case when check_out is null then 0 else extract(epoch from (check_out - check_in)) / 3600.0 - coalesce(break_minutes, 0) / 60.0 end), 0) as hours
+            from attendance where work_date >= (now() at time zone ${TZ})::date - ${days - 1}::int group by employee_id) a on a.employee_id = e.id
+        left join (select employee_id, count(*) as tasks_total,
+              count(*) filter (where status = 'done') as tasks_done,
+              count(*) filter (where status = 'done' and due_date is not null and (completed_at at time zone ${TZ})::date > due_date) as tasks_late
+            from staff_tasks group by employee_id) t on t.employee_id = e.id
+        left join (select staff_id, count(*) as orders, coalesce(sum(total), 0) as sales from orders
+            where status = 'paid' and paid_at > now() - (${days}::int || ' days')::interval group by staff_id) o on o.staff_id = u.id
+        where e.deleted_at is null and e.status <> 'terminated'
+        order by coalesce(o.sales, 0) desc, coalesce(a.days_present, 0) desc`;
+      return json({ rows, days });
+    }
+
+    if (path === '/hr/activity' && method === 'GET') {
+      const limit = Math.min(300, Math.max(1, num(url.searchParams.get('limit'), 60)));
+      const rows = await db()`select al.id, al.action, al.entity, al.entity_id, al.actor_user_id, al.meta, al.created_at,
+          coalesce(u.name, '—') as actor
+        from audit_logs al left join users u on u.id = al.actor_user_id
+        where al.action like 'hr.%' or al.action like 'auth.%' or al.entity in ('employee', 'shift', 'payroll_run')
+        order by al.created_at desc limit ${limit}`;
+      return json({ activity: rows });
+    }
+
     if (path === '/staff' && method === 'GET') {
       const rows = await db()`select id, name, role, active, created_at from staff order by id`;
       return json({ staff: rows });

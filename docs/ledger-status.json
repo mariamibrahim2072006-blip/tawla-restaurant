@@ -1126,5 +1126,25 @@
     "status": "done",
     "note": "Payroll report over a date range: every run with its status, employee count, gross, deductions and net, the range totals, and a per-employee total across runs (GET /api/hr/payroll/report). The staff screen shows the range net and run count on the payroll card.",
     "phase": 8
+  },
+  "s13-29": {
+    "status": "done",
+    "note": "Employee evaluations: a rating from 1 to 5 stars with the period it covers, points of strength and what needs improving, saved per employee and listed newest first on the staff screen (GET/POST /api/hr/evaluations, DELETE /api/hr/evaluations/:id).",
+    "phase": 8
+  },
+  "s13-30": {
+    "status": "done",
+    "note": "Productivity per employee over the last 30 days, on one screen: days present, late minutes, hours worked, tasks done out of assigned, late tasks, orders handled and the sales those orders carried (GET /api/hr/productivity).",
+    "phase": 8
+  },
+  "s13-31": {
+    "status": "done",
+    "note": "Staff tasks with a title, description, due date and priority, assigned from the staff screen; a task is marked done or cancelled in one click and the completion time is stamped, so a task finished after its due date counts as late (GET/POST /api/hr/tasks, POST /api/hr/tasks/:id/status, DELETE /api/hr/tasks/:id).",
+    "phase": 8
+  },
+  "s13-32": {
+    "status": "done",
+    "note": "Activity log on the staff screen: every HR action with who did it and when — employee records, shifts and schedule changes, swaps, leave decisions, clock in and out, absences, breaks, payroll runs, adjustments and approvals, plus logins — read from audit_logs filtered to HR and auth actions (GET /api/hr/activity).",
+    "phase": 8
   }
 }
