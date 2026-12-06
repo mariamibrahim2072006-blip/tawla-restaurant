@@ -1,9 +1,28 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Icon from '../components/Icon';
 import { Card, Field, Modal, SectionTitle, useToast } from '../components/ui';
 import { useStore } from '../store';
 import { api } from '../lib/api';
-import { ROLES, ROLE_LABEL } from '../lib/format';
+import { ROLES, ROLE_LABEL, money, arDate } from '../lib/format';
+
+type Employee = {
+  id: number; full_name: string | null; user_name: string | null; position: string | null; department: string | null;
+  status: string; salary: string | null; salary_period: string; branch_name: string | null; branch_id: number;
+  phone: string | null; hire_date: string | null; documents_count: number; open_attendance_id: number | null;
+  emergency_name: string | null; emergency_phone: string | null; notes: string | null; national_id: string | null;
+  address: string | null; user_id: number | null;
+};
+type Att = { id: number; employee: string | null; position: string | null; check_in: string; check_out: string | null; hours: string | null };
+type Doc = { id: number; title: string; kind: string | null; reference: string | null; issued_on: string | null; expires_on: string | null };
+
+const EMP_STATUS: Record<string, { label: string; cls: string }> = {
+  active: { label: 'على رأس العمل', cls: 'bg-emerald-100 text-emerald-700' },
+  on_leave: { label: 'في إجازة', cls: 'bg-amber-100 text-amber-700' },
+  suspended: { label: 'موقوف', cls: 'bg-rose-100 text-rose-600' },
+  terminated: { label: 'منتهي الخدمة', cls: 'bg-ink-100 text-ink-500' },
+};
+
+const PERIOD: Record<string, string> = { hour: 'بالساعة', day: 'باليوم', month: 'بالشهر' };
 
 export default function StaffPage() {
   const { data, refresh } = useStore();
@@ -14,6 +33,100 @@ export default function StaffPage() {
   const [s, setS] = useState<Record<string, string>>({ ...(data?.settings || {}) });
 
   const staff = data?.staff || [];
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [branches, setBranches] = useState<{ id: number; name: string }[]>([]);
+  const [attendance, setAttendance] = useState<Att[]>([]);
+  const [attDate, setAttDate] = useState('');
+  const [empOpen, setEmpOpen] = useState(false);
+  const [empEdit, setEmpEdit] = useState<Employee | null>(null);
+  const [ef, setEf] = useState({
+    full_name: '', position: '', department: '', phone: '', address: '', branch_id: '', hire_date: '',
+    salary: '', salary_period: 'month', national_id: '', emergency_name: '', emergency_phone: '', status: 'active', notes: '',
+  });
+  const [docFor, setDocFor] = useState<Employee | null>(null);
+  const [docs, setDocs] = useState<Doc[]>([]);
+  const [df, setDf] = useState({ title: '', kind: '', reference: '', expires_on: '' });
+
+  const loadHr = useCallback(async () => {
+    try {
+      const res = await api<{ employees: Employee[]; branches: { id: number; name: string }[] }>('/hr/employees');
+      setEmployees(res.employees);
+      setBranches(res.branches);
+    } catch {}
+  }, []);
+  const loadAttendance = useCallback(async (date = '') => {
+    try {
+      const res = await api<{ attendance: Att[] }>(`/hr/attendance${date ? `?date=${date}` : ''}`);
+      setAttendance(res.attendance);
+    } catch {}
+  }, []);
+  useEffect(() => { loadHr(); loadAttendance(); }, [loadHr, loadAttendance]);
+
+  const saveEmployee = async () => {
+    if (ef.full_name.trim().length < 2) return push('اسم الموظف مطلوب', 'err');
+    try {
+      const body: any = { ...ef, branch_id: Number(ef.branch_id) || null, salary: ef.salary === '' ? null : Number(ef.salary) };
+      if (empEdit) await api(`/hr/employees/${empEdit.id}`, { method: 'PATCH', body });
+      else await api('/hr/employees', { method: 'POST', body });
+      push(empEdit ? 'تم تحديث بيانات الموظف' : 'تمت إضافة الموظف');
+      setEmpOpen(false);
+      setEmpEdit(null);
+      await loadHr();
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const openEmployee = (emp: Employee | null) => {
+    setEmpEdit(emp);
+    setEf(emp ? {
+      full_name: emp.full_name || '', position: emp.position || '', department: emp.department || '',
+      phone: emp.phone || '', address: emp.address || '', branch_id: String(emp.branch_id || ''),
+      hire_date: emp.hire_date ? String(emp.hire_date).slice(0, 10) : '', salary: emp.salary ? String(Number(emp.salary)) : '',
+      salary_period: emp.salary_period || 'month', national_id: emp.national_id || '',
+      emergency_name: emp.emergency_name || '', emergency_phone: emp.emergency_phone || '',
+      status: emp.status || 'active', notes: emp.notes || '',
+    } : {
+      full_name: '', position: '', department: '', phone: '', address: '', branch_id: '', hire_date: '',
+      salary: '', salary_period: 'month', national_id: '', emergency_name: '', emergency_phone: '', status: 'active', notes: '',
+    });
+    setEmpOpen(true);
+  };
+
+  const punch = async (emp: Employee, dir: 'in' | 'out') => {
+    try {
+      await api(`/hr/attendance/clock-${dir}`, { method: 'POST', body: { employee_id: emp.id } });
+      push(dir === 'in' ? 'تم تسجيل الحضور' : 'تم تسجيل الانصراف');
+      await loadHr();
+      await loadAttendance(attDate);
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const openDocs = async (emp: Employee) => {
+    setDocFor(emp);
+    setDf({ title: '', kind: '', reference: '', expires_on: '' });
+    try {
+      const res = await api<{ documents: Doc[] }>(`/hr/employees/${emp.id}/documents`);
+      setDocs(res.documents);
+    } catch {}
+  };
+
+  const addDoc = async () => {
+    if (!docFor) return;
+    if (!df.title.trim()) return push('اسم المستند مطلوب', 'err');
+    try {
+      await api(`/hr/employees/${docFor.id}/documents`, { method: 'POST', body: { ...df, expires_on: df.expires_on || null } });
+      const res = await api<{ documents: Doc[] }>(`/hr/employees/${docFor.id}/documents`);
+      setDocs(res.documents);
+      setDf({ title: '', kind: '', reference: '', expires_on: '' });
+      push('تم حفظ المستند');
+      await loadHr();
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
 
   const add = async () => {
     try {
@@ -80,6 +193,71 @@ export default function StaffPage() {
         </div>
       </Card>
 
+      <Card className="p-5 lg:col-span-2">
+        <SectionTitle title="الموارد البشرية" sub="بيانات الموظفين، الراتب، المستندات والحضور"
+          action={<button className="btn-primary py-2" onClick={() => openEmployee(null)}><Icon name="plus" className="w-4 h-4" /> موظف</button>} />
+        <div className="divide-y divide-ink-50">
+          {employees.length === 0 ? (
+            <p className="py-6 text-center text-[12px] text-ink-400">لا يوجد موظفون بعد</p>
+          ) : employees.map((emp) => (
+            <div key={emp.id} className="py-3 flex flex-wrap items-center gap-3">
+              <div className="w-9 h-9 rounded-full bg-ink-100 text-ink-600 grid place-items-center font-extrabold text-[13px]">
+                {(emp.full_name || emp.user_name || '?').slice(0, 1)}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-bold text-[14px]">{emp.full_name || emp.user_name}</span>
+                  <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 ${EMP_STATUS[emp.status]?.cls || 'bg-ink-100 text-ink-600'}`}>
+                    {EMP_STATUS[emp.status]?.label || emp.status}
+                  </span>
+                  {emp.department && <span className="text-[10px] text-ink-400">{emp.department}</span>}
+                </div>
+                <div className="text-[11px] text-ink-400">
+                  {emp.position || 'بدون وظيفة'}
+                  {emp.branch_name ? ` · ${emp.branch_name}` : ''}
+                  {emp.salary ? ` · ${money(emp.salary, 'ج.م')} ${PERIOD[emp.salary_period] || ''}` : ' · بدون راتب مسجل'}
+                  {emp.hire_date ? ` · من ${arDate(emp.hire_date)}` : ''}
+                  {emp.phone ? ` · ${emp.phone}` : ''}
+                </div>
+                {(emp.emergency_name || emp.emergency_phone) && (
+                  <div className="text-[11px] text-ink-400">في الطوارئ: {emp.emergency_name || ''} {emp.emergency_phone || ''}</div>
+                )}
+              </div>
+              <button onClick={() => openDocs(emp)} className="text-[11px] font-bold rounded-lg px-2.5 py-1.5 bg-ink-50 text-ink-500 hover:bg-ink-100">
+                مستندات ({emp.documents_count})
+              </button>
+              {emp.open_attendance_id ? (
+                <button onClick={() => punch(emp, 'out')} className="text-[11px] font-bold rounded-lg px-2.5 py-1.5 bg-rose-50 text-rose-600">انصراف</button>
+              ) : (
+                <button onClick={() => punch(emp, 'in')} disabled={emp.status === 'terminated'}
+                  className="text-[11px] font-bold rounded-lg px-2.5 py-1.5 bg-emerald-50 text-emerald-700 disabled:opacity-40">حضور</button>
+              )}
+              <button onClick={() => openEmployee(emp)} className="p-2 rounded-lg text-ink-400 hover:bg-ink-50"><Icon name="edit" className="w-4 h-4" /></button>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <Card className="p-5 lg:col-span-2">
+        <SectionTitle title="الحضور والانصراف" sub="سجل اليوم، مع عدد الساعات"
+          action={<input type="date" className="field !py-1.5 !px-2 !w-auto text-[12px]" value={attDate}
+            onChange={(e) => { setAttDate(e.target.value); loadAttendance(e.target.value); }} />} />
+        {attendance.length === 0 ? (
+          <p className="py-6 text-center text-[12px] text-ink-400">لا توجد سجلات حضور لهذا اليوم</p>
+        ) : (
+          <div className="divide-y divide-ink-50">
+            {attendance.map((a) => (
+              <div key={a.id} className="py-2.5 flex items-center gap-3 text-[12px]">
+                <span className="font-bold flex-1">{a.employee || '—'} <span className="text-ink-400 font-normal">{a.position || ''}</span></span>
+                <span className="num text-ink-500">{new Date(a.check_in).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</span>
+                <span className="num text-ink-400">{a.check_out ? new Date(a.check_out).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : 'لم يسجل انصراف'}</span>
+                <span className="num font-bold w-16 text-left">{a.hours ? `${a.hours} س` : '—'}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
       <Card className="p-5">
         <SectionTitle title="إعدادات المطعم" sub="الاسم والنسب المطبقة على الفواتير" />
         <Field label="اسم المطعم"><input className="field" value={s.restaurant_name || ''} onChange={(e) => setS({ ...s, restaurant_name: e.target.value })} /></Field>
@@ -102,6 +280,61 @@ export default function StaffPage() {
           </select>
         </Field>
         <button className="btn-primary w-full" onClick={add}>إضافة</button>
+      </Modal>
+
+      <Modal open={empOpen} onClose={() => { setEmpOpen(false); setEmpEdit(null); }} title={empEdit ? 'تعديل موظف' : 'موظف جديد'} wide>
+        <div className="grid gap-3 md:grid-cols-2">
+          <Field label="الاسم"><input className="field" value={ef.full_name} onChange={(e) => setEf({ ...ef, full_name: e.target.value })} /></Field>
+          <Field label="الوظيفة"><input className="field" value={ef.position} onChange={(e) => setEf({ ...ef, position: e.target.value })} placeholder="كاشير، شيف، ويتر…" /></Field>
+          <Field label="القسم"><input className="field" value={ef.department} onChange={(e) => setEf({ ...ef, department: e.target.value })} placeholder="الصالة، المطبخ، الكاشير" /></Field>
+          <Field label="الفرع">
+            <select className="field" value={ef.branch_id} onChange={(e) => setEf({ ...ef, branch_id: e.target.value })}>
+              <option value="">الفرع الرئيسي</option>
+              {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+          </Field>
+          <Field label="الهاتف"><input className="field num" value={ef.phone} onChange={(e) => setEf({ ...ef, phone: e.target.value })} /></Field>
+          <Field label="العنوان"><input className="field" value={ef.address} onChange={(e) => setEf({ ...ef, address: e.target.value })} /></Field>
+          <Field label="تاريخ التعيين"><input className="field" type="date" value={ef.hire_date} onChange={(e) => setEf({ ...ef, hire_date: e.target.value })} /></Field>
+          <Field label="الرقم القومي"><input className="field num" value={ef.national_id} onChange={(e) => setEf({ ...ef, national_id: e.target.value })} /></Field>
+          <Field label="الراتب"><input className="field num" value={ef.salary} onChange={(e) => setEf({ ...ef, salary: e.target.value })} inputMode="decimal" /></Field>
+          <Field label="دورة الراتب">
+            <select className="field" value={ef.salary_period} onChange={(e) => setEf({ ...ef, salary_period: e.target.value })}>
+              <option value="month">بالشهر</option>
+              <option value="day">باليوم</option>
+              <option value="hour">بالساعة</option>
+            </select>
+          </Field>
+          <Field label="اسم شخص للطوارئ"><input className="field" value={ef.emergency_name} onChange={(e) => setEf({ ...ef, emergency_name: e.target.value })} /></Field>
+          <Field label="هاتف الطوارئ"><input className="field num" value={ef.emergency_phone} onChange={(e) => setEf({ ...ef, emergency_phone: e.target.value })} /></Field>
+          <Field label="الحالة">
+            <select className="field" value={ef.status} onChange={(e) => setEf({ ...ef, status: e.target.value })}>
+              {Object.entries(EMP_STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+            </select>
+          </Field>
+          <Field label="ملاحظات"><input className="field" value={ef.notes} onChange={(e) => setEf({ ...ef, notes: e.target.value })} /></Field>
+        </div>
+        <button className="btn-primary w-full mt-3" onClick={saveEmployee}>حفظ</button>
+      </Modal>
+
+      <Modal open={!!docFor} onClose={() => setDocFor(null)} title={`مستندات ${docFor?.full_name || ''}`} wide>
+        <div className="grid grid-cols-12 gap-2 items-end">
+          <div className="col-span-6"><input className="field" placeholder="اسم المستند" value={df.title} onChange={(e) => setDf({ ...df, title: e.target.value })} /></div>
+          <div className="col-span-3"><input className="field" placeholder="مرجع" value={df.reference} onChange={(e) => setDf({ ...df, reference: e.target.value })} /></div>
+          <div className="col-span-2"><input className="field" type="date" value={df.expires_on} onChange={(e) => setDf({ ...df, expires_on: e.target.value })} /></div>
+          <button className="col-span-1 btn-primary !py-2 !px-0" onClick={addDoc}><Icon name="plus" className="w-4 h-4" /></button>
+        </div>
+        <div className="space-y-1.5 mt-3">
+          {docs.length === 0 ? (
+            <p className="text-[12px] text-ink-400">لا توجد مستندات مسجلة.</p>
+          ) : docs.map((d) => (
+            <div key={d.id} className="flex items-center gap-2 rounded-xl border border-ink-100 px-2.5 py-1.5 text-[12px]">
+              <span className="font-bold flex-1">{d.title}</span>
+              {d.reference && <span className="text-[11px] text-ink-400 num">{d.reference}</span>}
+              {d.expires_on && <span className="text-[11px] text-ink-400 num">ينتهي {arDate(d.expires_on)}</span>}
+            </div>
+          ))}
+        </div>
       </Modal>
 
       <Modal open={!!edit} onClose={() => setEdit(null)} title="تعديل موظف">

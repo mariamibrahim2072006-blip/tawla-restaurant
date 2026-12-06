@@ -60,6 +60,8 @@ function permissionFor(path, method) {
   if (path === '/staff' || path.startsWith('/staff/')) {
     return method === 'GET' ? 'staff.read' : 'staff.write';
   }
+  // HR records, documents and attendance sit with the staff permission pair.
+  if (path.startsWith('/hr')) return method === 'GET' ? 'staff.read' : 'staff.write';
   if (path === '/settings') return method === 'GET' ? 'settings.read' : 'settings.write';
   if (path.startsWith('/menu')) return method === 'GET' ? 'menu.read' : 'menu.write';
   if (path === '/stock/movements') return 'stock.movements';
@@ -1537,6 +1539,121 @@ export default async function handler(req) {
     }
 
     // ---------- staff ----------
+    // ---------- HR: employees, documents, attendance (section 13) ----------
+    if (path === '/hr/employees' && method === 'GET') {
+      const rows = await db()`select e.*, u.name as user_name, u.role as user_role, b.name as branch_name,
+          (select a.id from attendance a where a.employee_id = e.id and a.check_out is null order by a.id desc limit 1) as open_attendance_id,
+          (select a.check_in from attendance a where a.employee_id = e.id order by a.id desc limit 1) as last_check_in,
+          (select a.check_out from attendance a where a.employee_id = e.id order by a.id desc limit 1) as last_check_out,
+          (select count(*)::int from employee_documents d where d.employee_id = e.id) as documents_count
+        from employees e
+        left join users u on u.id = e.user_id
+        left join branches b on b.id = e.branch_id
+        where e.deleted_at is null order by e.id`;
+      const branches = await db()`select id, name from branches order by id`;
+      return json({ employees: rows, branches });
+    }
+
+    if (path === '/hr/employees' && method === 'POST') {
+      const name = String(body.full_name || '').trim();
+      if (name.length < 2) return json({ error: 'اسم الموظف مطلوب' }, 400);
+      const status = ['active', 'on_leave', 'suspended', 'terminated'].includes(body.status) ? body.status : 'active';
+      const [row] = await db()`insert into employees (user_id, branch_id, position, department, hire_date, salary, salary_period,
+          national_id, emergency_name, emergency_phone, full_name, phone, address, status, notes)
+        values (${num(body.user_id) || null},
+                coalesce(${num(body.branch_id) || null}::int, (select id from branches order by id limit 1)),
+                ${body.position || null}, ${body.department || null}, ${body.hire_date || null}::date,
+                ${body.salary != null && body.salary !== '' ? num(body.salary) : null}::numeric,
+                ${['hour', 'day', 'month'].includes(body.salary_period) ? body.salary_period : 'month'},
+                ${body.national_id || null}, ${body.emergency_name || null}, ${body.emergency_phone || null},
+                ${name.slice(0, 120)}, ${body.phone || null}, ${body.address || null}, ${status}, ${body.notes || null})
+        returning *`;
+      await audit(req, 'hr.employee.create', { actor: auth.id, entity: 'employee', entityId: row.id });
+      return json({ employee: row }, 201);
+    }
+
+    const hrEmployee = path.match(/^\/hr\/employees\/(\d+)(?:\/(documents))?$/);
+    if (hrEmployee) {
+      const id = Number(hrEmployee[1]);
+      const sub = hrEmployee[2];
+      if (sub === 'documents' && method === 'GET') {
+        const rows = await db()`select * from employee_documents where employee_id = ${id} order by id desc`;
+        return json({ documents: rows });
+      }
+      if (sub === 'documents' && method === 'POST') {
+        const title = String(body.title || '').trim();
+        if (!title) return json({ error: 'اسم المستند مطلوب' }, 400);
+        const [row] = await db()`insert into employee_documents (employee_id, title, kind, reference, issued_on, expires_on, note)
+          values (${id}, ${title.slice(0, 120)}, ${body.kind || null}, ${body.reference || null},
+                  ${body.issued_on || null}::date, ${body.expires_on || null}::date, ${body.note || null})
+          returning *`;
+        return json({ document: row }, 201);
+      }
+      if (!sub && method === 'PATCH') {
+        const status = ['active', 'on_leave', 'suspended', 'terminated'].includes(body.status) ? body.status : null;
+        const [row] = await db()`update employees set
+            full_name = coalesce(${body.full_name || null}, full_name),
+            phone = coalesce(${body.phone || null}, phone),
+            address = coalesce(${body.address || null}, address),
+            position = coalesce(${body.position || null}, position),
+            department = coalesce(${body.department || null}, department),
+            branch_id = coalesce(${num(body.branch_id) || null}::int, branch_id),
+            hire_date = coalesce(${body.hire_date || null}::date, hire_date),
+            salary = coalesce(${body.salary != null && body.salary !== '' ? num(body.salary) : null}::numeric, salary),
+            salary_period = coalesce(${['hour', 'day', 'month'].includes(body.salary_period) ? body.salary_period : null}, salary_period),
+            national_id = coalesce(${body.national_id || null}, national_id),
+            emergency_name = coalesce(${body.emergency_name || null}, emergency_name),
+            emergency_phone = coalesce(${body.emergency_phone || null}, emergency_phone),
+            notes = coalesce(${body.notes || null}, notes),
+            status = coalesce(${status}, status),
+            active = coalesce(${status ? status === 'active' : null}::boolean, active),
+            updated_at = now()
+          where id = ${id} and deleted_at is null returning *`;
+        return row ? json({ employee: row }) : json({ error: 'الموظف غير موجود' }, 404);
+      }
+      if (!sub && method === 'DELETE') {
+        await db()`update employees set deleted_at = now(), active = false where id = ${id}`;
+        return json({ ok: true });
+      }
+    }
+
+    if (path === '/hr/attendance' && method === 'GET') {
+      const date = url.searchParams.get('date');
+      const day = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
+      const rows = await db()`select a.*, coalesce(e.full_name, u.name) as employee, e.position,
+          case when a.check_out is null then null
+               else round(extract(epoch from (a.check_out - a.check_in)) / 3600.0, 2) end as hours
+        from attendance a
+        left join employees e on e.id = a.employee_id
+        left join users u on u.id = e.user_id
+        where (a.check_in at time zone ${TZ})::date = coalesce(${day}::date, (now() at time zone ${TZ})::date)
+        order by a.check_in desc`;
+      return json({ attendance: rows });
+    }
+
+    if (path === '/hr/attendance/clock-in' && method === 'POST') {
+      const employeeId = num(body.employee_id);
+      if (!employeeId) return json({ error: 'اختر الموظف' }, 400);
+      const [emp] = await db()`select id, status from employees where id = ${employeeId} and deleted_at is null`;
+      if (!emp) return json({ error: 'الموظف غير موجود' }, 404);
+      if (emp.status === 'terminated') return json({ error: 'الموظف منتهي الخدمة' }, 400);
+      const [open] = await db()`select id from attendance where employee_id = ${employeeId} and check_out is null order by id desc limit 1`;
+      if (open) return json({ error: 'مسجل حضور بالفعل، سجّل الانصراف أولاً' }, 400);
+      const [row] = await db()`insert into attendance (employee_id, check_in, method) values (${employeeId}, now(), 'manual') returning *`;
+      await audit(req, 'hr.attendance.in', { actor: auth.id, entity: 'employee', entityId: employeeId });
+      return json({ attendance: row }, 201);
+    }
+
+    if (path === '/hr/attendance/clock-out' && method === 'POST') {
+      const employeeId = num(body.employee_id);
+      if (!employeeId) return json({ error: 'اختر الموظف' }, 400);
+      const [open] = await db()`select id from attendance where employee_id = ${employeeId} and check_out is null order by id desc limit 1`;
+      if (!open) return json({ error: 'لا يوجد حضور مفتوح لهذا الموظف' }, 400);
+      const [row] = await db()`update attendance set check_out = now() where id = ${open.id} returning *`;
+      await audit(req, 'hr.attendance.out', { actor: auth.id, entity: 'employee', entityId: employeeId });
+      return json({ attendance: row });
+    }
+
     if (path === '/staff' && method === 'GET') {
       const rows = await db()`select id, name, role, active, created_at from staff order by id`;
       return json({ staff: rows });

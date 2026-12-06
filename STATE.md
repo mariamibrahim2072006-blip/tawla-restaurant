@@ -153,6 +153,33 @@ Not done in phase 7: stock
 transfers between branches; FIFO valuation (sales still deduct the average cost, not a specific
 batch); recipe versioning; expiry has no automatic alert or auto-waste job.
 
+## Phase 8 — employees, HR, attendance, shifts, payroll (slice A)
+
+Slice A is live and verified on the staff screen under الموارد البشرية:
+
+- `db/schema-v8.sql` adds the HR fields to `employees` (full name, phone, address,
+  department, status with a check constraint, emergency contact, notes), creates
+  `employee_documents`, and gives every existing login an employee record so attendance
+  has someone to point at.
+- Employee CRUD: `GET/POST /api/hr/employees`, `PATCH/DELETE /api/hr/employees/:id`.
+  The card shows position, branch, salary and pay cycle, hire date, phone, department,
+  emergency contact, document count and a status chip (على رأس العمل / في إجازة /
+  موقوف / منتهي الخدمة). The edit modal carries all 13 fields.
+- Documents: `GET/POST /api/hr/employees/:id/documents` with title, kind, reference,
+  issue and expiry date, note.
+- Attendance: `GET /api/hr/attendance?date=`, `POST /api/hr/attendance/clock-in`,
+  `POST /api/hr/attendance/clock-out`. Clock-in twice on the same day is refused (400).
+  Clock-out writes the hours worked. The attendance card lists the day's rows for any
+  date.
+- New routes are mapped in `permissionFor()`: `/hr*` reads need `staff.read`, writes need
+  `staff.write`.
+
+Still to build in phase 8: break tracking, late arrival and absence flags, overtime,
+shift planning and assignments, shift swapping, leave requests, holidays, payroll
+calculation with bonuses and deductions, payslips, payroll reports, evaluations,
+productivity metrics, staff tasks and activity logs. Employment status is recorded but
+does not yet block a suspended or terminated person from logging in.
+
 ## Phase 6 — kitchen display
 
 Done: incoming orders, stations (6), station filtering, per-item status, item and order
