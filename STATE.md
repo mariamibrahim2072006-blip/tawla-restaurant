@@ -36,9 +36,19 @@ Done in Phase 1:
   shared component classes, theme toggle, editorial login screen.
 - `docs/PHASES.md` ledger, `SECURITY.md`, this file.
 
+## Phase 2 progress
+
+- RBAC is live: `ROLE_PERMISSIONS` in `netlify/functions/api.mjs` maps every route to a
+  permission key and the role in the signed token decides. A cashier token gets 403 on
+  reports, staff, menu edits, stock changes and settings; it still reads orders, menu,
+  tables and stock, and can create and pay orders.
+- `GET /api/bootstrap` returns the caller's permission list; the UI hides navigation the
+  role cannot use and refuses to render those pages.
+- Verified with PIN 1234 (manager, 3 staff visible) and PIN 2345 (cashier, 1 staff visible).
+
 ## Next (Phase 2)
 
-1. Replace plain-text PINs with scrypt hashes, add lockout after failed attempts.
+1. Replace plain-text PINs with scrypt hashes, add lockout after failed attempts. (RBAC itself is done.)
 2. Password login for managers, sessions table, logout-everywhere, audit log writes.
 3. RBAC enforcement per route from `roles`/`permissions`.
 4. Move API handlers onto the v2 tables (`users`, `branches`, `system_settings`).

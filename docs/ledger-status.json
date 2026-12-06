@@ -612,5 +612,28 @@
   "s26-30": {
     "status": "deferred",
     "note": "no Docker: Vercel builds from the repo; a Dockerfile adds nothing to this deploy target"
+  },
+  "s24-3": {
+    "status": "partial",
+    "note": "role-based gate on every API route for manager vs cashier; the 7 seeded roles are not all mapped yet"
+  },
+  "s24-4": {
+    "status": "partial",
+    "note": "permission keys per route (orders/menu/stock/tables/reports/staff/settings); fine-grained per-record scoping comes with Phase 4-5"
+  },
+  "s24-6": {
+    "status": "done",
+    "note": "navigation and page rendering filtered by the permissions the API returns"
+  },
+  "s24-18": {
+    "status": "partial",
+    "note": "branch_id on the data model; single branch in use, so isolation is not yet exercised"
+  },
+  "sec2": {
+    "status": "partial",
+    "note": "manager/cashier separation enforced server-side; the remaining roles and the permissions tables are wired in the rest of Phase 2"
+  },
+  "s33.2-1": {
+    "status": "partial"
   }
 }
