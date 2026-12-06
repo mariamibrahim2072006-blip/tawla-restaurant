@@ -1,6 +1,6 @@
 # STATE — where the build is right now
 
-Last updated: 2026-12-07 00:40 EET
+Last updated: 2026-12-07 00:43 EET
 
 ## Live
 
@@ -305,6 +305,14 @@ toast "تم تحديث حالة التوصيل"; the public tracking endpoint re
 the driver name. Trial balance stayed balanced at 93,591.37 both sides after the test rows
 were removed. The test driver login, driver record, both test orders and their deliveries
 were deleted, so the board is empty; the three zones stay because they are real Cairo zones.
+
+Two older test orders were still sitting on the active board from earlier phases, ORD-1097
+(a delivery left in preparing at 18:30) and ORD-1106 (a takeaway left open at 21:32). Both
+were unpaid, so neither had a journal entry; they were removed the same way, with their stock
+movements reversed on branch 1. The active board is now empty (طلبات نشطة 0) and the trial
+balance is unchanged at 93,591.37 both sides. What is left in the database is 99 paid orders
+spread over the last seven days (30,414.68 in total), which is the demo sales history the
+reports are drawn from; that is a decision for her, not for me to delete.
 
 Known gaps: driver earnings (s15-15) are still to build, and delivery proof is a typed name,
 not a photo or a signature.
