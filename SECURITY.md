@@ -21,6 +21,8 @@ assessment has been done.
 | Role-based access control | `ROLE_PERMISSIONS` + `permissionFor()` | Every route maps to a permission key and the role in the signed token decides, before any query runs. A cashier gets 403 on reports, staff, menu edits, stock changes and settings. |
 | Login throttling | `login_attempts` table | Ten failed attempts from one address within ten minutes returns 429. |
 | Audit log writes | `audit_logs` | Logins, failed logins, throttled logins and every authorization denial are recorded with actor, route, permission and IP. |
+| Kitchen permission split | `kitchen.read` / `kitchen.write` in `ROLE_PERMISSIONS` + `permissionFor()` | A cook can move orders through preparation but gets 403 on creating an order, cancelling, staff, reports and settings. Verified 2026-12-06 against the live API. |
+| Order status trail | `order_status_history` | Every order status change (POS or kitchen) writes from_status, to_status, actor and time. |
 
 ## Not built yet (and when)
 
@@ -28,9 +30,9 @@ assessment has been done.
 | --- | --- | --- |
 
 | No password login, MFA, OTP, email verification, reset flow | Staff sign in with a 4-digit PIN only. | Phase 2 |
-| Only manager and cashier are mapped | Waiter, kitchen, accountant and driver fall back to the cashier set. | Phase 2 (remaining roles) |
+| Four roles have no screen yet | Waiter, accountant and driver have permission sets but no dedicated screens. The kitchen role has its board. | Phases 5, 8, 9 |
 | Per-staff lockout is not implemented | Throttling is per IP, so a distributed attack is not slowed. | Phase 2 |
-| Privileged writes are not all audited | Logins and denials are recorded; order/menu/stock changes are not yet. | Phase 6 |
+| Privileged writes are not all audited | Logins, denials, kitchen item/order status changes are recorded; menu, stock and staff edits are not yet. | Phase 12 |
 | No CSRF tokens | The API is token-authenticated with no cookie session, so CSRF surface is currently nil; revisit if cookies are introduced. | Phase 2 |
 | No file uploads | Nothing to secure yet. | Phase 7 |
 | No payment gateway | No card data touches the app; card payments are recorded as a method, not processed. | Phase 4 |

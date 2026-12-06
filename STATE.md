@@ -1,6 +1,6 @@
 # STATE — where the build is right now
 
-Last updated: 2026-12-06 18:27 EET
+Last updated: 2026-12-06 21:20 EET
 
 ## Live
 
@@ -18,6 +18,25 @@ Last updated: 2026-12-06 18:27 EET
 - Reports summary: today's totals, payment mix, 14-day trend, best sellers, hourly sales
 - Stock adjust writes a movement; low-stock list drives the header badge
 - Design system: brand palette, Amiri + Cairo, light and dark themes with a toggle
+- Kitchen display (`/` → شاشة المطبخ): `GET /api/kitchen/orders`, `PATCH /api/kitchen/items/:id`,
+  `PATCH /api/kitchen/orders/:id/status`, `PATCH /api/kitchen/orders/:id/priority`,
+  `GET /api/kitchen/metrics` — verified 2026-12-06 21:17 with ORD-1101: placed on `/site`,
+  appeared on the board within the 6s poll, moved new → preparing → ready → served,
+  customer tracking showed the new status, stock deducted by recipe, paid cash in the POS
+  and counted in the day's reports (6,173.34 across 17 paid orders).
+- Kitchen role added: staff screen accepts manager/cashier/waiter/kitchen/accountant/driver.
+  A kitchen login sees only the kitchen board and the orders list.
+- `db/schema-v3.sql` applied to the live database: stations per category, kitchen timestamps,
+  priority, per-item station and start/ready times.
+
+## Phase 6 — kitchen display
+
+Done: incoming orders, stations (6), station filtering, per-item status, item and order
+buttons, preparation timers, aging colours, late flag, priority, order and item notes,
+sound alert with a toggle, metrics strip, `order_status_history` on every change.
+Not done: push transport (the board polls every 6 seconds), allergen data (tables are
+empty and there is no screen to enter them), printer tickets, per-station routing of
+items to separate screens.
 
 ## Phase status
 

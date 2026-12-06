@@ -659,5 +659,150 @@
   "sec1-11": {
     "status": "partial",
     "note": "IP throttle only; account lockout lands with password login"
+  },
+  "s9-1": {
+    "status": "done",
+    "note": "Incoming orders stream onto the board from the orders table.",
+    "phase": 6
+  },
+  "s9-3": {
+    "status": "done",
+    "note": "Priority 0-2 per order, cycled from the card, sorted first.",
+    "phase": 6
+  },
+  "s9-4": {
+    "status": "done",
+    "note": "Live mm:ss timer per order from created_at.",
+    "phase": 6
+  },
+  "s9-5": {
+    "status": "done",
+    "note": "Green/amber/red aging plus a late flag against the item prep target.",
+    "phase": 6
+  },
+  "s9-6": {
+    "status": "done",
+    "note": "Six stations with filter tabs.",
+    "phase": 6
+  },
+  "s9-7": {
+    "status": "done",
+    "note": "Board filtered per station, ordered by priority then age.",
+    "phase": 6
+  },
+  "s9-8": {
+    "status": "done",
+    "note": "Per-item status new/preparing/ready with timestamps.",
+    "phase": 6
+  },
+  "s9-9": {
+    "status": "done",
+    "note": "Item notes and order notes shown on the card.",
+    "phase": 6
+  },
+  "s9-11": {
+    "status": "done",
+    "note": "Delayed count in the header strip and a red late state per card.",
+    "phase": 6
+  },
+  "s9-12": {
+    "status": "done",
+    "note": "WebAudio beep on a new order, with a sound on/off toggle.",
+    "phase": 6
+  },
+  "s9-13": {
+    "status": "done",
+    "note": "Item button moves new to preparing.",
+    "phase": 6
+  },
+  "s9-14": {
+    "status": "done",
+    "note": "Item button moves preparing to ready.",
+    "phase": 6
+  },
+  "s9-15": {
+    "status": "done",
+    "note": "Order buttons: preparing, ready, served, each writing order_status_history.",
+    "phase": 6
+  },
+  "s9-16": {
+    "status": "done",
+    "note": "Average and slowest preparation minutes, active orders, ready items per station.",
+    "phase": 6
+  },
+  "s9-17": {
+    "status": "done",
+    "note": "Hot kitchen station mapped from category.",
+    "phase": 6
+  },
+  "s9-18": {
+    "status": "done",
+    "note": "Cold station mapped from category.",
+    "phase": 6
+  },
+  "s9-19": {
+    "status": "done",
+    "note": "Grill station mapped from category.",
+    "phase": 6
+  },
+  "s9-20": {
+    "status": "done",
+    "note": "Bakery station exists; no bakery category yet so it shows empty.",
+    "phase": 6
+  },
+  "s9-21": {
+    "status": "done",
+    "note": "Drinks station mapped from category.",
+    "phase": 6
+  },
+  "s9-22": {
+    "status": "done",
+    "note": "Desserts station mapped from category.",
+    "phase": 6
+  },
+  "s9-2": {
+    "status": "partial",
+    "note": "The board refreshes by polling every 6 seconds; there is no websocket or SSE channel yet.",
+    "phase": 6
+  },
+  "s9-10": {
+    "status": "partial",
+    "note": "Allergen badges render from product_allergens, but her allergen tables are empty and there is no screen to fill them.",
+    "phase": 6
+  },
+  "s21-1": {
+    "status": "partial",
+    "note": "In-app toasts on the kitchen board only; no notification centre.",
+    "phase": 6
+  },
+  "s21-2": {
+    "status": "partial",
+    "note": "Real-time is polling on the kitchen board, not push.",
+    "phase": 6
+  },
+  "s21-7": {
+    "status": "partial",
+    "note": "New-order alert exists on the kitchen board (beep and toast); no email, SMS or push.",
+    "phase": 6
+  },
+  "s21-9": {
+    "status": "partial",
+    "note": "Order-ready state is written and shown on the customer tracking page; no outbound notification.",
+    "phase": 6
+  },
+  "s28-1": {
+    "status": "partial",
+    "note": "New orders appear within the 6 second poll.",
+    "phase": 6
+  },
+  "s28-2": {
+    "status": "partial",
+    "note": "Order status changes are stored and polled; no push channel.",
+    "phase": 6
+  },
+  "s28-3": {
+    "status": "partial",
+    "note": "Kitchen updates are polled, not pushed.",
+    "phase": 6
   }
 }
