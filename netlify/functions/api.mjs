@@ -350,6 +350,13 @@ async function postSale(orderId) {
     lines.push({ account: '5000', debit: cogs, description: 'تكلفة مبيعات' });
     lines.push({ account: '1200', credit: cogs, description: 'صرف مخزون' });
   }
+  // One payment row per paid order, so payment tracking and refunds have something to
+  // point at even for orders paid before this table was written.
+  const [hasPay] = await db()`select id from payments where order_id = ${orderId} limit 1`;
+  if (!hasPay) {
+    await db()`insert into payments (order_id, method, amount, status, created_at)
+      values (${orderId}, ${o.payment_method || 'cash'}, ${total}, 'captured', coalesce(${o.paid_at}::timestamptz, now()))`;
+  }
   return postEntry({ date: dayOf(o.paid_at),
     memo: `طلب ${o.code || o.id}`, source: 'sale', refType: 'order', refId: orderId, lines });
 }
@@ -404,6 +411,103 @@ async function postExpenseRow(expenseId) {
     lines: [{ account, debit: amount, description: e.category || 'مصروف' }, { account: cash, credit: amount, description: 'نقدية' }] });
   if (entryId) await db()`update expenses set account_code = ${account}, journal_entry_id = ${entryId} where id = ${expenseId}`;
   return entryId;
+}
+
+// ---------------------------------------------------------------- closing & refunds
+// Opening stock has to be in the ledger or the inventory account drifts negative the
+// moment cost of goods sold starts posting. One entry, posted once.
+async function postOpeningBalance() {
+  const [existing] = await db()`select id from journal_entries where source = 'opening' and ref_type = 'opening' limit 1`;
+  if (existing) return Number(existing.id);
+  const [v] = await db()`select coalesce(sum(bs.qty * i.cost_per_unit), 0) as value
+    from branch_stock bs join ingredients i on i.id = bs.ingredient_id`;
+  const value = Math.round(Number(v.value) * 100) / 100;
+  if (value <= 0) return null;
+  return postEntry({
+    date: '2025-01-01', memo: 'رصيد افتتاحي للمخزون', source: 'opening', refType: 'opening', refId: 0,
+    lines: [
+      { account: '1200', debit: value, description: 'مخزون افتتاحي' },
+      { account: '3000', credit: value, description: 'رأس المال' },
+    ],
+  });
+}
+
+// What the till should hold at the end of a business day, before anyone counts it.
+async function closingNumbers(dateStr) {
+  const day = dateStr;
+  const [sales] = await db()`select
+      coalesce(sum(case when payment_method = 'cash' then total else 0 end), 0) as cash_sales,
+      coalesce(sum(case when payment_method = 'card' then total else 0 end), 0) as card_sales,
+      coalesce(sum(case when payment_method = 'wallet' then total else 0 end), 0) as wallet_sales,
+      count(*)::int as orders_count
+    from orders where status = 'paid' and deleted_at is null
+      and (paid_at at time zone ${TZ})::date = ${day}::date`;
+  const [cash] = await db()`select coalesce(sum(jl.debit), 0) as inn, coalesce(sum(jl.credit), 0) as out
+    from journal_lines jl join journal_entries je on je.id = jl.entry_id
+    where jl.account_code = '1000' and je.entry_date = ${day}::date`;
+  const [refunds] = await db()`select coalesce(sum(r.amount), 0) as cash_refunds
+    from refunds r where r.status = 'done' and r.method = 'cash'
+      and (r.created_at at time zone ${TZ})::date = ${day}::date`;
+  return {
+    business_date: day,
+    cash_sales: Math.round(Number(sales.cash_sales) * 100) / 100,
+    card_sales: Math.round(Number(sales.card_sales) * 100) / 100,
+    wallet_sales: Math.round(Number(sales.wallet_sales) * 100) / 100,
+    orders_count: Number(sales.orders_count),
+    cash_in: Math.round(Number(cash.inn) * 100) / 100,
+    cash_out: Math.round(Number(cash.out) * 100) / 100,
+    cash_refunds: Math.round(Number(refunds.cash_refunds) * 100) / 100,
+  };
+}
+
+// A refund reverses part of a sale proportionally: revenue, service, VAT and the stock
+// it consumed all come back, so the P&L and the balance sheet stay honest.
+async function postRefund(orderId, amount, reason, method, actorId) {
+  const [o] = await db()`select * from orders where id = ${orderId}`;
+  if (!o) return { error: 'الطلب غير موجود', status: 404 };
+  if (o.status !== 'paid') return { error: 'لا يمكن استرجاع طلب غير مدفوع', status: 400 };
+  const total = Number(o.total);
+  const [{ refunded }] = await db()`select coalesce(sum(amount), 0) as refunded from refunds
+    where order_id = ${orderId} and status = 'done'`;
+  const remaining = Math.round((total - Number(refunded)) * 100) / 100;
+  const value = Math.round(Math.min(Number(amount) || 0, remaining) * 100) / 100;
+  if (value <= 0) return { error: 'المبلغ أكبر من المتاح للاسترجاع أو غير صالح', status: 400 };
+  const pay = method === 'cash' || method === 'card' || method === 'wallet'
+    ? method
+    : (o.payment_method || 'cash');
+
+  let [payment] = await db()`select * from payments where order_id = ${orderId} order by id limit 1`;
+  if (!payment) {
+    [payment] = await db()`insert into payments (order_id, method, amount, status, created_by, created_at)
+      values (${orderId}, ${o.payment_method || 'cash'}, ${total}, 'captured', ${actorId}, coalesce(${o.paid_at}::timestamptz, now()))
+      returning *`;
+  }
+  const [row] = await db()`insert into refunds (payment_id, order_id, amount, reason, status, created_by, method)
+    values (${payment.id}, ${orderId}, ${value}, ${reason || null}, 'done', ${actorId}, ${pay}) returning *`;
+
+  const share = total > 0 ? value / total : 0;
+  const revenue = Math.round(Number(o.subtotal || 0) * share * 100) / 100;
+  const service = Math.round(Number(o.service || 0) * share * 100) / 100;
+  const tax = Math.round((value - revenue - service) * 100) / 100;
+  const cashAccount = pay === 'cash' ? '1000' : '1010';
+  const lines = [
+    { account: '4000', debit: revenue, description: 'مرتجع مبيعات' },
+    { account: cashAccount, credit: value, description: 'رد مبلغ' },
+  ];
+  if (service > 0) lines.push({ account: '4100', debit: service, description: 'مرتجع خدمة' });
+  if (tax > 0) lines.push({ account: '2100', debit: tax, description: 'مرتجع ضريبة' });
+  const cogs = Math.round((await orderCost(orderId)) * share * 100) / 100;
+  if (cogs > 0) {
+    lines.push({ account: '1200', debit: cogs, description: 'إرجاع مخزون' });
+    lines.push({ account: '5000', credit: cogs, description: 'عكس تكلفة مبيعات' });
+  }
+  const entryId = await postEntry({
+    date: dayOf(new Date()), memo: `مرتجع ${o.code || o.id}`, source: 'refund', refType: 'refund', refId: row.id, lines,
+  });
+  await db()`update refunds set journal_entry_id = ${entryId} where id = ${row.id}`;
+  await db()`insert into financial_transactions (branch_id, kind, ref_type, ref_id, amount, direction, description)
+    values (${o.branch_id || null}, 'refund', 'refund', ${row.id}, ${value}, 'out', ${`مرتجع ${o.code || o.id}`})`;
+  return { refund: { ...row, journal_entry_id: entryId }, remaining: Math.round((remaining - value) * 100) / 100 };
 }
 
 // Grace periods for lateness and overtime, in one row.
@@ -799,6 +903,12 @@ export default async function handler(req) {
             code = coalesce(code, ${orderCode(id)})
           where id = ${id}`;
         if (o.table_id) await db()`update dining_tables set status = 'free' where id = ${o.table_id}`;
+        try {
+          await db()`insert into payments (order_id, method, amount, status, created_by)
+            values (${id}, ${payment}, ${total}, 'captured', ${await userIdOf(auth)})`;
+          await db()`insert into financial_transactions (branch_id, kind, ref_type, ref_id, amount, direction, description)
+            values (${o.branch_id || null}, 'sale', 'order', ${id}, ${total}, 'in', ${`تحصيل ${orderCode(id)}`})`;
+        } catch (e) { console.error('payment row', e.message); }
         try { await postSale(id); } catch (e) { console.error('postSale', e.message); }
         const fresh = await loadOrder(id);
         return json({ order: { ...fresh, code: fresh.code || orderCode(fresh.id) } });
@@ -2473,6 +2583,112 @@ export default async function handler(req) {
         where al.action like 'hr.%' or al.action like 'auth.%' or al.entity in ('employee', 'shift', 'payroll_run')
         order by al.created_at desc limit ${limit}`;
       return json({ activity: rows });
+    }
+
+    // ---------- Closing, refunds and payment tracking (sections 14, 19) ----------
+    if (path === '/finance/opening-balance' && method === 'POST') {
+      const id = await postOpeningBalance();
+      await audit(req, 'finance.opening', { actor: auth.id, entity: 'journal', entityId: id });
+      return json({ journal_entry_id: id, posted: !!id });
+    }
+
+    if (path === '/finance/daily-closing' && method === 'GET') {
+      const d = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('date') || '')
+        ? url.searchParams.get('date')
+        : (await db()`select (now() at time zone ${TZ})::date as d`)[0].d;
+      const day = dayOf(d);
+      const numbers = await closingNumbers(day);
+      const [existing] = await db()`select dc.*, u.name as closed_by_name from daily_closings dc
+        left join users u on u.id = dc.closed_by
+        where dc.business_date = ${day}::date order by dc.id desc limit 1`;
+      const float = existing ? Number(existing.opening_float) : 0;
+      const expected = Math.round((float + numbers.cash_in - numbers.cash_out) * 100) / 100;
+      return json({ date: day, numbers, opening_float: float, expected_cash: expected,
+        closing: existing ? { ...existing, difference: Number(existing.difference) } : null });
+    }
+
+    if (path === '/finance/daily-closing' && method === 'POST') {
+      const d = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || '')) ? String(body.date) : null;
+      const day = dayOf(d);
+      const numbers = await closingNumbers(day);
+      const openingFloat = Math.round(num(body.opening_float) * 100) / 100;
+      const counted = Math.round(num(body.counted_cash) * 100) / 100;
+      const expected = Math.round((openingFloat + numbers.cash_in - numbers.cash_out) * 100) / 100;
+      const difference = Math.round((counted - expected) * 100) / 100;
+      const [row] = await db()`insert into daily_closings (branch_id, business_date, opening_float, cash_sales,
+          card_sales, wallet_sales, cash_refunds, cash_out, expected_cash, counted_cash, difference, orders_count,
+          notes, closed_by)
+        values ((select id from branches order by id limit 1), ${day}::date, ${openingFloat}, ${numbers.cash_sales},
+          ${numbers.card_sales}, ${numbers.wallet_sales}, ${numbers.cash_refunds}, ${numbers.cash_out}, ${expected},
+          ${counted}, ${difference}, ${numbers.orders_count}, ${body.notes || null}, ${await userIdOf(auth)})
+        on conflict (branch_id, business_date) do update set
+          opening_float = excluded.opening_float, cash_sales = excluded.cash_sales, card_sales = excluded.card_sales,
+          wallet_sales = excluded.wallet_sales, cash_refunds = excluded.cash_refunds, cash_out = excluded.cash_out,
+          expected_cash = excluded.expected_cash, counted_cash = excluded.counted_cash,
+          difference = excluded.difference, orders_count = excluded.orders_count, notes = excluded.notes,
+          closed_by = excluded.closed_by, closed_at = now()
+        returning *`;
+      let entryId = null;
+      if (Math.abs(difference) >= 0.01) {
+        const lines = difference < 0
+          ? [{ account: '6800', debit: Math.abs(difference), description: 'عجز صندوق' },
+             { account: '1000', credit: Math.abs(difference), description: 'تسوية صندوق' }]
+          : [{ account: '1000', debit: difference, description: 'تسوية صندوق' },
+             { account: '6800', credit: difference, description: 'زيادة صندوق' }];
+        entryId = await postEntry({ date: day, memo: `إغلاق يوم ${day}`, source: 'closing',
+          refType: 'daily_closing', refId: row.id, lines });
+        await db()`update daily_closings set journal_entry_id = ${entryId} where id = ${row.id}`;
+      }
+      await audit(req, 'finance.closing', { actor: auth.id, entity: 'daily_closing', entityId: row.id,
+        meta: { day, counted, expected, difference } });
+      return json({ closing: { ...row, journal_entry_id: entryId }, expected_cash: expected, difference }, 201);
+    }
+
+    if (path === '/finance/refunds' && method === 'GET') {
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('from') || '') ? url.searchParams.get('from') : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('to') || '') ? url.searchParams.get('to') : null;
+      const rows = await db()`select r.*, o.code, o.customer_name, o.total as order_total, u.name as created_by_name
+        from refunds r left join orders o on o.id = r.order_id left join users u on u.id = r.created_by
+        where (${from}::date is null or (r.created_at at time zone ${TZ})::date >= ${from}::date)
+          and (${to}::date is null or (r.created_at at time zone ${TZ})::date <= ${to}::date)
+        order by r.created_at desc limit 200`;
+      const [tot] = await db()`select coalesce(sum(amount), 0) as total, count(*)::int as n from refunds
+        where status = 'done'
+          and (${from}::date is null or (created_at at time zone ${TZ})::date >= ${from}::date)
+          and (${to}::date is null or (created_at at time zone ${TZ})::date <= ${to}::date)`;
+      return json({ refunds: rows, total: tot.total, count: tot.n });
+    }
+
+    if (path === '/finance/refunds' && method === 'POST') {
+      let orderId = num(body.order_id);
+      if (!orderId && body.order_code) {
+        const [found] = await db()`select id from orders where code = ${String(body.order_code).trim()} limit 1`;
+        orderId = found ? Number(found.id) : 0;
+      }
+      if (!orderId) return json({ error: 'رقم الطلب أو كوده مطلوب' }, 400);
+      const res = await postRefund(orderId, num(body.amount), body.reason, body.method, await userIdOf(auth));
+      if (res.error) return json({ error: res.error }, res.status || 400);
+      await audit(req, 'finance.refund', { actor: auth.id, entity: 'refund', entityId: res.refund.id,
+        meta: { orderId, amount: num(body.amount) } });
+      return json(res, 201);
+    }
+
+    if (path === '/finance/payments' && method === 'GET') {
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('from') || '') ? url.searchParams.get('from') : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('to') || '') ? url.searchParams.get('to') : null;
+      const rows = await db()`select p.*, o.code, o.customer_name,
+          coalesce((select sum(r.amount) from refunds r where r.payment_id = p.id and r.status = 'done'), 0) as refunded
+        from payments p left join orders o on o.id = p.order_id
+        where (${from}::date is null or (p.created_at at time zone ${TZ})::date >= ${from}::date)
+          and (${to}::date is null or (p.created_at at time zone ${TZ})::date <= ${to}::date)
+        order by p.created_at desc limit 300`;
+      const byMethod = {};
+      for (const r of rows) {
+        const k = r.method || 'cash';
+        byMethod[k] = Math.round(((byMethod[k] || 0) + Number(r.amount) - Number(r.refunded)) * 100) / 100;
+      }
+      return json({ payments: rows, by_method: byMethod,
+        total: Math.round(rows.reduce((s, r) => s + Number(r.amount) - Number(r.refunded), 0) * 100) / 100 });
     }
 
     // ---------- Finance & accounting (section 14) ----------

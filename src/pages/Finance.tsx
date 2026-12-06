@@ -5,7 +5,7 @@ import { api } from '../lib/api';
 import { money, todayISO, arDate } from '../lib/format';
 import Icon from '../components/Icon';
 
-type Tab = 'overview' | 'pnl' | 'balance' | 'trial' | 'cashflow' | 'journal' | 'expenses' | 'arap' | 'accounts';
+type Tab = 'overview' | 'pnl' | 'balance' | 'trial' | 'cashflow' | 'closing' | 'journal' | 'expenses' | 'refunds' | 'arap' | 'accounts';
 
 const TABS: { key: Tab; label: string; perm?: string }[] = [
   { key: 'overview', label: 'نظرة عامة' },
@@ -13,8 +13,10 @@ const TABS: { key: Tab; label: string; perm?: string }[] = [
   { key: 'balance', label: 'الميزانية العمومية' },
   { key: 'trial', label: 'ميزان المراجعة' },
   { key: 'cashflow', label: 'التدفق النقدي' },
+  { key: 'closing', label: 'الإغلاق اليومي' },
   { key: 'journal', label: 'القيود اليومية' },
   { key: 'expenses', label: 'المصروفات' },
+  { key: 'refunds', label: 'المرتجعات والمدفوعات' },
   { key: 'arap', label: 'العملاء والموردين' },
   { key: 'accounts', label: 'دليل الحسابات' },
 ];
@@ -30,10 +32,16 @@ type JEntry = { id: number; code?: string; entry_date: string; memo?: string; so
 type Expense = { id: number; category: string; amount: string; note?: string; spent_at: string; method?: string; account_code?: string; account_name?: string; branch_name?: string };
 type Cat = { id: number; name: string; account_code: string; used: number };
 type Ar = { orders: { id: number; code: string; customer_name?: string; customer_phone?: string; total: string; status: string; created_at: string; items: number }[]; total: string };
+type ClosingNumbers = { cash_sales: number; card_sales: number; wallet_sales: number; orders_count: number; cash_in: number; cash_out: number; cash_refunds: number };
+type Closing = { id: number; business_date: string; opening_float: string; expected_cash: string; counted_cash: string; difference: number; notes?: string; closed_by_name?: string; closed_at: string; journal_entry_id?: number };
+type ClosingRes = { date: string; numbers: ClosingNumbers; opening_float: number; expected_cash: number; closing: Closing | null };
+type Refund = { id: number; order_id: number; code?: string; customer_name?: string; amount: string; reason?: string; method?: string; created_at: string; created_by_name?: string };
+type Payment = { id: number; order_id: number; code?: string; method: string; amount: string; refunded: string; status: string; created_at: string };
 type Cf = { rows: { day: string; source: string; inn: string; out: string }[]; totals: { inn: number; out: number; net: number } };
 type Ap = { invoices: { id: number; number?: string; supplier?: string; total: string; paid: string; remaining: number; due_on?: string; status: string }[]; total: number };
 
 const KIND: Record<string, string> = { asset: 'أصول', liability: 'التزامات', equity: 'حقوق ملكية', revenue: 'إيرادات', expense: 'مصروفات' };
+const PAYMENT_LABEL: Record<string, string> = { cash: 'نقدي', card: 'بطاقة', wallet: 'محفظة' };
 const SOURCE: Record<string, string> = { sale: 'مبيعات', purchase: 'مشتريات', payment: 'سداد موردين', payroll: 'رواتب', expense: 'مصروف', manual: 'يدوي' };
 
 export default function Finance() {
@@ -61,6 +69,16 @@ export default function Finance() {
   const [ar, setAr] = useState<Ar | null>(null);
   const [ap, setAp] = useState<Ap | null>(null);
   const [cf, setCf] = useState<Cf | null>(null);
+  const [closing, setClosing] = useState<ClosingRes | null>(null);
+  const [counted, setCounted] = useState('');
+  const [float, setFloat] = useState('');
+  const [closeNote, setCloseNote] = useState('');
+  const [refunds, setRefunds] = useState<Refund[]>([]);
+  const [refundTotal, setRefundTotal] = useState('0');
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [byMethod, setByMethod] = useState<Record<string, number>>({});
+  const [refForm, setRefForm] = useState(false);
+  const [refDraft, setRefDraft] = useState({ order_code: '', amount: '', reason: '', method: 'cash' });
   const [accounts, setAccounts] = useState<Account[]>([]);
 
   const [openEntry, setOpenEntry] = useState<JEntry | null>(null);
@@ -90,6 +108,33 @@ export default function Finance() {
       if (t === 'balance') setBs(await api<Bs>(`/finance/balance-sheet?as_of=${to}`));
       if (t === 'trial') setTb(await api<{ rows: TbRow[]; totals: { debit: number; credit: number } }>(`/finance/trial-balance?${range}`));
       if (t === 'cashflow') setCf(await api<Cf>(`/finance/cash-flow?${range}`));
+      if (t === 'closing') {
+        let c = await api<ClosingRes>(`/finance/daily-closing?date=${to}`);
+        if (!c.closing && c.numbers.orders_count === 0) {
+          // Before midnight there is nothing to close yet; show the last business day instead.
+          const d = new Date(`${to}T12:00:00`);
+          d.setDate(d.getDate() - 1);
+          const pad = (x: number) => String(x).padStart(2, '0');
+          const prev = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+          c = await api<ClosingRes>(`/finance/daily-closing?date=${prev}`);
+          // Move the whole screen to the day being closed, so the totals and the form agree.
+          if (c.numbers.orders_count > 0) { setTo(prev); return; }
+        }
+        setClosing(c);
+        setFloat(String(c.closing?.opening_float ?? c.opening_float ?? ''));
+        setCounted(String(c.closing?.counted_cash ?? ''));
+        setCloseNote(c.closing?.notes || '');
+      }
+      if (t === 'refunds') {
+        const [r, p] = await Promise.all([
+          api<{ refunds: Refund[]; total: string }>(`/finance/refunds?${range}`),
+          api<{ payments: Payment[]; by_method: Record<string, number> }>(`/finance/payments?${range}`),
+        ]);
+        setRefunds(r.refunds);
+        setRefundTotal(r.total);
+        setPayments(p.payments);
+        setByMethod(p.by_method || {});
+      }
       if (t === 'journal') setJournal((await api<{ entries: JEntry[] }>(`/finance/journal?${range}&limit=200`)).entries);
       if (t === 'expenses') {
         const [r, c] = await Promise.all([
@@ -131,6 +176,32 @@ export default function Finance() {
       setExpForm(false);
       setDraft({ category: 'أخرى', amount: '', note: '', spent_at: todayISO(), method: 'cash' });
       await loadTab('expenses');
+    } catch (e: any) { push(e.message, 'err'); } finally { setBusy(false); }
+  };
+
+  const saveClosing = async () => {
+    if (counted === '') return push('اكتب المبلغ المعدود في الدرج', 'err');
+    setBusy(true);
+    try {
+      const r = await api<{ expected_cash: number; difference: number }>('/finance/daily-closing', {
+        method: 'POST', body: { date: closing?.date || to, opening_float: Number(float || 0), counted_cash: Number(counted), notes: closeNote },
+      });
+      push(Math.abs(r.difference) < 0.01 ? 'تم إغلاق اليوم، الصندوق مطابق' : `تم إغلاق اليوم، الفرق ${money(r.difference, currency)}`, 'ok');
+      await loadTab('closing');
+    } catch (e: any) { push(e.message, 'err'); } finally { setBusy(false); }
+  };
+
+  const addRefund = async () => {
+    if (!refDraft.order_code.trim()) return push('اكتب كود الطلب', 'err');
+    const amount = Number(refDraft.amount);
+    if (!amount || amount <= 0) return push('اكتب المبلغ', 'err');
+    setBusy(true);
+    try {
+      await api('/finance/refunds', { method: 'POST', body: { ...refDraft, amount } });
+      push('تم تسجيل المرتجع وترحيله', 'ok');
+      setRefForm(false);
+      setRefDraft({ order_code: '', amount: '', reason: '', method: 'cash' });
+      await loadTab('refunds');
     } catch (e: any) { push(e.message, 'err'); } finally { setBusy(false); }
   };
 
@@ -393,6 +464,104 @@ export default function Finance() {
         </>
       )}
 
+      {tab === 'closing' && closing && (
+        <>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <Stat label="مبيعات نقدية" value={money(closing.numbers.cash_sales, currency)} icon="cash" hint={`${closing.numbers.orders_count} طلب مدفوع`} />
+            <Stat label="بطاقة ومحفظة" value={money(closing.numbers.card_sales + closing.numbers.wallet_sales, currency)} icon="card" hint="لا تدخل الدرج" />
+            <Stat label="خارج من الصندوق" value={money(closing.numbers.cash_out, currency)} icon="box" tone="warn" hint="مدفوعات ومصروفات نقدية" />
+            <Stat label="المتوقع في الدرج" value={money(closing.expected_cash, currency)} icon="sparkle" tone="dark" hint={`رصيد بداية ${money(float || 0, currency)}`} />
+          </div>
+          <Card className="p-5">
+            <SectionTitle title={`إغلاق يوم ${arDate(closing.date)}`} sub="عدّ الدرج واكتب المبلغ الفعلي؛ الفرق يُرحَّل على حساب الفروق النقدية" />
+            <div className="grid sm:grid-cols-3 gap-3">
+              <Field label="رصيد بداية اليوم (الفكة)">
+                <input type="number" value={float} onChange={(e) => setFloat(e.target.value)} className="field num" placeholder="0" />
+              </Field>
+              <Field label="المعدود فعلياً في الدرج">
+                <input type="number" value={counted} onChange={(e) => setCounted(e.target.value)} className="field num" placeholder="0" />
+              </Field>
+              <Field label="الفرق">
+                <div className={`field num font-extrabold ${Math.abs(Number(counted || 0) - closing.expected_cash) < 0.01 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                  {counted === '' ? '—' : money(Number(counted) - closing.expected_cash, currency)}
+                </div>
+              </Field>
+            </div>
+            <div className="mt-3">
+              <Field label="ملاحظات">
+                <input value={closeNote} onChange={(e) => setCloseNote(e.target.value)} className="field" placeholder="مثال: عجز ٣٣ ج بسبب فكة ناقصة" />
+              </Field>
+            </div>
+            <div className="flex gap-2 mt-3">
+              {canWrite && <button onClick={saveClosing} disabled={busy} className="btn-primary">إغلاق اليوم وترحيل الفرق</button>}
+              {closing.closing && (
+                <span className="chip bg-emerald-100 text-emerald-700 self-center">
+                  مُغلق · فرق {money(closing.closing.difference, currency)}{closing.closing.journal_entry_id ? ` · قيد #${closing.closing.journal_entry_id}` : ''}
+                </span>
+              )}
+            </div>
+            <div className="mt-4 pt-3 border-t border-ink-100 grid sm:grid-cols-3 gap-3 text-[12px] text-ink-500">
+              <div>داخل الصندوق اليوم: <b className="num">{money(closing.numbers.cash_in, currency)}</b></div>
+              <div>خارج الصندوق اليوم: <b className="num">{money(closing.numbers.cash_out, currency)}</b></div>
+              <div>مرتجعات نقدية: <b className="num">{money(closing.numbers.cash_refunds, currency)}</b></div>
+            </div>
+          </Card>
+        </>
+      )}
+
+      {tab === 'refunds' && (
+        <>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <Stat label="المرتجعات" value={money(refundTotal, currency)} icon="minus" tone="warn" hint={`${refunds.length} مرتجع`} />
+            {['cash', 'card', 'wallet'].map((m) => (
+              <Stat key={m} label={`محصّل ${m === 'cash' ? 'نقدي' : m === 'card' ? 'بطاقة' : 'محفظة'}`} value={money(byMethod[m] || 0, currency)} icon={m === 'cash' ? 'cash' : 'card'} hint="صافي بعد المرتجعات" />
+            ))}
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="flex-1" />
+            {canWrite && <button onClick={() => setRefForm(true)} className="btn-primary"><Icon name="minus" className="w-4 h-4" /> مرتجع جديد</button>}
+          </div>
+          <div className="grid lg:grid-cols-2 gap-4">
+            <Card className="p-0 overflow-hidden">
+              <div className="p-4 border-b border-ink-100">
+                <SectionTitle title="المرتجعات" sub={`${refunds.length} مرتجع في الفترة`} />
+              </div>
+              {refunds.length === 0 ? <Empty text="لا مرتجعات في هذه الفترة" /> : (
+                <div className="max-h-[400px] overflow-auto scroll-thin">
+                  {refunds.map((r) => (
+                    <div key={r.id} className="flex items-center gap-3 p-3 border-b border-ink-100">
+                      <div className="flex-1 min-w-0">
+                        <div className="text-sm font-bold truncate">{r.code || `طلب ${r.order_id}`} · {r.customer_name || 'عميل'}</div>
+                        <div className="text-[11px] text-ink-400">{r.reason || 'بدون سبب'} · {arDate(r.created_at)}</div>
+                      </div>
+                      <span className="num text-sm font-extrabold text-rose-600">{money(r.amount, currency)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+            <Card className="p-0 overflow-hidden">
+              <div className="p-4 border-b border-ink-100">
+                <SectionTitle title="المدفوعات" sub={`${payments.length} عملية دفع مسجلة`} />
+              </div>
+              {payments.length === 0 ? <Empty text="لا مدفوعات مسجلة في هذه الفترة" /> : (
+                <div className="max-h-[400px] overflow-auto scroll-thin">
+                  {payments.map((p) => (
+                    <div key={p.id} className="flex items-center gap-3 p-3 border-b border-ink-100">
+                      <div className="flex-1 min-w-0">
+                        <div className="text-sm font-bold truncate">{p.code || `طلب ${p.order_id}`}</div>
+                        <div className="text-[11px] text-ink-400">{PAYMENT_LABEL[p.method] || p.method} · {arDate(p.created_at)}{Number(p.refunded) ? ` · مرتجع ${money(p.refunded, currency)}` : ''}</div>
+                      </div>
+                      <span className="num text-sm font-extrabold">{money(Number(p.amount) - Number(p.refunded), currency)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          </div>
+        </>
+      )}
+
       {tab === 'journal' && (
         <Card className="p-0 overflow-hidden">
           <div className="p-4 border-b border-ink-100">
@@ -573,6 +742,31 @@ export default function Finance() {
             </table>
           </div>
         )}
+      </Modal>
+
+      <Modal open={refForm} onClose={() => setRefForm(false)} title="مرتجع جديد">
+        <div className="space-y-3">
+          <Field label="كود الطلب">
+            <input value={refDraft.order_code} onChange={(e) => setRefDraft({ ...refDraft, order_code: e.target.value })} className="field num" placeholder="ORD-1105" />
+          </Field>
+          <Field label="المبلغ">
+            <input type="number" inputMode="decimal" value={refDraft.amount} onChange={(e) => setRefDraft({ ...refDraft, amount: e.target.value })} className="field num" placeholder="0" />
+          </Field>
+          <Field label="السبب">
+            <input value={refDraft.reason} onChange={(e) => setRefDraft({ ...refDraft, reason: e.target.value })} className="field" placeholder="مثال: طبق رجع" />
+          </Field>
+          <Field label="طريقة الرد">
+            <select value={refDraft.method} onChange={(e) => setRefDraft({ ...refDraft, method: e.target.value })} className="field">
+              <option value="cash">نقدية</option>
+              <option value="card">بطاقة</option>
+              <option value="wallet">محفظة</option>
+            </select>
+          </Field>
+          <div className="flex gap-2 pt-1">
+            <button onClick={addRefund} disabled={busy} className="btn-primary flex-1">حفظ وترحيل</button>
+            <button onClick={() => setRefForm(false)} className="btn-ghost">إلغاء</button>
+          </div>
+        </div>
       </Modal>
 
       <Modal open={expForm} onClose={() => setExpForm(false)} title="مصروف جديد">

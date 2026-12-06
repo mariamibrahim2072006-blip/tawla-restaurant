@@ -1253,8 +1253,43 @@
     "phase": 9
   },
   "s14": {
-    "status": "partial",
-    "note": "Double-entry ledger, expenses, AP/AR, cash flow, P&L, balance sheet and trial balance are live; daily closing, register reconciliation, refunds and payment tracking remain",
+    "status": "done",
+    "note": "Section 14 complete: ledger, expenses, AP/AR, cash flow, P&L, balance sheet, trial balance, daily closing, register reconciliation, refunds and payment tracking",
+    "phase": 9
+  },
+  "s14-8": {
+    "status": "done",
+    "note": "Refunds from the finance screen by order code: the amount is capped at what is left of the order, and the entry reverses revenue, service and VAT proportionally, puts the stock value back into inventory and reverses the cost of sales, so the P&L and the balance sheet both stay correct (POST /api/finance/refunds, GET /api/finance/refunds).",
+    "phase": 9
+  },
+  "s14-11": {
+    "status": "done",
+    "note": "Daily closing: for a chosen day the screen shows cash, card and wallet sales, what went in and out of the drawer, and what the till should hold; the manager types the counted amount, the difference is computed and posted to a cash-differences account, and the day is saved as closed with who closed it and when (GET/POST /api/finance/daily-closing).",
+    "phase": 9
+  },
+  "s14-12": {
+    "status": "done",
+    "note": "Cash register reconciliation: the expected drawer is opening float plus the cash account debits minus its credits for that business day, taken from the journal rather than from the order list, and the counted amount is compared against it with the difference on the screen and in the ledger.",
+    "phase": 9
+  },
+  "s14-13": {
+    "status": "done",
+    "note": "Payment tracking: every paid order writes a payment row with its method, amount and status, the payments screen lists them with the refund taken off each one, and the period is totalled by method (GET /api/finance/payments). Orders paid before this was built were backfilled from their own paid amount and method.",
+    "phase": 9
+  },
+  "s14-24": {
+    "status": "done",
+    "note": "Average order value on the sales report (avg_ticket in GET /api/reports/summary), shown on the reports screen.",
+    "phase": 9
+  },
+  "s14-25": {
+    "status": "done",
+    "note": "Sales trend over the last days on the sales report: revenue and order count per day, charted on the reports screen (days in GET /api/reports/summary).",
+    "phase": 9
+  },
+  "s14-26": {
+    "status": "done",
+    "note": "Payment method distribution on the sales report: cash, card and wallet split of the period, on the reports screen and in the finance payments tab (GET /api/reports/summary, GET /api/finance/payments).",
     "phase": 9
   }
 }

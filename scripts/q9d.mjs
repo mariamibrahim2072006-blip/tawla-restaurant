@@ -1,0 +1,10 @@
+import { neon } from '@neondatabase/serverless';
+import fs from 'node:fs';
+const url = fs.readFileSync('/downloads/.secrets/neon', 'utf8').trim();
+const sql = neon(url);
+const q = async (l, t, p = []) => { try { const r = await sql(t, p); console.log(l, JSON.stringify(r)); } catch (e) { console.log(l, 'ERR', e.message); } };
+await q('tables', "select table_name from information_schema.tables where table_schema='public' order by 1");
+await q('payments', "select column_name, data_type from information_schema.columns where table_name='payments' order by ordinal_position");
+await q('cash', "select column_name from information_schema.columns where table_name like '%cash%' or table_name like '%closing%' or table_name like '%drawer%'");
+await q('refunds', "select column_name from information_schema.columns where table_name like '%refund%'");
+await q('accounts', "select code,name,kind from accounts order by code");

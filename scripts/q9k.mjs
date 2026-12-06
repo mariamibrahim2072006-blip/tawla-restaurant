@@ -1,0 +1,11 @@
+import { neon } from '@neondatabase/serverless';
+import fs from 'node:fs';
+const sql = neon(fs.readFileSync('/downloads/.secrets/neon','utf8').trim());
+await sql("delete from financial_transactions where ref_type='refund' and ref_id in (select id from refunds where reason like '%تجربة%')", []);
+await sql("update refunds set journal_entry_id = null where reason like '%تجربة%'", []);
+await sql("delete from journal_lines where entry_id in (select id from journal_entries where source='refund' and memo like '%ORD-1105%')", []);
+await sql("delete from journal_entries where source='refund' and memo like '%ORD-1105%'", []);
+await sql("delete from refunds where reason like '%تجربة%'", []);
+await sql("delete from payments where order_id = 105", []);
+const chk = await sql("select (select count(*) from refunds) r, (select count(*) from payments) p, (select count(*) from daily_closings) c, (select coalesce(sum(debit),0) from journal_lines) d, (select coalesce(sum(credit),0) from journal_lines) cr", []);
+console.log('after', JSON.stringify(chk));

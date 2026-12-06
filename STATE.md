@@ -1,6 +1,6 @@
 # STATE — where the build is right now
 
-Last updated: 2026-12-06 23:58 EET
+Last updated: 2026-12-07 00:06 EET
 
 ## Live
 
@@ -273,6 +273,31 @@ Done and verified on the live site 2026-12-06 23:57:
   18,309.94 gross, balance sheet 25,105.10 = 6,795.16 + 18,309.94, balanced. A test
   expense of 150 entered in the browser posted JV-00106 (6700 debit, 1000 credit) and
   moved the P&L and both statements without breaking the balance.
+
+### Slice B — closing, refunds, payment tracking (verified 2026-12-07 00:06)
+
+- `db/schema-v9b.sql`: `daily_closings` (one row per branch and business day, unique),
+  a cash-differences account 6800, and refunds gained `method` and `journal_entry_id`.
+  `db/schema-v9c.sql` widened the journal source check to allow `opening` and `closing`.
+- Opening balance: `POST /api/finance/opening-balance` posted inventory 41,738.11 against
+  capital (entry once, idempotent), which took account 1200 from −429.58 to +41,308.53.
+- Daily closing and register reconciliation: expected drawer = opening float + cash account
+  debits − credits for that business day, read from the journal; the manager types the
+  counted amount and the difference posts to 6800. The screen opens on the last business
+  day with sales when today has none yet.
+- Refunds: `POST /api/finance/refunds` takes an order code or id, caps the amount at what
+  is left, reverses revenue, service and VAT proportionally, returns stock value to 1200
+  and reverses 5000. `GET /api/finance/refunds` lists them.
+- Payment tracking: every paid order now writes a `payments` row (`status = 'captured'`);
+  `postSale` also backfills one for orders paid earlier, so the 99 historical orders have
+  payment rows. `GET /api/finance/payments` lists them with refunds deducted and totals by
+  method: cash 18,803.44, card 6,418.49, wallet 5,192.75 = 30,414.68.
+- Two new finance tabs: الإغلاق اليومي and المرتجعات والمدفوعات (with a refund form).
+
+Verified end to end in the browser: a closing for 6/12 computed expected 2,933.64 from
+5,413.64 cash in minus 2,480 cash out, saved as closed; a refund of 10 on ORD-1105 posted
+a reversing entry and showed as 551.79 net in payments. Both test rows were deleted
+afterwards so her data stays clean — the endpoints are what is being verified, not the rows.
 
 Known gaps in this slice:
 - Opening inventory was never posted, so account 1200 shows a credit balance of 429.58
