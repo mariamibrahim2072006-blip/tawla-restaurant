@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import Layout, { type PageKey } from './components/Layout';
+import Layout, { type PageKey, allowedPages } from './components/Layout';
 import { ToastHost } from './components/ui';
 import { useStore } from './store';
 import Login from './pages/Login';
@@ -28,20 +28,23 @@ export default function App() {
     );
   }
 
+  const allowed = allowedPages(data.me.permissions);
+  const safePage: PageKey = allowed.includes(page) ? page : ((allowed[0] as PageKey) || 'cashier');
+
   const goCashier = (tableId: number | null) => {
     setCashierTable(tableId);
     setPage('cashier');
   };
 
   return (
-    <Layout page={page} setPage={(p) => { setPage(p); if (p !== 'cashier') setCashierTable(null); }}>
-      {page === 'cashier' && <Cashier initialTable={cashierTable} onDone={() => setCashierTable(null)} />}
-      {page === 'orders' && <Orders />}
-      {page === 'tables' && <Tables onOpenTable={goCashier} />}
-      {page === 'menu' && <MenuPage />}
-      {page === 'stock' && <Stock />}
-      {page === 'reports' && <Reports />}
-      {page === 'staff' && <StaffPage />}
+    <Layout page={safePage} setPage={(p) => { setPage(p); if (p !== 'cashier') setCashierTable(null); }}>
+      {safePage === 'cashier' && <Cashier initialTable={cashierTable} onDone={() => setCashierTable(null)} />}
+      {safePage === 'orders' && <Orders />}
+      {safePage === 'tables' && <Tables onOpenTable={goCashier} />}
+      {safePage === 'menu' && <MenuPage />}
+      {safePage === 'stock' && <Stock />}
+      {safePage === 'reports' && <Reports />}
+      {safePage === 'staff' && <StaffPage />}
     </Layout>
   );
 }

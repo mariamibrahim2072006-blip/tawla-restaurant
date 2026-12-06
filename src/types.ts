@@ -26,5 +26,5 @@ export type Settings = Record<string, string>;
 export type Bootstrap = {
   settings: Settings; staff: Staff[]; categories: Category[]; items: MenuItem[];
   tables: DiningTable[]; ingredients: Ingredient[]; low_stock: Ingredient[];
-  open_orders: number; me: { id: number; name: string; role: string };
+  open_orders: number; me: { id: number; name: string; role: string; permissions: string[] };
 };

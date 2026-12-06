@@ -16,6 +16,49 @@ const db = () => {
 const SECRET = process.env.AUTH_SECRET || 'tawla-demo-secret';
 const TZ = 'Africa/Cairo';
 
+
+// ---------------------------------------------------------------- access control
+// Role -> permission keys. The database mirrors this in roles/permissions; this
+// table is the enforcement point for every API route (spec section 24, RBAC).
+const ROLE_PERMISSIONS = {
+  manager: [
+    'orders.read', 'orders.write', 'orders.cancel', 'menu.read', 'menu.write',
+    'tables.read', 'tables.write', 'stock.read', 'stock.write', 'stock.movements',
+    'reports.read', 'staff.read', 'staff.write', 'settings.read', 'settings.write',
+  ],
+  cashier: [
+    'orders.read', 'orders.write', 'orders.cancel', 'menu.read',
+    'tables.read', 'tables.write', 'stock.read', 'settings.read',
+  ],
+};
+
+function permissionsOf(role) {
+  return ROLE_PERMISSIONS[role] || ROLE_PERMISSIONS.cashier;
+}
+
+/** Which permission a route needs. Unknown routes fall back to a safe default. */
+function permissionFor(path, method) {
+  if (path === '/bootstrap') return 'orders.read';
+  if (path === '/reports/summary') return 'reports.read';
+  if (path === '/staff' || path.startsWith('/staff/')) {
+    return method === 'GET' ? 'staff.read' : 'staff.write';
+  }
+  if (path === '/settings') return method === 'GET' ? 'settings.read' : 'settings.write';
+  if (path.startsWith('/menu')) return method === 'GET' ? 'menu.read' : 'menu.write';
+  if (path === '/stock/movements') return 'stock.movements';
+  if (path.startsWith('/stock')) return method === 'GET' ? 'stock.read' : 'stock.write';
+  if (path.startsWith('/tables')) return method === 'GET' ? 'tables.read' : 'tables.write';
+  if (path.startsWith('/orders')) {
+    if (/\/cancel$/.test(path)) return 'orders.cancel';
+    return method === 'GET' ? 'orders.read' : 'orders.write';
+  }
+  return 'settings.write';
+}
+
+function can(role, permission) {
+  return permissionsOf(role).includes(permission);
+}
+
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
     status,
@@ -115,18 +158,27 @@ export default async function handler(req) {
     const [staff] = await db()`select id, name, role from staff where pin = ${pin} and active = true limit 1`;
     if (!staff) return json({ error: 'رمز الدخول غير صحيح' }, 401);
     const token = sign({ id: staff.id, name: staff.name, role: staff.role, exp: Date.now() + 1000 * 60 * 60 * 24 * 30 });
-    return json({ token, staff });
+    return json({ token, staff: { ...staff, permissions: permissionsOf(staff.role) } });
   }
 
   // everything below needs a token
   const auth = verify((req.headers.get('authorization') || '').replace(/^Bearer\s+/i, ''));
   if (!auth) return json({ error: 'الجلسة منتهية، سجّل الدخول من جديد' }, 401);
 
+  // Server-side authorization: the role in the signed token decides, never the UI.
+  const needed = permissionFor(path, method);
+  if (!can(auth.role, needed)) {
+    return json({ error: 'غير مصرح لك بهذا الإجراء', code: 'forbidden', permission: needed }, 403);
+  }
+
   try {
     if (path === '/bootstrap' && method === 'GET') {
+      const canSeeStaff = can(auth.role, 'staff.read');
       const [settings, staff, categories, items, tables, ingredients, openOrders] = await Promise.all([
         getSettings(),
-        db()`select id, name, role, active from staff order by id`,
+        canSeeStaff
+          ? db()`select id, name, role, active from staff order by id`
+          : db()`select id, name, role, active from staff where id = ${auth.id}`,
         db()`select * from categories order by sort, id`,
         db()`select * from menu_items order by sort, id`,
         db()`select * from dining_tables order by id`,
@@ -143,7 +195,12 @@ export default async function handler(req) {
         ingredients,
         low_stock: low,
         open_orders: openOrders[0].n,
-        me: { id: auth.id, name: auth.name, role: auth.role },
+        me: {
+          id: auth.id,
+          name: auth.name,
+          role: auth.role,
+          permissions: permissionsOf(auth.role),
+        },
       });
     }
 

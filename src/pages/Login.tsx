@@ -107,9 +107,18 @@ export default function Login() {
             </button>
           </div>
 
-          <div className="mt-6 rounded-2xl bg-ink-50 border border-ink-100 p-3.5 text-center">
-            <p className="text-[12px] text-ink-500 font-semibold">رمز الدخول التجريبي</p>
-            <p className="text-sm font-extrabold num mt-0.5" dir="ltr">1234 · مدير &nbsp;|&nbsp; 2345 · كاشير</p>
+          <div className="mt-6 rounded-2xl bg-ink-50 border border-ink-100 p-3.5">
+            <p className="text-[12px] text-ink-500 font-semibold text-center mb-2">رموز الدخول التجريبية</p>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between rounded-xl bg-surface border border-ink-100 px-3 py-2">
+                <span className="text-[13px] font-bold text-ink-700">مدير — كل الصلاحيات</span>
+                <span className="num text-sm font-extrabold tracking-widest text-ember-500">1234</span>
+              </div>
+              <div className="flex items-center justify-between rounded-xl bg-surface border border-ink-100 px-3 py-2">
+                <span className="text-[13px] font-bold text-ink-700">كاشير — الكاشير والطلبات والطاولات</span>
+                <span className="num text-sm font-extrabold tracking-widest text-ember-500">2345</span>
+              </div>
+            </div>
           </div>
         </div>
       </div>

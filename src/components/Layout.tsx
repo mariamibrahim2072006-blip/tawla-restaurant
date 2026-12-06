@@ -5,15 +5,18 @@ import { arDate } from '../lib/format';
 
 export type PageKey = 'cashier' | 'orders' | 'tables' | 'menu' | 'stock' | 'reports' | 'staff';
 
-const NAV: { key: PageKey; label: string; icon: string }[] = [
-  { key: 'cashier', label: 'الكاشير', icon: 'cashier' },
-  { key: 'orders', label: 'الطلبات', icon: 'orders' },
-  { key: 'tables', label: 'الطاولات', icon: 'tables' },
-  { key: 'menu', label: 'المنيو', icon: 'menu' },
-  { key: 'stock', label: 'المخزون', icon: 'stock' },
-  { key: 'reports', label: 'التقارير', icon: 'reports' },
-  { key: 'staff', label: 'الموظفين', icon: 'staff' },
+export const NAV: { key: PageKey; label: string; icon: string; perm: string }[] = [
+  { key: 'cashier', label: 'الكاشير', icon: 'cashier', perm: 'orders.read' },
+  { key: 'orders', label: 'الطلبات', icon: 'orders', perm: 'orders.read' },
+  { key: 'tables', label: 'الطاولات', icon: 'tables', perm: 'tables.read' },
+  { key: 'menu', label: 'المنيو', icon: 'menu', perm: 'menu.write' },
+  { key: 'stock', label: 'المخزون', icon: 'stock', perm: 'stock.write' },
+  { key: 'reports', label: 'التقارير', icon: 'reports', perm: 'reports.read' },
+  { key: 'staff', label: 'الموظفين', icon: 'staff', perm: 'staff.read' },
 ];
+
+export const allowedPages = (permissions: string[] = []) =>
+  NAV.filter((n) => permissions.includes(n.perm)).map((n) => n.key);
 
 const TITLES: Record<PageKey, { title: string; sub: string }> = {
   cashier: { title: 'الكاشير', sub: 'أنشئ طلباً جديداً واختر الأصناف' },
@@ -27,6 +30,8 @@ const TITLES: Record<PageKey, { title: string; sub: string }> = {
 
 export default function Layout({ page, setPage, children }: { page: PageKey; setPage: (p: PageKey) => void; children: ReactNode }) {
   const { data, logout, settings } = useStore();
+  const perms = data?.me?.permissions || [];
+  const nav = NAV.filter((n) => perms.includes(n.perm));
   const [theme, setTheme] = useState<string>(
     () => (typeof document !== 'undefined' && document.documentElement.dataset.theme) || 'light',
   );
@@ -51,7 +56,7 @@ export default function Layout({ page, setPage, children }: { page: PageKey; set
         </div>
 
         <nav className="flex-1 p-3 space-y-1 overflow-auto scroll-thin">
-          {NAV.map((n) => {
+          {nav.map((n) => {
             const active = page === n.key;
             return (
               <button key={n.key} onClick={() => setPage(n.key)}
@@ -117,7 +122,7 @@ export default function Layout({ page, setPage, children }: { page: PageKey; set
         <main className="flex-1 p-4 sm:p-7 pb-24 lg:pb-8">{children}</main>
 
         <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-surface border-t border-ink-100 px-2 py-1.5 flex justify-around">
-          {NAV.slice(0, 5).map((n) => (
+          {nav.slice(0, 5).map((n) => (
             <button key={n.key} onClick={() => setPage(n.key)}
               className={`flex flex-col items-center gap-0.5 px-2 py-1.5 rounded-lg text-[10px] font-bold ${page === n.key ? 'text-ember-600' : 'text-ink-400'}`}>
               <Icon name={n.icon} className="w-5 h-5" />
