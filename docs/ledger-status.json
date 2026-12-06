@@ -804,5 +804,55 @@
     "status": "partial",
     "note": "Kitchen updates are polled, not pushed.",
     "phase": 6
+  },
+  "s11-18": {
+    "status": "done",
+    "note": "Waste log per ingredient with reason, cost and stock deduction (movement reason waste).",
+    "phase": 7
+  },
+  "s11-19": {
+    "status": "done",
+    "note": "Damaged goods are a waste reason; the cost leaves stock and shows in the waste tab.",
+    "phase": 7
+  },
+  "s11-21": {
+    "status": "done",
+    "note": "Receiving a purchase line raises stock, averages the unit cost, writes a movement and a batch.",
+    "phase": 7
+  },
+  "s11-22": {
+    "status": "done",
+    "note": "Receiving reconciles what was ordered against what arrived (partial or received).",
+    "phase": 7
+  },
+  "s12-1": {
+    "status": "done",
+    "note": "Supplier profiles with CRUD from the suppliers screen.",
+    "phase": 7
+  },
+  "s12-2": {
+    "status": "done",
+    "note": "Contact name, phone, email, address and payment terms on each supplier.",
+    "phase": 7
+  },
+  "s12-6": {
+    "status": "done",
+    "note": "Purchase orders with lines, unit costs, total and status sent/partial/received/cancelled.",
+    "phase": 7
+  },
+  "s12-8": {
+    "status": "done",
+    "note": "Goods receiving per line, with partial receipts allowed.",
+    "phase": 7
+  },
+  "s12-10": {
+    "status": "done",
+    "note": "Purchase history list with supplier, items and totals.",
+    "phase": 7
+  },
+  "s12-14": {
+    "status": "done",
+    "note": "Spent total per supplier on the supplier card.",
+    "phase": 7
   }
 }

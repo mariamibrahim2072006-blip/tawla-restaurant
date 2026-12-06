@@ -71,6 +71,11 @@ function permissionFor(path, method) {
   // The kitchen board is its own permission pair, so a cook can move orders
   // through preparation without being able to create, discount or cancel them.
   if (path.startsWith('/kitchen')) return method === 'GET' ? 'kitchen.read' : 'kitchen.write';
+  // Suppliers, purchasing and waste are stock-side money flows: reading is open to
+  // anyone who can see stock, writing is the manager's stock.write.
+  if (path.startsWith('/suppliers') || path.startsWith('/purchases') || path === '/waste') {
+    return method === 'GET' ? 'stock.read' : 'stock.write';
+  }
   return 'settings.write';
 }
 
@@ -538,6 +543,171 @@ export default async function handler(req) {
       const fresh = await loadOrder(order.id);
       return json({ order: fresh }, 201);
     }
+
+    // ---------- suppliers, purchasing and waste ----------
+    if (path === '/suppliers' && method === 'GET') {
+      const rows = await db()`select s.*, 
+          (select count(*)::int from purchase_orders p where p.supplier_id = s.id) as orders_count,
+          (select coalesce(sum(p.total),0) from purchase_orders p where p.supplier_id = s.id and p.status = 'received') as spent
+        from suppliers s where s.deleted_at is null order by s.name`;
+      return json({ suppliers: rows });
+    }
+
+    if (path === '/suppliers' && method === 'POST') {
+      const name = String(body.name || '').trim();
+      if (name.length < 2) return json({ error: 'اسم المورد مطلوب' }, 400);
+      const [row] = await db()`insert into suppliers (org_id, name, contact_name, phone, email, address, payment_terms)
+        values ((select id from orgs order by id limit 1), ${name.slice(0, 120)}, ${body.contact_name || null},
+                ${body.phone || null}, ${body.email || null}, ${body.address || null}, ${body.payment_terms || null})
+        returning *`;
+      await audit(req, 'supplier.create', { actor: auth.id, entity: 'supplier', entityId: row.id });
+      return json({ supplier: row }, 201);
+    }
+
+    const supplierMatch = path.match(/^\/suppliers\/(\d+)$/);
+    if (supplierMatch) {
+      const id = Number(supplierMatch[1]);
+      if (method === 'PATCH') {
+        const [row] = await db()`update suppliers set
+            name = coalesce(${body.name ?? null}, name),
+            contact_name = coalesce(${body.contact_name ?? null}, contact_name),
+            phone = coalesce(${body.phone ?? null}, phone),
+            email = coalesce(${body.email ?? null}, email),
+            address = coalesce(${body.address ?? null}, address),
+            payment_terms = coalesce(${body.payment_terms ?? null}, payment_terms),
+            active = coalesce(${body.active != null ? !!body.active : null}::boolean, active)
+          where id = ${id} and deleted_at is null returning *`;
+        return row ? json({ supplier: row }) : json({ error: 'المورد غير موجود' }, 404);
+      }
+      if (method === 'DELETE') {
+        await db()`update suppliers set deleted_at = now() where id = ${id}`;
+        return json({ ok: true });
+      }
+    }
+
+    if (path === '/purchases' && method === 'GET') {
+      const rows = await db()`select p.*, s.name as supplier_name,
+          (select count(*)::int from purchase_items pi where pi.purchase_order_id = p.id) as items_count
+        from purchase_orders p left join suppliers s on s.id = p.supplier_id
+        order by p.id desc limit 60`;
+      return json({ purchases: rows });
+    }
+
+    if (path === '/purchases' && method === 'POST') {
+      const items = Array.isArray(body.items)
+        ? body.items.filter((i) => num(i.ingredient_id) > 0 && num(i.qty) > 0)
+        : [];
+      if (!items.length) return json({ error: 'أضف مادة واحدة على الأقل' }, 400);
+      const supplierId = num(body.supplier_id) || null;
+      if (!supplierId) return json({ error: 'اختر المورد' }, 400);
+      // code is NOT NULL with no default, so the id is drawn first and the code
+      // is built from it in the same statement.
+      const [po] = await db()`with n as (select nextval(pg_get_serial_sequence('purchase_orders','id')) as nid)
+        insert into purchase_orders (id, code, branch_id, supplier_id, status, ordered_at, expected_at, note, created_by)
+        select n.nid, 'PO-' || (1000 + n.nid), (select id from branches order by id limit 1), ${supplierId}, 'sent', now(),
+               ${body.expected_at || null}::timestamptz, ${body.note || null},
+               (select id from users where id = ${auth.id})
+        from n returning id`;
+      let total = 0;
+      for (const i of items) {
+        const cost = num(i.unit_cost, 0);
+        const qty = num(i.qty, 0);
+        total += cost * qty;
+        await db()`insert into purchase_items (purchase_order_id, ingredient_id, qty, received_qty, unit_cost)
+          values (${po.id}, ${num(i.ingredient_id)}, ${qty}, 0, ${cost})`;
+      }
+      await db()`update purchase_orders set total = ${Math.round(total * 100) / 100} where id = ${po.id}`;
+      await audit(req, 'purchase.create', { actor: auth.id, entity: 'purchase_order', entityId: po.id, meta: { total } });
+      const [fresh] = await db()`select * from purchase_orders where id = ${po.id}`;
+      return json({ purchase: fresh }, 201);
+    }
+
+    const purchaseMatch = path.match(/^\/purchases\/(\d+)(?:\/(receive|cancel))?$/);
+    if (purchaseMatch) {
+      const id = Number(purchaseMatch[1]);
+      const action = purchaseMatch[2];
+      if (!action && method === 'GET') {
+        const [po] = await db()`select p.*, s.name as supplier_name from purchase_orders p
+          left join suppliers s on s.id = p.supplier_id where p.id = ${id}`;
+        if (!po) return json({ error: 'أمر الشراء غير موجود' }, 404);
+        const items = await db()`select pi.*, i.name as ingredient, i.unit from purchase_items pi
+          left join ingredients i on i.id = pi.ingredient_id
+          where pi.purchase_order_id = ${id} order by pi.id`;
+        return json({ purchase: { ...po, items } });
+      }
+      if (action === 'receive' && method === 'POST') {
+        const [po] = await db()`select * from purchase_orders where id = ${id}`;
+        if (!po) return json({ error: 'أمر الشراء غير موجود' }, 404);
+        if (po.status === 'received') return json({ error: 'تم استلام هذا الأمر بالفعل' }, 400);
+        if (po.status === 'cancelled') return json({ error: 'الأمر ملغي' }, 400);
+        const lines = await db()`select * from purchase_items where purchase_order_id = ${id} order by id`;
+        const wanted = new Map((Array.isArray(body.items) ? body.items : []).map((i) => [Number(i.id), num(i.received_qty, 0)]));
+        let receivedAny = 0;
+        for (const line of lines) {
+          const remaining = Number(line.qty) - Number(line.received_qty || 0);
+          if (remaining <= 0) continue;
+          const take = Math.min(remaining, wanted.has(Number(line.id)) ? wanted.get(Number(line.id)) : remaining);
+          if (take <= 0) continue;
+          receivedAny += take;
+          await db()`update purchase_items set received_qty = ${Number(line.received_qty || 0) + take} where id = ${line.id}`;
+          const [ing] = await db()`select id, qty, cost_per_unit from ingredients where id = ${Number(line.ingredient_id)}`;
+          if (ing) {
+            const oldQty = Number(ing.qty) || 0;
+            const unitCost = Number(line.unit_cost) || 0;
+            const newCost = unitCost > 0
+              ? (oldQty + take > 0 ? (oldQty * Number(ing.cost_per_unit || 0) + take * unitCost) / (oldQty + take) : unitCost)
+              : Number(ing.cost_per_unit || 0);
+            await db()`update ingredients set qty = qty + ${take}, cost_per_unit = ${Math.round(newCost * 100) / 100}, updated_at = now()
+              where id = ${ing.id}`;
+            await db()`insert into stock_movements (ingredient_id, delta, reason) values (${ing.id}, ${take}, 'purchase')`;
+            await db()`insert into inventory_batches (ingredient_id, batch_no, qty, unit_cost, received_at, expires_on)
+              values (${ing.id}, ${po.code || 'PO-' + String(1000 + id)}, ${take}, ${unitCost}, now(), ${body.expires_on || null}::date)`;
+          }
+        }
+        if (!receivedAny) return json({ error: 'لم يتم إدخال أي كمية مستلمة' }, 400);
+        const [{ left }] = await db()`select coalesce(sum(qty - received_qty), 0) as left from purchase_items where purchase_order_id = ${id}`;
+        const status = Number(left) <= 0 ? 'received' : 'partial';
+        await db()`update purchase_orders set status = ${status}, updated_at = now() where id = ${id}`;
+        await audit(req, 'purchase.receive', { actor: auth.id, entity: 'purchase_order', entityId: id, meta: { status, receivedAny } });
+        const [fresh] = await db()`select * from purchase_orders where id = ${id}`;
+        return json({ purchase: fresh });
+      }
+      if (action === 'cancel' && method === 'POST') {
+        const [po] = await db()`select * from purchase_orders where id = ${id}`;
+        if (!po) return json({ error: 'أمر الشراء غير موجود' }, 404);
+        if (po.status === 'received') return json({ error: 'لا يمكن إلغاء أمر تم استلامه' }, 400);
+        await db()`update purchase_orders set status = 'cancelled', updated_at = now() where id = ${id}`;
+        return json({ ok: true });
+      }
+    }
+
+    if (path === '/waste' && method === 'GET') {
+      const rows = await db()`select w.*, i.name as ingredient, i.unit from waste_logs w
+        left join ingredients i on i.id = w.ingredient_id order by w.id desc limit 60`;
+      const [sum] = await db()`select coalesce(sum(cost),0) as cost, count(*)::int as n from waste_logs
+        where (created_at at time zone ${TZ})::date = (now() at time zone ${TZ})::date`;
+      return json({ waste: rows, today: sum });
+    }
+
+    if (path === '/waste' && method === 'POST') {
+      const ingredientId = num(body.ingredient_id);
+      const qty = num(body.qty, 0);
+      if (!ingredientId || qty <= 0) return json({ error: 'اختر المادة والكمية' }, 400);
+      const [ing] = await db()`select id, qty, cost_per_unit from ingredients where id = ${ingredientId}`;
+      if (!ing) return json({ error: 'المادة غير موجودة' }, 404);
+      if (Number(ing.qty) < qty) return json({ error: 'الكمية أكبر من المتاح في المخزون' }, 400);
+      const cost = Math.round(qty * Number(ing.cost_per_unit || 0) * 100) / 100;
+      const [row] = await db()`insert into waste_logs (branch_id, ingredient_id, qty, reason, cost, note, logged_by)
+        values ((select id from branches order by id limit 1), ${ingredientId}, ${qty}, ${['expired', 'damaged', 'prep_loss', 'returned', 'other'].includes(body.reason) ? body.reason : 'other'},
+                ${cost}, ${body.note || null}, ${auth.id})
+        returning *`;
+      await db()`update ingredients set qty = qty - ${qty}, updated_at = now() where id = ${ingredientId}`;
+      await db()`insert into stock_movements (ingredient_id, delta, reason) values (${ingredientId}, ${-qty}, 'waste')`;
+      await audit(req, 'waste.log', { actor: auth.id, entity: 'waste_log', entityId: row.id, meta: { qty, cost } });
+      return json({ waste: row }, 201);
+    }
+
+    // ---------- suppliers, purchasing and waste ----------
 
     // ---------- kitchen display (KDS) ----------
     if (path === '/kitchen/orders' && method === 'GET') {

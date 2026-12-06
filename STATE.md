@@ -1,6 +1,6 @@
 # STATE — where the build is right now
 
-Last updated: 2026-12-06 21:20 EET
+Last updated: 2026-12-06 21:35 EET
 
 ## Live
 
@@ -28,6 +28,25 @@ Last updated: 2026-12-06 21:20 EET
   A kitchen login sees only the kitchen board and the orders list.
 - `db/schema-v3.sql` applied to the live database: stations per category, kitchen timestamps,
   priority, per-item station and start/ready times.
+
+## Phase 7 — inventory, suppliers, procurement (first slice)
+
+Done and verified on the live site 2026-12-06 21:32:
+- Suppliers: profiles with contact, phone, email, address, payment terms; spent total per supplier.
+- Purchase orders: create with lines (ingredient, qty, unit cost), code PO-xxxx, status sent.
+- Goods receiving: per-line received qty, partial allowed; raises stock, averages cost_per_unit,
+  writes a stock_movements row (reason purchase) and an inventory_batches row.
+  Verified: beef 26 kg at 420, received PO-1008 (10 kg at 430) -> 36 kg at 422.78, batch PO-1008.
+- Waste: log per ingredient with reason (expired/damaged/prep_loss/returned/other), cost from
+  cost_per_unit, deducts stock with movement reason waste. Verified: 1.5 kg beef = 634.17.
+- Screen: الموردين والمشتريات with three tabs (suppliers, purchase orders, waste), manager only
+  (stock.write); a cook gets 403 on writes.
+- db/schema-v4.sql: purchase_items, inventory_batches and waste_logs now reference ingredients
+  (the table the app's stock actually lives in) instead of the empty inventory_items.
+
+Not done in phase 7: purchase requests and approvals, supplier invoices and payments, price
+comparison across suppliers, expiry tracking UI, FIFO valuation, stock counts and transfers,
+recipe versioning and recipe cost screens.
 
 ## Phase 6 — kitchen display
 

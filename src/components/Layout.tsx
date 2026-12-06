@@ -3,7 +3,7 @@ import Icon from './Icon';
 import { useStore } from '../store';
 import { arDate, ROLE_LABEL } from '../lib/format';
 
-export type PageKey = 'cashier' | 'kitchen' | 'orders' | 'tables' | 'menu' | 'stock' | 'reports' | 'staff';
+export type PageKey = 'cashier' | 'kitchen' | 'orders' | 'tables' | 'menu' | 'stock' | 'suppliers' | 'reports' | 'staff';
 
 export const NAV: { key: PageKey; label: string; icon: string; perm: string }[] = [
   { key: 'cashier', label: 'الكاشير', icon: 'cashier', perm: 'orders.write' },
@@ -12,6 +12,7 @@ export const NAV: { key: PageKey; label: string; icon: string; perm: string }[] 
   { key: 'tables', label: 'الطاولات', icon: 'tables', perm: 'tables.read' },
   { key: 'menu', label: 'المنيو', icon: 'menu', perm: 'menu.write' },
   { key: 'stock', label: 'المخزون', icon: 'stock', perm: 'stock.write' },
+  { key: 'suppliers', label: 'الموردين والمشتريات', icon: 'box', perm: 'stock.write' },
   { key: 'reports', label: 'التقارير', icon: 'reports', perm: 'reports.read' },
   { key: 'staff', label: 'الموظفين', icon: 'staff', perm: 'staff.read' },
 ];
@@ -26,6 +27,7 @@ const TITLES: Record<PageKey, { title: string; sub: string }> = {
   tables: { title: 'الطاولات', sub: 'حالة الصالة والتراس لحظة بلحظة' },
   menu: { title: 'المنيو', sub: 'الأصناف والأسعار والأقسام' },
   stock: { title: 'المخزون', sub: 'كميات المواد الخام وتنبيهات النقص' },
+  suppliers: { title: 'الموردين والمشتريات', sub: 'الموردون، أوامر الشراء، والاستلام' },
   reports: { title: 'تقارير المبيعات', sub: 'أرقام اليوم والفترة السابقة' },
   staff: { title: 'الموظفين والإعدادات', sub: 'الحسابات والصلاحيات وبيانات المطعم' },
 };

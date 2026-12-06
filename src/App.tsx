@@ -9,6 +9,7 @@ import Orders from './pages/Orders';
 import Tables from './pages/Tables';
 import MenuPage from './pages/MenuPage';
 import Stock from './pages/Stock';
+import Suppliers from './pages/Suppliers';
 import Reports from './pages/Reports';
 import StaffPage from './pages/StaffPage';
 
@@ -45,6 +46,7 @@ export default function App() {
       {safePage === 'tables' && <Tables onOpenTable={goCashier} />}
       {safePage === 'menu' && <MenuPage />}
       {safePage === 'stock' && <Stock />}
+      {safePage === 'suppliers' && <Suppliers />}
       {safePage === 'reports' && <Reports />}
       {safePage === 'staff' && <StaffPage />}
     </Layout>
