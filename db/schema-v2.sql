@@ -682,3 +682,16 @@ where s.user_id is null and s.name = u.name;
 
 -- every v1 order belongs to the main branch
 update orders set branch_id = (select id from branches order by id limit 1) where branch_id is null;
+
+-- ---------------------------------------------------------------- auth hardening
+create table if not exists login_attempts (
+  id bigserial primary key,
+  ip text,
+  ok boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index if not exists login_attempts_idx on login_attempts (ip, created_at desc);
+
+alter table staff add column if not exists pin_hash text;
+alter table staff add column if not exists last_login_at timestamptz;
+alter table staff alter column pin drop not null;

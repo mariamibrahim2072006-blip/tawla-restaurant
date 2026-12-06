@@ -17,16 +17,20 @@ assessment has been done.
 | Secrets management | Vercel env vars | `TAWLA_DATABASE_URL`, `AUTH_SECRET`. `.env` files are git-ignored; no credential appears in the repo. |
 | Audit-ready schema | `audit_logs`, `order_status_history` | Tables and indexes exist; writes are wired in Phase 2 and Phase 6. |
 | Soft deletion | `deleted_at` columns | Orders, customers, users, menu and inventory rows are never hard-deleted by the app. |
+| PIN hashing | `api/index.js` (`hashPin`, `pinMatches`) | scrypt with a per-PIN salt, constant-time compare. Every stored PIN was migrated in place; no plain-text PIN remains in the database. |
+| Role-based access control | `ROLE_PERMISSIONS` + `permissionFor()` | Every route maps to a permission key and the role in the signed token decides, before any query runs. A cashier gets 403 on reports, staff, menu edits, stock changes and settings. |
+| Login throttling | `login_attempts` table | Ten failed attempts from one address within ten minutes returns 429. |
+| Audit log writes | `audit_logs` | Logins, failed logins, throttled logins and every authorization denial are recorded with actor, route, permission and IP. |
 
 ## Not built yet (and when)
 
 | Gap | Risk today | Phase |
 | --- | --- | --- |
-| PINs are stored in plain text in `staff.pin` / `users.pin_hash` | Anyone with database access can read every PIN. PINs are short and low-value, but this must not survive. | Phase 2 replaces them with scrypt hashes and a rehash-on-login path. |
+
 | No password login, MFA, OTP, email verification, reset flow | Staff sign in with a 4-digit PIN only. | Phase 2 |
-| No RBAC enforcement beyond the `role` column | A cashier can call a manager route. | Phase 2 (`roles`, `permissions`, `role_permissions` tables are in place) |
-| No rate limiting / lockout | PIN brute force is possible. Mitigation in Phase 2 (attempt counter + lockout columns already exist on `users`). | Phase 2 |
-| No audit log writes yet | Privileged actions are not recorded. | Phase 2 |
+| Only manager and cashier are mapped | Waiter, kitchen, accountant and driver fall back to the cashier set. | Phase 2 (remaining roles) |
+| Per-staff lockout is not implemented | Throttling is per IP, so a distributed attack is not slowed. | Phase 2 |
+| Privileged writes are not all audited | Logins and denials are recorded; order/menu/stock changes are not yet. | Phase 6 |
 | No CSRF tokens | The API is token-authenticated with no cookie session, so CSRF surface is currently nil; revisit if cookies are introduced. | Phase 2 |
 | No file uploads | Nothing to secure yet. | Phase 7 |
 | No payment gateway | No card data touches the app; card payments are recorded as a method, not processed. | Phase 4 |
@@ -36,10 +40,10 @@ assessment has been done.
 | # | Check | Status |
 | --- | --- | --- |
 | 1 | A customer cannot access another customer's orders | Open — customer accounts arrive in Phase 3 |
-| 2 | A cashier cannot access payroll records | Open — Phase 2 RBAC |
+| 2 | A cashier cannot access payroll records | Passes: cashier token gets 403 on `/api/staff` and every finance route |
 | 3 | A branch manager cannot access unauthorized branches | Open — Phase 2 |
 | 4 | A restaurant cannot access another tenant's data | Open — schema is tenant-scoped, enforcement per route in Phase 2 |
-| 5 | Unauthorized API requests are rejected | Passes today: no token or a bad token returns 401 |
+| 5 | Unauthorized API requests are rejected | Passes: no token or a bad token returns 401; a valid token without the permission returns 403 |
 | 6 | Expired tokens cannot access protected endpoints | Passes today: expiry is inside the signed payload and checked |
 | 7 | Repeated payment requests cannot create duplicate charges | Open — idempotency keys in Phase 4 |
 | 8 | Invalid payment webhooks are rejected | Open — no gateway yet |
@@ -47,7 +51,7 @@ assessment has been done.
 | 10 | Malicious file uploads are rejected | Open — Phase 7 |
 | 11 | Sensitive information is never exposed in logs | Partial — the API logs no request bodies; verify again in Phase 12 |
 | 12 | Database backups can be restored | Open — Neon point-in-time restore, tested in Phase 12 |
-| 13 | Privileged actions are recorded in audit logs | Open — Phase 2 |
+| 13 | Privileged actions are recorded in audit logs | Partial: logins, failed logins and authorization denials are recorded; data-changing actions come in Phase 6 |
 | 14 | MFA works for privileged accounts | Open — Phase 2 |
 | 15 | Security tests find no unresolved critical vulnerabilities | Open — Phase 12 |
 

@@ -45,6 +45,11 @@ Done in Phase 1:
 - `GET /api/bootstrap` returns the caller's permission list; the UI hides navigation the
   role cannot use and refuses to render those pages.
 - Verified with PIN 1234 (manager, 3 staff visible) and PIN 2345 (cashier, 1 staff visible).
+- PINs are hashed with scrypt (per-PIN salt, constant-time compare). Every stored PIN was
+  migrated in place; `select count(*) from staff where pin is not null` returns 0.
+- Login throttle: 10 failures from one IP in 10 minutes returns 429 (`login_attempts`).
+- Audit log writes: `auth.login`, `auth.login.failed`, `auth.login.throttled`,
+  `authz.denied` (with actor, route, permission, IP).
 
 ## Next (Phase 2)
 
@@ -69,4 +74,4 @@ python3 scripts/gen-ledger.py    # regenerate docs/PHASES.md
 
 - Cashier checkout requires a table for dine-in orders (by design); takeaway skips it.
 - Reports date picker uses a single day; range presets are fixed (today / 7 / 14).
-- PINs are not hashed yet — first item of Phase 2, tracked as `s24-2`.
+- Per-staff lockout and logout-everywhere are still open (throttle is per IP today).

@@ -90,6 +90,38 @@ function verify(token) {
   }
 }
 
+
+// ---------------------------------------------------------------- credentials
+// PINs are stored as scrypt hashes: scrypt$<salt>$<hash>. Plain-text PINs from
+// the v1 table are accepted once and upgraded in place, never written back.
+const hashPin = (pin, salt = crypto.randomBytes(16).toString('hex')) =>
+  `scrypt$${salt}$${crypto.scryptSync(String(pin), salt, 64).toString('hex')}`;
+
+function pinMatches(pin, stored) {
+  if (!stored || !String(stored).startsWith('scrypt$')) return false;
+  const [, salt, hash] = String(stored).split('$');
+  if (!salt || !hash) return false;
+  const got = crypto.scryptSync(String(pin), salt, 64);
+  const want = Buffer.from(hash, 'hex');
+  return want.length === got.length && crypto.timingSafeEqual(want, got);
+}
+
+const clientIp = (req) =>
+  (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() ||
+  req.headers.get('x-real-ip') ||
+  'unknown';
+
+/** Audit trail (spec section 33.12). Never throws: logging must not break a request. */
+async function audit(req, action, fields = {}) {
+  try {
+    const ip = clientIp(req);
+    const ua = (req.headers.get('user-agent') || '').slice(0, 300);
+    await db()`insert into audit_logs (actor_user_id, actor_kind, action, entity, entity_id, ip, user_agent, meta)
+      values (${fields.actor ?? null}, ${fields.actorKind || 'user'}, ${action}, ${fields.entity || null},
+              ${fields.entityId ? String(fields.entityId) : null}, ${ip}, ${ua}, ${JSON.stringify(fields.meta || {})}::jsonb)`;
+  } catch {}
+}
+
 function orderCode(id) {
   return 'ORD-' + String(1000 + Number(id));
 }
@@ -155,10 +187,37 @@ export default async function handler(req) {
   if (path === '/auth/login' && method === 'POST') {
     const pin = String(body.pin || '').trim();
     if (!pin) return json({ error: 'أدخل رمز الدخول' }, 400);
-    const [staff] = await db()`select id, name, role from staff where pin = ${pin} and active = true limit 1`;
-    if (!staff) return json({ error: 'رمز الدخول غير صحيح' }, 401);
+    if (!/^[0-9]{4,8}$/.test(pin)) return json({ error: 'رمز الدخول غير صحيح' }, 401);
+
+    // Throttle: ten failed attempts from one address in ten minutes locks it out.
+    const ip = clientIp(req);
+    const [{ fails }] = await db()`select count(*)::int as fails from login_attempts
+      where ip = ${ip} and ok = false and created_at > now() - interval '10 minutes'`;
+    if (fails >= 10) {
+      await audit(req, 'auth.login.throttled', { actorKind: 'system', meta: { ip } });
+      return json({ error: 'محاولات كثيرة، حاول بعد عشر دقائق' }, 429);
+    }
+
+    const candidates = await db()`select id, name, role, pin, pin_hash from staff where active = true`;
+    const staff = candidates.find((s) => pinMatches(pin, s.pin_hash) || (s.pin && String(s.pin) === pin));
+
+    await db()`insert into login_attempts (ip, ok) values (${ip}, ${!!staff})`;
+    if (!staff) {
+      await audit(req, 'auth.login.failed', { actorKind: 'system', meta: { ip } });
+      return json({ error: 'رمز الدخول غير صحيح' }, 401);
+    }
+
+    // Upgrade a legacy plain-text PIN the first time it is used.
+    if (staff.pin) {
+      const hashed = hashPin(pin);
+      await db()`update staff set pin_hash = ${hashed}, pin = null where id = ${staff.id}`;
+      await db()`update users set pin_hash = ${hashed} where name = ${staff.name} and (pin_hash is null or pin_hash !~ '^scrypt\\$')`;
+    }
+    await db()`update staff set last_login_at = now() where id = ${staff.id}`;
+
     const token = sign({ id: staff.id, name: staff.name, role: staff.role, exp: Date.now() + 1000 * 60 * 60 * 24 * 30 });
-    return json({ token, staff: { ...staff, permissions: permissionsOf(staff.role) } });
+    await audit(req, 'auth.login', { actor: staff.id, entity: 'staff', entityId: staff.id, meta: { role: staff.role } });
+    return json({ token, staff: { id: staff.id, name: staff.name, role: staff.role, permissions: permissionsOf(staff.role) } });
   }
 
   // everything below needs a token
@@ -168,6 +227,7 @@ export default async function handler(req) {
   // Server-side authorization: the role in the signed token decides, never the UI.
   const needed = permissionFor(path, method);
   if (!can(auth.role, needed)) {
+    await audit(req, 'authz.denied', { actor: auth.id, entity: path, entityId: auth.id, meta: { permission: needed, role: auth.role, method } });
     return json({ error: 'غير مصرح لك بهذا الإجراء', code: 'forbidden', permission: needed }, 403);
   }
 
@@ -478,7 +538,8 @@ export default async function handler(req) {
       const name = String(body.name || '').trim();
       const pin = String(body.pin || '').trim();
       if (!name || pin.length < 4) return json({ error: 'الاسم ورمز من ٤ أرقام مطلوبان' }, 400);
-      const [row] = await db()`insert into staff (name, role, pin) values (${name}, ${body.role === 'manager' ? 'manager' : 'cashier'}, ${pin}) returning id, name, role, active`;
+      if (!/^[0-9]{4,8}$/.test(pin)) return json({ error: 'رمز من ٤ إلى ٨ أرقام' }, 400);
+      const [row] = await db()`insert into staff (name, role, pin_hash) values (${name}, ${body.role === 'manager' ? 'manager' : 'cashier'}, ${hashPin(pin)}) returning id, name, role, active`;
       return json({ staff: row }, 201);
     }
     const staffMatch = path.match(/^\/staff\/(\d+)$/);
@@ -487,7 +548,7 @@ export default async function handler(req) {
       if (method === 'PATCH') {
         const [row] = await db()`update staff set
             name = coalesce(${body.name ?? null}, name),
-            pin = coalesce(${body.pin ? String(body.pin) : null}, pin),
+            pin_hash = coalesce(${body.pin ? hashPin(String(body.pin)) : null}, pin_hash),
             role = coalesce(${body.role ?? null}, role),
             active = coalesce(${body.active != null ? !!body.active : null}::boolean, active)
           where id = ${id} returning id, name, role, active`;

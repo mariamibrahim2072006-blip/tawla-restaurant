@@ -635,5 +635,25 @@
   },
   "s33.2-1": {
     "status": "partial"
+  },
+  "s24-2": {
+    "status": "done",
+    "note": "scrypt hashes with per-PIN salt; plain-text PINs migrated in place, none left"
+  },
+  "s24-15": {
+    "status": "partial",
+    "note": "failed logins recorded in audit_logs and login_attempts; per-staff lockout still to come"
+  },
+  "s24-14": {
+    "status": "partial",
+    "note": "audit_logs written for logins, failed logins and every authorization denial; data-change auditing in Phase 6"
+  },
+  "s24-16": {
+    "status": "partial",
+    "note": "signed token with 30-day expiry; sessions table exists, logout-everywhere and rotation in Phase 2"
+  },
+  "s33.1-11": {
+    "status": "partial",
+    "note": "IP throttle after 10 failures in 10 minutes"
   }
 }
