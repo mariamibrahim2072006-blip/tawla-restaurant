@@ -695,3 +695,6 @@ create index if not exists login_attempts_idx on login_attempts (ip, created_at 
 alter table staff add column if not exists pin_hash text;
 alter table staff add column if not exists last_login_at timestamptz;
 alter table staff alter column pin drop not null;
+
+alter table orders add column if not exists source text not null default 'pos';
+alter table orders add column if not exists source_ip text;

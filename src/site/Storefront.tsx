@@ -1,0 +1,311 @@
+import { useEffect, useMemo, useState } from 'react';
+
+type Category = { id: number; name: string };
+type Item = { id: number; category_id: number | null; name: string; description: string | null; price: string; image_url: string | null; prep_minutes: number };
+type Settings = { restaurant_name: string; currency: string; tax_rate: number; service_rate: number; delivery_fee: number; phone: string | null; address: string | null; hours: string | null };
+type Line = { item: Item; qty: number };
+type Placed = { code: string; total: string; status: string };
+
+const money = (v: number | string, currency = 'ج.م') =>
+  `${Number(v || 0).toLocaleString('ar-EG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
+
+const apiBase = '/api';
+async function get<T>(path: string): Promise<T> {
+  const r = await fetch(apiBase + path);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((body as any).error || 'تعذر تحميل البيانات');
+  return body as T;
+}
+
+export default function Storefront() {
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [items, setItems] = useState<Item[]>([]);
+  const [cat, setCat] = useState<number | 'all'>('all');
+  const [q, setQ] = useState('');
+  const [lines, setLines] = useState<Record<number, number>>({});
+  const [cartOpen, setCartOpen] = useState(false);
+  const [checkout, setCheckout] = useState(false);
+  const [type, setType] = useState<'takeaway' | 'delivery'>('takeaway');
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [address, setAddress] = useState('');
+  const [notes, setNotes] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [placed, setPlaced] = useState<Placed | null>(null);
+  const [trackCode, setTrackCode] = useState('');
+  const [trackPhone, setTrackPhone] = useState('');
+  const [track, setTrack] = useState<any>(null);
+  const [trackErr, setTrackErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const [s, m] = await Promise.all([get<Settings>('/public/settings'), get<{ categories: Category[]; items: Item[] }>('/public/menu')]);
+        setSettings(s);
+        setCategories(m.categories);
+        setItems(m.items);
+      } catch (e: any) {
+        setError(e.message);
+      }
+    })();
+  }, []);
+
+  const currency = settings?.currency === 'EGP' ? 'ج.م' : settings?.currency || 'ج.م';
+  const visible = useMemo(
+    () => items.filter((i) => (cat === 'all' || i.category_id === cat) && (!q.trim() || i.name.includes(q.trim()) || (i.description || '').includes(q.trim()))),
+    [items, cat, q],
+  );
+  const chosen: Line[] = useMemo(
+    () => Object.entries(lines).filter(([, n]) => n > 0).map(([id, qty]) => ({ item: items.find((i) => i.id === Number(id))!, qty })).filter((l) => l.item),
+    [lines, items],
+  );
+  const subtotal = chosen.reduce((s, l) => s + Number(l.item.price) * l.qty, 0);
+  const service = settings ? (subtotal * Number(settings.service_rate)) / 100 : 0;
+  const tax = settings ? ((subtotal + service) * Number(settings.tax_rate)) / 100 : 0;
+  const delivery = type === 'delivery' ? Number(settings?.delivery_fee || 0) : 0;
+  const total = subtotal + service + tax + delivery;
+  const count = chosen.reduce((s, l) => s + l.qty, 0);
+
+  const add = (id: number) => setLines((p) => ({ ...p, [id]: (p[id] || 0) + 1 }));
+  const dec = (id: number) => setLines((p) => ({ ...p, [id]: Math.max(0, (p[id] || 0) - 1) }));
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await fetch(`${apiBase}/public/orders`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          type,
+          customer_name: name,
+          customer_phone: phone,
+          address,
+          notes,
+          items: chosen.map((l) => ({ item_id: l.item.id, qty: l.qty })),
+        }),
+      });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error((body as any).error || 'تعذر إرسال الطلب');
+      setPlaced((body as any).order);
+      setLines({});
+      setCheckout(false);
+      setCartOpen(false);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const lookUp = async () => {
+    setTrackErr(null);
+    setTrack(null);
+    try {
+      const r = await fetch(`${apiBase}/public/orders/${encodeURIComponent(trackCode.trim())}?phone=${encodeURIComponent(trackPhone.trim())}`);
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error((body as any).error || 'لا يوجد طلب');
+      setTrack((body as any).order);
+    } catch (e: any) {
+      setTrackErr(e.message);
+    }
+  };
+
+  const statusLabel: Record<string, string> = {
+    open: 'تم استلام الطلب',
+    preparing: 'قيد التحضير',
+    ready: 'جاهز',
+    served: 'تم التسليم',
+    paid: 'مكتمل ومدفوع',
+    cancelled: 'ملغي',
+  };
+
+  return (
+    <div className="min-h-screen bg-bg">
+      <header className="sticky top-0 z-30 bg-bg/90 backdrop-blur border-b border-ink-100">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6 h-16 flex items-center gap-3">
+          <div className="grid place-items-center w-10 h-10 rounded-2xl bg-ember-500 text-gold-300 font-display font-extrabold ring-1 ring-gold-400/40">ط</div>
+          <div className="min-w-0">
+            <div className="font-extrabold leading-tight truncate">{settings?.restaurant_name || 'مطعم الطاولة'}</div>
+            <div className="text-[11px] text-ink-400">اطلب أونلاين · توصيل أو استلام</div>
+          </div>
+          <div className="flex-1" />
+          <button onClick={() => setCartOpen(true)} className="relative btn-primary">
+            السلة
+            {count > 0 && <span className="absolute -top-2 -left-2 min-w-[20px] h-5 px-1 rounded-full bg-gold-400 text-ember-900 text-[11px] font-extrabold grid place-items-center">{count}</span>}
+          </button>
+        </div>
+      </header>
+
+      <section className="mx-auto max-w-6xl px-4 sm:px-6 pt-10 pb-8">
+        <div className="w-16 h-px bg-gold-400 mb-5" />
+        <h1 className="text-4xl sm:text-5xl leading-[1.3] max-w-2xl">من مطبخنا إلى بابك</h1>
+        <p className="mt-3 text-ink-500 max-w-xl leading-relaxed">
+          اختر أصنافك، أكمل الطلب في دقيقة، وتابع حالته برقم الطلب. كل طلب يصل إلى الكاشير والمطبخ مباشرة.
+        </p>
+        <div className="mt-5 flex flex-wrap gap-3 text-[12px] text-ink-500">
+          {settings?.hours && <span className="chip bg-ink-50 border border-ink-100">ساعات العمل: {settings.hours}</span>}
+          {settings?.phone && <span className="chip bg-ink-50 border border-ink-100" dir="ltr">{settings.phone}</span>}
+          <span className="chip bg-ink-50 border border-ink-100">رسوم التوصيل {money(settings?.delivery_fee || 0, currency)}</span>
+        </div>
+      </section>
+
+      <main className="mx-auto max-w-6xl px-4 sm:px-6 pb-24">
+        <div className="flex flex-wrap items-center gap-2 mb-6">
+          <button onClick={() => setCat('all')} className={`rounded-xl px-3.5 py-2.5 text-[13px] font-bold transition ${cat === 'all' ? 'bg-ember-500 text-white' : 'bg-ink-50 text-ink-600 hover:bg-ink-100'}`}>الكل</button>
+          {categories.map((c) => (
+            <button key={c.id} onClick={() => setCat(c.id)} className={`rounded-xl px-3.5 py-2.5 text-[13px] font-bold transition ${cat === c.id ? 'bg-ember-500 text-white' : 'bg-ink-50 text-ink-600 hover:bg-ink-100'}`}>{c.name}</button>
+          ))}
+          <div className="flex-1" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث عن صنف…" className="field max-w-[220px]" />
+        </div>
+
+        {error && !placed && <div className="mb-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-semibold px-4 py-3">{error}</div>}
+
+        {placed && (
+          <div className="mb-6 card p-5 border-gold-400/50">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-emerald-50 text-emerald-600 grid place-items-center text-lg">✓</div>
+              <div>
+                <div className="font-extrabold">تم إرسال طلبك {placed.code}</div>
+                <div className="text-[12px] text-ink-500">الإجمالي {money(placed.total, currency)} — وصل إلى الكاشير، وسيتابع المطبخ التحضير.</div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {visible.map((i) => (
+            <article key={i.id} className="card p-4 flex flex-col">
+              <div className="flex items-start justify-between gap-3">
+                <h3 className="font-extrabold text-[15px] leading-snug">{i.name}</h3>
+                <span className="num text-[15px] font-extrabold text-ember-500 whitespace-nowrap">{money(i.price, currency)}</span>
+              </div>
+              {i.description && <p className="mt-1.5 text-[12px] text-ink-500 leading-relaxed flex-1">{i.description}</p>}
+              <div className="mt-3 flex items-center justify-between">
+                <span className="text-[11px] text-ink-400">{i.prep_minutes} دقيقة تحضير</span>
+                {lines[i.id] ? (
+                  <div className="flex items-center gap-2">
+                    <button onClick={() => dec(i.id)} className="w-8 h-8 rounded-lg bg-ink-50 text-ink-700 font-extrabold">−</button>
+                    <span className="num font-extrabold w-5 text-center">{lines[i.id]}</span>
+                    <button onClick={() => add(i.id)} className="w-8 h-8 rounded-lg bg-ember-500 text-white font-extrabold">+</button>
+                  </div>
+                ) : (
+                  <button onClick={() => add(i.id)} className="btn-outline text-[12px] py-2">أضف</button>
+                )}
+              </div>
+            </article>
+          ))}
+          {!visible.length && !error && <div className="card p-8 text-center text-ink-400 col-span-full">لا توجد أصناف مطابقة</div>}
+        </div>
+
+        <section className="mt-12 card p-5">
+          <h2 className="text-xl">تابع طلبك</h2>
+          <p className="text-[12px] text-ink-500 mt-1">أدخل رقم الطلب ورقم الهاتف الذي استخدمته.</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <input value={trackCode} onChange={(e) => setTrackCode(e.target.value)} placeholder="ORD-1099" className="field max-w-[180px]" dir="ltr" />
+            <input value={trackPhone} onChange={(e) => setTrackPhone(e.target.value)} placeholder="01xxxxxxxxx" className="field max-w-[200px]" dir="ltr" />
+            <button onClick={lookUp} className="btn-dark">تحقق</button>
+          </div>
+          {trackErr && <div className="mt-3 text-[13px] text-rose-600 font-semibold">{trackErr}</div>}
+          {track && (
+            <div className="mt-4 rounded-xl bg-ink-50 border border-ink-100 p-4">
+              <div className="flex items-center justify-between">
+                <span className="font-extrabold num">{track.code}</span>
+                <span className="chip bg-emerald-50 text-emerald-700">{statusLabel[track.status] || track.status}</span>
+              </div>
+              <ul className="mt-2 text-[13px] text-ink-600 space-y-1">
+                {track.items?.map((it: any, idx: number) => <li key={idx}>{it.qty} × {it.name}</li>)}
+              </ul>
+              <div className="mt-2 text-[13px] font-extrabold">الإجمالي {money(track.total, currency)}</div>
+            </div>
+          )}
+        </section>
+      </main>
+
+      {(cartOpen || checkout) && (
+        <div className="fixed inset-0 z-40 bg-ink-950/40 backdrop-blur-sm" onClick={() => { setCartOpen(false); setCheckout(false); }}>
+          <div className="absolute inset-y-0 left-0 w-full sm:max-w-md bg-surface shadow-pop p-5 overflow-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h2 className="text-xl">{checkout ? 'إتمام الطلب' : 'سلة الطلبات'}</h2>
+              <button onClick={() => { setCartOpen(false); setCheckout(false); }} className="w-9 h-9 rounded-xl bg-ink-50 text-ink-500">✕</button>
+            </div>
+
+            {!chosen.length && <p className="mt-6 text-sm text-ink-400">السلة فارغة، اختر صنفاً من المنيو.</p>}
+
+            {!checkout && chosen.length > 0 && (
+              <>
+                <ul className="mt-4 space-y-2">
+                  {chosen.map((l) => (
+                    <li key={l.item.id} className="flex items-center justify-between rounded-xl border border-ink-100 p-3">
+                      <div>
+                        <div className="font-bold text-[13px]">{l.item.name}</div>
+                        <div className="text-[11px] text-ink-400 num">{money(l.item.price, currency)}</div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button onClick={() => dec(l.item.id)} className="w-7 h-7 rounded-md bg-ink-50 font-extrabold">−</button>
+                        <span className="num font-extrabold">{l.qty}</span>
+                        <button onClick={() => add(l.item.id)} className="w-7 h-7 rounded-md bg-ember-500 text-white font-extrabold">+</button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-4 space-y-1 text-[13px] text-ink-600">
+                  <div className="flex justify-between"><span>المجموع</span><span className="num">{money(subtotal, currency)}</span></div>
+                  <div className="flex justify-between"><span>خدمة {settings?.service_rate}%</span><span className="num">{money(service, currency)}</span></div>
+                  <div className="flex justify-between"><span>ضريبة {settings?.tax_rate}%</span><span className="num">{money(tax, currency)}</span></div>
+                  <div className="flex justify-between font-extrabold text-ink-900 pt-2 border-t border-ink-100"><span>الإجمالي</span><span className="num">{money(total, currency)}</span></div>
+                </div>
+                <button onClick={() => setCheckout(true)} className="btn-primary w-full mt-4 py-3">متابعة الطلب</button>
+              </>
+            )}
+
+            {checkout && (
+              <div className="mt-4 space-y-3">
+                <div className="grid grid-cols-2 gap-2">
+                  {([['takeaway', 'استلام من الفرع'], ['delivery', 'توصيل']] as const).map(([k, label]) => (
+                    <button key={k} onClick={() => setType(k)} className={`rounded-xl border-2 py-2.5 text-[13px] font-bold ${type === k ? 'border-ember-500 bg-ember-50 text-ember-700' : 'border-ink-100 text-ink-500'}`}>{label}</button>
+                  ))}
+                </div>
+                <div>
+                  <label className="label">الاسم</label>
+                  <input value={name} onChange={(e) => setName(e.target.value)} className="field" />
+                </div>
+                <div>
+                  <label className="label">رقم الهاتف</label>
+                  <input value={phone} onChange={(e) => setPhone(e.target.value)} className="field" dir="ltr" placeholder="01xxxxxxxxx" />
+                </div>
+                {type === 'delivery' && (
+                  <div>
+                    <label className="label">العنوان</label>
+                    <textarea value={address} onChange={(e) => setAddress(e.target.value)} className="field" rows={2} />
+                  </div>
+                )}
+                <div>
+                  <label className="label">ملاحظات (اختياري)</label>
+                  <input value={notes} onChange={(e) => setNotes(e.target.value)} className="field" />
+                </div>
+                <div className="rounded-xl bg-ink-50 p-3 text-[13px]">
+                  <div className="flex justify-between"><span>الأصناف</span><span className="num">{count}</span></div>
+                  <div className="flex justify-between"><span>رسوم التوصيل</span><span className="num">{money(delivery, currency)}</span></div>
+                  <div className="flex justify-between font-extrabold mt-1"><span>الإجمالي</span><span className="num">{money(total, currency)}</span></div>
+                  <div className="text-[11px] text-ink-400 mt-1">الدفع عند الاستلام أو في الفرع.</div>
+                </div>
+                {error && <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[12px] font-semibold px-3 py-2">{error}</div>}
+                <button onClick={submit} disabled={busy || !chosen.length} className="btn-primary w-full py-3">
+                  {busy ? 'جاري الإرسال…' : 'تأكيد الطلب'}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <footer className="border-t border-ink-100 py-8 text-center text-[12px] text-ink-400">
+        {settings?.address || 'القاهرة الجديدة'} · © 2026 {settings?.restaurant_name || 'طاولة'}
+      </footer>
+    </div>
+  );
+}

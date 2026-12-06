@@ -8,6 +8,14 @@
   },
   "rewrites": [
     {
+      "source": "/site",
+      "destination": "/site.html"
+    },
+    {
+      "source": "/site/(.*)",
+      "destination": "/site.html"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/index.js"
     },

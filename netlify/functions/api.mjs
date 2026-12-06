@@ -198,6 +198,98 @@ export default async function handler(req) {
     }
   }
 
+  // ------------------------------------------------------------ public storefront
+  // No token: the customer site. Every price is read from the database, never
+  // taken from the request, and writes are throttled per address.
+  if (path === '/public/settings' && method === 'GET') {
+    const st = await getSettings();
+    return json({
+      restaurant_name: st.restaurant_name || 'مطعم الطاولة',
+      currency: st.currency || 'EGP',
+      tax_rate: num(st.tax_rate, 14),
+      service_rate: num(st.service_rate, 12),
+      delivery_fee: num(st.delivery_fee, 25),
+      phone: st.phone || null,
+      address: st.address || null,
+      hours: st.hours || null,
+    });
+  }
+
+  if (path === '/public/menu' && method === 'GET') {
+    const [categories, items] = await Promise.all([
+      db()`select id, name from categories order by sort, id`,
+      db()`select id, category_id, name, description, price, image_url, prep_minutes
+             from menu_items where active = true and deleted_at is null order by sort, id`,
+    ]);
+    return json({ categories, items });
+  }
+
+  if (path === '/public/orders' && method === 'POST') {
+    const ip = clientIp(req);
+    const [{ recent }] = await db()`select count(*)::int as recent from audit_logs
+      where action = 'public.order' and ip = ${ip} and created_at > now() - interval '10 minutes'`;
+    if (recent >= 5) return json({ error: 'تم إرسال عدة طلبات من نفس الجهاز، حاول بعد قليل' }, 429);
+
+    const items = Array.isArray(body.items) ? body.items.filter((i) => num(i.item_id) > 0 && num(i.qty) > 0) : [];
+    if (!items.length) return json({ error: 'أضف صنفاً واحداً على الأقل' }, 400);
+    if (items.length > 40) return json({ error: 'عدد الأصناف كبير جداً' }, 400);
+    for (const i of items) {
+      if (num(i.qty) > 20) return json({ error: 'الكمية أكبر من المسموح' }, 400);
+    }
+    const name = String(body.customer_name || '').trim();
+    const phone = String(body.customer_phone || '').trim();
+    if (name.length < 2) return json({ error: 'الاسم مطلوب' }, 400);
+    if (!/^[0-9+\s-]{8,20}$/.test(phone)) return json({ error: 'رقم الهاتف غير صحيح' }, 400);
+    const type = body.type === 'delivery' ? 'delivery' : 'takeaway';
+    const address = type === 'delivery' ? String(body.address || '').trim() : '';
+    if (type === 'delivery' && address.length < 8) return json({ error: 'العنوان مطلوب للتوصيل' }, 400);
+
+    const ids = [...new Set(items.map((i) => num(i.item_id)))];
+    const menu = await db()`select id, name, price from menu_items
+      where id = any(${ids}::int[]) and active = true and deleted_at is null`;
+    if (menu.length !== ids.length) return json({ error: 'أحد الأصناف غير متاح' }, 400);
+    const byId = new Map(menu.map((m) => [Number(m.id), m]));
+
+    const [order] = await db()`insert into orders (type, status, notes, customer_name, customer_phone, delivery_address, source, source_ip)
+      values (${type}, 'open', ${body.notes ? String(body.notes).slice(0, 300) : null}, ${name.slice(0, 80)}, ${phone}, ${address || null}, 'web', ${ip})
+      returning id`;
+    for (const i of items) {
+      const m = byId.get(num(i.item_id));
+      await db()`insert into order_items (order_id, item_id, name, price, qty)
+        values (${order.id}, ${m.id}, ${m.name}, ${m.price}, ${num(i.qty, 1)})`;
+    }
+    const st = await getSettings();
+    const [{ sub }] = await db()`select coalesce(sum(price * qty), 0) as sub from order_items where order_id = ${order.id}`;
+    const subNum = Number(sub);
+    const service = Math.round(subNum * (num(st.service_rate, 12) / 100) * 100) / 100;
+    const tax = Math.round((subNum + service) * (num(st.tax_rate, 14) / 100) * 100) / 100;
+    const deliveryFee = type === 'delivery' ? num(st.delivery_fee, 0) : 0;
+    const total = Math.round((subNum + service + tax + deliveryFee) * 100) / 100;
+    await db()`update orders set code = ${orderCode(order.id)}, subtotal = ${subNum},
+        service = ${service}, tax = ${tax}, delivery_fee = ${deliveryFee}, total = ${total}
+      where id = ${order.id}`;
+    await deductStock(order.id, items.map((i) => ({ item_id: num(i.item_id), qty: num(i.qty, 1) })));
+
+    // A web customer becomes a customer record, so the POS can recognise them next time.
+    try {
+      const [existing] = await db()`select id from customers where phone = ${phone} limit 1`;
+      if (!existing) await db()`insert into customers (org_id, name, phone) values ((select id from orgs order by id limit 1), ${name.slice(0, 80)}, ${phone})`;
+    } catch {}
+
+    const fresh = await loadOrder(order.id);
+    await audit(req, 'public.order', { actorKind: 'customer', entity: 'order', entityId: order.id, meta: { total: fresh.total, type } });
+    return json({ order: { id: fresh.id, code: fresh.code, total: fresh.total, status: fresh.status } }, 201);
+  }
+
+  if (path.startsWith('/public/orders/') && method === 'GET') {
+    const code = path.split('/').pop();
+    const phone = new URL(req.url).searchParams.get('phone') || '';
+    const [order] = await db()`select id, code, status, total, created_at, customer_phone from orders where code = ${code} limit 1`;
+    if (!order || String(order.customer_phone || '') !== phone) return json({ error: 'لا يوجد طلب بهذا الرقم' }, 404);
+    const items = await db()`select name, qty from order_items where order_id = ${order.id} order by id`;
+    return json({ order: { code: order.code, status: order.status, total: order.total, created_at: order.created_at, items } });
+  }
+
   if (path === '/auth/login' && method === 'POST') {
     const pin = String(body.pin || '').trim();
     if (!pin) return json({ error: 'أدخل رمز الدخول' }, 400);
