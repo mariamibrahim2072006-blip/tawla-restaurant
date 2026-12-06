@@ -1473,13 +1473,18 @@
     "phase": 10
   },
   "s15": {
-    "status": "partial",
-    "note": "Delivery orders, zones, fees, drivers with logins, assignment, status, customer tracking, history, proof, failure and retry, and performance are live; driver earnings remain",
+    "status": "done",
+    "note": "All fifteen delivery items are live: orders, zones and pricing, drivers with logins, assignment, status, customer tracking, history, proof, failure and retry, performance and earnings",
     "phase": 10
   },
   "s15-11": {
     "status": "done",
     "note": "Customer delivery tracking: the storefront tracking page shows a four-step progress bar (بانتظار سائق، مع السائق، في الطريق، تم التسليم) with the estimated arrival, the driver name, the failure reason when it fails and the delivery time, read from the public tracking endpoint (GET /api/public/orders/:code?phone=).",
+    "phase": 10
+  },
+  "s15-15": {
+    "status": "done",
+    "note": "Driver earnings: each driver carries a rate per delivered order, set in the drivers table or from the delivery screen; the earnings tab totals delivered orders times that rate for any date range, split by driver, with failed deliveries shown but not paid, and a driver signed in sees their own month and rate (GET /api/delivery/earnings, GET /api/delivery/earnings/mine).",
     "phase": 10
   }
 }

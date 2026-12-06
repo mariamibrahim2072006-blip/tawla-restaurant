@@ -1944,9 +1944,10 @@ async function myDriverId(auth) {
       const phone = String(body.phone || '').trim();
       if (name.length < 2) return json({ error: 'اسم السائق مطلوب' }, 400);
       if (!/^[0-9+\s-]{8,20}$/.test(phone)) return json({ error: 'رقم هاتف السائق غير صحيح' }, 400);
-      const [row] = await db()`insert into drivers (branch_id, name, phone, vehicle, status, active)
+      const rate = body.pay_per_delivery != null && Number(body.pay_per_delivery) >= 0 ? Number(body.pay_per_delivery) : 0;
+      const [row] = await db()`insert into drivers (branch_id, name, phone, vehicle, status, active, pay_per_delivery)
         values ((select id from branches order by id limit 1), ${name.slice(0, 80)}, ${phone},
-                ${body.vehicle || null}, 'available', true) returning *`;
+                ${body.vehicle || null}, 'available', true, ${rate}) returning *`;
       return json({ driver: row }, 201);
     }
     const driverMatch = path.match(/^\/delivery\/drivers\/(\d+)$/);
@@ -1958,7 +1959,8 @@ async function myDriverId(auth) {
           phone = coalesce(${body.phone ?? null}, phone),
           vehicle = coalesce(${body.vehicle ?? null}, vehicle),
           status = coalesce(${status}, status),
-          active = coalesce(${body.active != null ? !!body.active : null}::boolean, active)
+          active = coalesce(${body.active != null ? !!body.active : null}::boolean, active),
+          pay_per_delivery = coalesce(${body.pay_per_delivery != null && Number(body.pay_per_delivery) >= 0 ? Number(body.pay_per_delivery) : null}::numeric, pay_per_delivery)
         where id = ${id} returning *`;
       return row ? json({ driver: row }) : json({ error: 'السائق غير موجود' }, 404);
     }
@@ -2096,6 +2098,48 @@ async function myDriverId(auth) {
         await audit(req, 'delivery.reopen', { actor: auth.id, entity: 'delivery', entityId: id });
         return json({ delivery: row });
       }
+    }
+
+    // What each driver earned: the count of delivered orders times the rate on the driver.
+    if (path === '/delivery/earnings' && method === 'GET') {
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('from') || '') ? url.searchParams.get('from') : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('to') || '') ? url.searchParams.get('to') : null;
+      const [range] = await db()`select coalesce(${from}::date, date_trunc('month', (now() at time zone ${TZ})::date)::date) as d1,
+          coalesce(${to}::date, (now() at time zone ${TZ})::date) as d2`;
+      const perDriver = await db()`select dr.id, dr.name, dr.pay_per_delivery,
+          count(d.id) filter (where d.status = 'delivered')::int as delivered,
+          count(d.id) filter (where d.status = 'failed')::int as failed,
+          coalesce(sum(dr.pay_per_delivery) filter (where d.status = 'delivered'), 0) as earnings
+        from drivers dr
+        left join deliveries d on d.driver_id = dr.id
+          and (d.created_at at time zone ${TZ})::date between ${range.d1}::date and ${range.d2}::date
+        where dr.active
+        group by dr.id, dr.name, dr.pay_per_delivery
+        order by earnings desc, delivered desc`;
+      const totals = perDriver.reduce((a, r) => ({
+        delivered: a.delivered + Number(r.delivered),
+        failed: a.failed + Number(r.failed),
+        earnings: a.earnings + Number(r.earnings),
+      }), { delivered: 0, failed: 0, earnings: 0 });
+      return json({ from: range.d1, to: range.d2, per_driver: perDriver, totals });
+    }
+
+    // A driver sees their own month: deliveries, rate and what it comes to, day by day.
+    if (path === '/delivery/earnings/mine' && method === 'GET') {
+      const driverId = await myDriverId(auth);
+      if (!driverId) return json({ error: 'لا يوجد ملف سائق لهذا الحساب' }, 200);
+      const [dr] = await db()`select id, name, pay_per_delivery from drivers where id = ${driverId}`;
+      if (!dr) return json({ error: 'لا يوجد ملف سائق لهذا الحساب' }, 200);
+      const [range] = await db()`select date_trunc('month', (now() at time zone ${TZ})::date)::date as d1,
+          (now() at time zone ${TZ})::date as d2`;
+      const days = await db()`select (d.created_at at time zone ${TZ})::date as day, count(*)::int as n,
+          (count(*) * ${Number(dr.pay_per_delivery)}) as earnings
+        from deliveries d
+        where d.driver_id = ${driverId} and d.status = 'delivered'
+          and (d.created_at at time zone ${TZ})::date between ${range.d1}::date and ${range.d2}::date
+        group by 1 order by 1 desc`;
+      const delivered = days.reduce((a, x) => a + Number(x.n), 0);
+      return json({ driver: dr, month: { from: range.d1, to: range.d2, delivered, earnings: delivered * Number(dr.pay_per_delivery) }, days });
     }
 
     if (path === '/delivery/performance' && method === 'GET') {

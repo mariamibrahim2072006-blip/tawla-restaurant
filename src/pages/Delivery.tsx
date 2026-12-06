@@ -5,7 +5,7 @@ import { api } from '../lib/api';
 import { money, todayISO, arDate, arTime } from '../lib/format';
 import Icon from '../components/Icon';
 
-type Tab = 'board' | 'drivers' | 'zones' | 'performance';
+type Tab = 'board' | 'drivers' | 'zones' | 'performance' | 'earnings';
 
 type Delivery = {
   id: number; order_id: number; code?: string; customer_name?: string; customer_phone?: string;
@@ -14,8 +14,18 @@ type Delivery = {
   created_at: string; assigned_at?: string; picked_up_at?: string; delivered_at?: string;
   estimated_at?: string; failed_reason?: string; order_status?: string;
 };
-type Driver = { id: number; name: string; phone: string; vehicle?: string; status: string; active: boolean; active_orders: number; delivered_week: number };
+type Driver = { id: number; name: string; phone: string; vehicle?: string; status: string; active: boolean; active_orders: number; delivered_week: number; pay_per_delivery: string };
 type Zone = { id: number; name: string; fee: string; min_order: string; eta_min: number; fee_per_km: string; active: boolean; orders: number };
+type Earn = {
+  from: string; to: string;
+  per_driver: { id: number; name: string; pay_per_delivery: string; delivered: number; failed: number; earnings: string }[];
+  totals: { delivered: number; failed: number; earnings: number };
+};
+type MyEarn = {
+  driver?: { name: string; pay_per_delivery: string };
+  month?: { from: string; to: string; delivered: number; earnings: number };
+  days?: { day: string; n: number; earnings: string }[];
+};
 type Perf = {
   totals: { total: number; delivered: number; failed: number; avg_minutes: number; avg_ride_minutes: number; on_time_pct: number; fail_pct: number; fees: string };
   per_driver: { name: string; deliveries: number; delivered: number; failed: number; avg_minutes: string }[];
@@ -40,6 +50,9 @@ export default function Delivery() {
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [zones, setZones] = useState<Zone[]>([]);
   const [perf, setPerf] = useState<Perf | null>(null);
+  const [earn, setEarn] = useState<Earn | null>(null);
+  const [myEarn, setMyEarn] = useState<MyEarn | null>(null);
+  const [range, setRange] = useState({ from: `${todayISO().slice(0, 8)}01`, to: todayISO() });
   const [busy, setBusy] = useState(false);
   const [driverForm, setDriverForm] = useState(false);
   const [zoneForm, setZoneForm] = useState(false);
@@ -49,11 +62,16 @@ export default function Delivery() {
   const [proofNote, setProofNote] = useState('');
 
   const isDriver = data?.me?.role === 'driver';
+  const canWrite = (data?.me?.permissions || []).includes('orders.write') || (data?.me?.permissions || []).includes('*');
   const [mine, setMine] = useState<{ driver?: { id: number; name: string; status: string }; deliveries: Delivery[]; recent: { id: number; status: string; code: string; delivered_at?: string; proof_note?: string; failed_reason?: string }[] } | null>(null);
 
   const loadMine = async () => {
     setBusy(true);
-    try { setMine(await api('/delivery/mine')); } catch (e: any) { push(e.message, 'err'); } finally { setBusy(false); }
+    try {
+      const [m, e] = await Promise.all([api('/delivery/mine'), api<MyEarn>('/delivery/earnings/mine')]);
+      setMine(m as any);
+      setMyEarn(e);
+    } catch (e: any) { push(e.message, 'err'); } finally { setBusy(false); }
   };
   useEffect(() => { if (isDriver) loadMine(); }, [isDriver]);
 
@@ -64,6 +82,7 @@ export default function Delivery() {
       if (t === 'drivers') setDrivers((await api<{ drivers: Driver[] }>('/delivery/drivers')).drivers);
       if (t === 'zones') setZones((await api<{ zones: Zone[] }>('/delivery/zones')).zones);
       if (t === 'performance') setPerf(await api<Perf>('/delivery/performance'));
+      if (t === 'earnings') setEarn(await api<Earn>(`/delivery/earnings?from=${range.from}&to=${range.to}`));
     } catch (e: any) { push(e.message, 'err'); } finally { setBusy(false); }
   };
   useEffect(() => { load(tab); }, [tab]);
@@ -123,12 +142,23 @@ export default function Delivery() {
     } catch (e: any) { push(e.message, 'err'); }
   };
 
+  const setDriverPay = async (d: Driver, pay_per_delivery: number) => {
+    try {
+      await api(`/delivery/drivers/${d.id}`, { method: 'PATCH', body: { pay_per_delivery } });
+      push('تم تحديث أجر التوصيلة', 'ok');
+      await load('drivers');
+    } catch (e: any) { push(e.message, 'err'); }
+  };
+
   if (isDriver) {
     return (
       <div className="space-y-5">
         <div className="grid grid-cols-2 gap-3">
           <Stat label="توصيلاتي الآن" value={String(mine?.deliveries.length || 0)} icon="orders" tone="dark" hint={mine?.driver?.name || ''} />
           <Stat label="آخر التوصيلات" value={String(mine?.recent.length || 0)} icon="check" hint="سجل حديث" />
+          <Stat label="توصيلات الشهر" value={String(myEarn?.month?.delivered || 0)} icon="orders" hint={myEarn?.month ? `من ${arDate(myEarn.month.from)}` : ''} />
+          <Stat label="أرباحي هذا الشهر" value={money(myEarn?.month?.earnings || 0, currency)} icon="finance" tone="dark"
+            hint={Number(myEarn?.driver?.pay_per_delivery || 0) ? `${money(myEarn?.driver?.pay_per_delivery || 0, currency)} للتوصيلة` : 'لم يُحدد أجر بعد'} />
         </div>
         <Card className="p-0 overflow-hidden">
           <div className="p-4 border-b border-ink-100"><SectionTitle title="توصيلاتي" sub="استلم ثم أكّد التسليم" /></div>
@@ -190,7 +220,7 @@ export default function Delivery() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap gap-1 rounded-2xl bg-ink-50 p-1">
-          {([['board', 'لوحة التوصيل'], ['drivers', 'السائقون'], ['zones', 'المناطق والأسعار'], ['performance', 'الأداء']] as [Tab, string][]).map(([k, label]) => (
+          {([['board', 'لوحة التوصيل'], ['drivers', 'السائقون'], ['zones', 'المناطق والأسعار'], ['performance', 'الأداء'], ['earnings', 'أرباح السائقين']] as [Tab, string][]).map(([k, label]) => (
             <button key={k} onClick={() => setTab(k)}
               className={`px-3 py-2 rounded-xl text-[12px] font-bold transition ${tab === k ? 'bg-surface text-ink-900 shadow-card' : 'text-ink-400 hover:text-ink-700'}`}>
               {label}
@@ -280,6 +310,7 @@ export default function Delivery() {
               <thead className="bg-ink-50 text-ink-400 text-[11px]"><tr>
                 <th className="text-right p-3 font-semibold">السائق</th><th className="text-right p-3 font-semibold">الهاتف</th>
                 <th className="text-right p-3 font-semibold">المركبة</th><th className="text-right p-3 font-semibold">الحالة</th>
+                <th className="text-left p-3 font-semibold">أجر التوصيلة</th>
                 <th className="text-left p-3 font-semibold">طلبات مفتوحة</th><th className="text-left p-3 font-semibold">هذا الأسبوع</th>
                 <th className="text-left p-3 font-semibold" />
               </tr></thead>
@@ -290,6 +321,11 @@ export default function Delivery() {
                     <td className="p-3 num text-ink-500">{d.phone}</td>
                     <td className="p-3 text-ink-500">{d.vehicle || '—'}</td>
                     <td className="p-3"><span className={`chip ${d.status === 'available' ? 'bg-emerald-100 text-emerald-700' : d.status === 'on_delivery' ? 'bg-amber-100 text-amber-700' : 'bg-ink-100 text-ink-600'}`}>{DRIVER_STATUS[d.status] || d.status}</span></td>
+                    <td className="p-3 text-left">
+                      <input type="number" min="0" step="1" defaultValue={Number(d.pay_per_delivery)} disabled={!canWrite}
+                        onBlur={(e) => { const v = Number(e.target.value); if (v !== Number(d.pay_per_delivery)) setDriverPay(d, v); }}
+                        className="field w-24 text-xs num text-left" />
+                    </td>
                     <td className="p-3 text-left num">{d.active_orders}</td>
                     <td className="p-3 text-left num">{d.delivered_week}</td>
                     <td className="p-3 text-left">
@@ -379,6 +415,47 @@ export default function Delivery() {
           </div>
         </div>
       </Modal>
+
+      {tab === 'earnings' && (
+        <Card className="p-0 overflow-hidden">
+          <div className="p-4 border-b border-ink-100 flex flex-wrap items-end gap-3">
+            <SectionTitle title="أرباح السائقين" sub="عدد التوصيلات المسلَّمة × أجر التوصيلة لكل سائق" />
+            <div className="flex-1" />
+            <Field label="من"><input type="date" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} className="field w-auto num" /></Field>
+            <Field label="إلى"><input type="date" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} className="field w-auto num" /></Field>
+            <button className="btn-ghost" onClick={() => load('earnings')} disabled={busy}>تحديث</button>
+          </div>
+          {earn && (
+            <div className="p-4 grid grid-cols-2 lg:grid-cols-3 gap-3 border-b border-ink-100">
+              <Stat label="توصيلات مسلَّمة" value={String(earn.totals.delivered)} icon="check" tone="dark" />
+              <Stat label="إجمالي الأرباح" value={money(earn.totals.earnings, currency)} icon="finance" hint="مستحقة للسائقين في الفترة" />
+              <Stat label="توصيلات فاشلة" value={String(earn.totals.failed)} icon="orders" hint="لا تُحتسب في الأرباح" />
+            </div>
+          )}
+          {!earn?.per_driver.length ? <Empty text="لا سائقين مسجلين" icon="staff" /> : (
+            <table className="w-full text-sm">
+              <thead className="bg-ink-50 text-ink-400 text-[11px]"><tr>
+                <th className="text-right p-3 font-semibold">السائق</th>
+                <th className="text-left p-3 font-semibold">مسلَّمة</th>
+                <th className="text-left p-3 font-semibold">فاشلة</th>
+                <th className="text-left p-3 font-semibold">أجر التوصيلة</th>
+                <th className="text-left p-3 font-semibold">الأرباح</th>
+              </tr></thead>
+              <tbody>
+                {earn.per_driver.map((r) => (
+                  <tr key={r.id} className="border-t border-ink-100">
+                    <td className="p-3 font-semibold">{r.name}</td>
+                    <td className="p-3 text-left num">{r.delivered}</td>
+                    <td className="p-3 text-left num text-ink-400">{r.failed}</td>
+                    <td className="p-3 text-left num">{Number(r.pay_per_delivery) ? money(r.pay_per_delivery, currency) : 'لم يُحدد'}</td>
+                    <td className="p-3 text-left num font-extrabold">{money(r.earnings, currency)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Card>
+      )}
 
       <Modal open={driverForm} onClose={() => setDriverForm(false)} title="سائق جديد">
         <div className="space-y-3">

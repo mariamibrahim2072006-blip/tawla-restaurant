@@ -1,6 +1,6 @@
 # STATE — where the build is right now
 
-Last updated: 2026-12-07 00:43 EET
+Last updated: 2026-12-07 01:01 EET
 
 ## Live
 
@@ -316,6 +316,31 @@ reports are drawn from; that is a decision for her, not for me to delete.
 
 Known gaps: driver earnings (s15-15) are still to build, and delivery proof is a typed name,
 not a photo or a signature.
+
+## Phase 10 — delivery (slice C, driver earnings; section 15 closed)
+
+Done and verified 2026-12-07 01:01:
+- `db/schema-v10c.sql`: `drivers.pay_per_delivery` — what the driver is paid for each
+  delivered order, default 0 so an unset rate shows a zero amount rather than a guess.
+- The drivers table takes the rate in an editable field; changing it patches the driver and
+  the row keeps the new value across a reload (verified 25 -> 30 on the live site).
+- `GET /api/delivery/earnings?from&to` — per driver: delivered, failed, the rate and the
+  earnings (delivered x rate), with period totals. Failed deliveries are counted and shown
+  but not paid.
+- `GET /api/delivery/earnings/mine` — a signed-in driver sees their own month: deliveries,
+  rate, earnings and the day-by-day breakdown.
+- New أرباح السائقين tab in التوصيل with a date range, three totals and a table per driver;
+  a driver's own screen gains "توصيلات الشهر" and "أرباحي هذا الشهر".
+
+Verified end to end on the live site 2026-12-07 00:58-01:01: a driver with a 25 rate took a
+delivery to تم التسليم; the earnings tab showed 1 delivered, 25 ج.م, and the row; the driver's
+own screen showed توصيلات الشهر 1, أرباحي هذا الشهر 25 ج.م and 25 ج.م للتوصيلة; changing the
+rate to 30 on the drivers tab moved the earnings to 30. That order, its delivery, the test
+driver login and the driver record were then deleted and the stock movements reversed, so
+the board and the drivers table are empty and the trial balance stayed at 93,591.37 both sides.
+
+Known gap: the earnings are calculated and shown; paying a driver is recorded as an expense in
+المالية rather than through a payout button here, and there is no per-order bonus or tip split.
 
 ## Phase 9 — finance and accounting (slice A: the ledger)
 
