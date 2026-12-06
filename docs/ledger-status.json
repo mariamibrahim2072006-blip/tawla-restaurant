@@ -182,8 +182,9 @@
     "note": "Orders screen with today/all/active filters"
   },
   "s11-5": {
-    "status": "partial",
-    "note": "drinks are stock items like any other"
+    "status": "done",
+    "note": "Beverages are a stock kind, tracked with their own unit and cost.",
+    "phase": 7
   },
   "s11-7": {
     "status": "done",
@@ -942,8 +943,38 @@
     "phase": 7
   },
   "s11-10": {
-    "status": "partial",
-    "note": "Transfers between branches work as a two-step document: sending deducts and writes a transfer_out movement, receiving adds it back and writes transfer_in, cancelling reverses it. Stock is still one pool, so a branch does not hold its own balance yet.",
+    "status": "done",
+    "note": "Transfers between branches move stock between branch balances: branch_stock holds what each branch has, ingredients.qty stays the org total, and sending, receiving and cancelling each move the source or destination branch and the batch layers. The stock screen shows each branch value.",
+    "phase": 7
+  },
+  "s11-1": {
+    "status": "done",
+    "note": "Stock item kind: raw material, ingredient, finished product, packaging, beverage or supply, chosen when the item is created and shown on its row.",
+    "phase": 7
+  },
+  "s11-2": {
+    "status": "done",
+    "note": "Ingredients are stock items of kind ingredient, with unit, quantity, alert level, maximum level and cost.",
+    "phase": 7
+  },
+  "s11-3": {
+    "status": "done",
+    "note": "Finished products are a stock kind, for goods the kitchen produces rather than buys.",
+    "phase": 7
+  },
+  "s11-4": {
+    "status": "done",
+    "note": "Packaging materials are a stock kind.",
+    "phase": 7
+  },
+  "s11-6": {
+    "status": "done",
+    "note": "Supplies are a stock kind.",
+    "phase": 7
+  },
+  "s11-13": {
+    "status": "done",
+    "note": "Maximum level per ingredient; the stock row flags فوق الحد الأقصى when the quantity passes it.",
     "phase": 7
   }
 }

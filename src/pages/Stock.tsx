@@ -21,6 +21,13 @@ const REASON: Record<string, string> = {
   cancel: 'إلغاء طلب', transfer_out: 'تحويل صادر', transfer_in: 'تحويل وارد', transfer_cancel: 'إلغاء تحويل',
 };
 
+const KIND: Record<string, string> = {
+  raw: 'مادة خام', ingredient: 'مكوّن', finished: 'منتج نهائي',
+  packaging: 'تغليف', beverage: 'مشروب', supply: 'مستلزم',
+};
+
+type BranchBalance = { id: number; name: string; code: string | null; value: string; items: number };
+
 const TR_STATUS: Record<string, { label: string; cls: string }> = {
   in_transit: { label: 'في الطريق', cls: 'bg-amber-100 text-amber-700' },
   received: { label: 'تم الاستلام', cls: 'bg-emerald-100 text-emerald-700' },
@@ -34,7 +41,7 @@ export default function Stock() {
   const [delta, setDelta] = useState('');
   const [reason, setReason] = useState('شراء');
   const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState({ name: '', unit: 'كجم', qty: '', low_threshold: '', cost_per_unit: '' });
+  const [form, setForm] = useState({ name: '', unit: 'كجم', qty: '', low_threshold: '', max_qty: '', cost_per_unit: '', kind: 'raw' });
   const [movements, setMovements] = useState<Movement[]>([]);
   const [countOpen, setCountOpen] = useState(false);
   const [counts, setCounts] = useState<Record<number, string>>({});
@@ -47,6 +54,7 @@ export default function Stock() {
   const [layers, setLayers] = useState(0);
   const [auditDays, setAuditDays] = useState('30');
   const [auditReason, setAuditReason] = useState('');
+  const [branchBalances, setBranchBalances] = useState<BranchBalance[]>([]);
   const [trOpen, setTrOpen] = useState(false);
   const [trf, setTrf] = useState<{ to_branch_id: string; note: string; items: { ingredient_id: string; qty: string }[] }>({
     to_branch_id: '', note: '', items: [{ ingredient_id: '', qty: '' }],
@@ -71,6 +79,12 @@ export default function Stock() {
       setBranches(res.branches);
     } catch {}
   };
+  const loadBranchStock = async () => {
+    try {
+      const res = await api<{ branches: BranchBalance[] }>('/stock/branches');
+      setBranchBalances(res.branches);
+    } catch {}
+  };
   const loadValuation = async () => {
     try {
       const res = await api<{ totals: { value: string; layers: number } }>('/stock/valuation');
@@ -85,7 +99,7 @@ export default function Stock() {
       setExpired(res.expired);
     } catch {}
   };
-  useEffect(() => { loadMovements(); loadExpiry(); loadTransfers(); loadValuation(); }, []);
+  useEffect(() => { loadMovements(); loadExpiry(); loadTransfers(); loadValuation(); loadBranchStock(); }, []);
   useEffect(() => { loadMovements(auditDays, auditReason); }, [auditDays, auditReason]);
 
   const submitCount = async () => {
@@ -134,6 +148,7 @@ export default function Stock() {
       await loadTransfers();
       await loadMovements();
       await loadValuation();
+      await loadBranchStock();
       refresh();
     } catch (e: any) {
       push(e.message, 'err');
@@ -147,6 +162,7 @@ export default function Stock() {
       await loadTransfers();
       await loadMovements();
       await loadValuation();
+      await loadBranchStock();
       refresh();
     } catch (e: any) {
       push(e.message, 'err');
@@ -155,10 +171,18 @@ export default function Stock() {
 
   const create = async () => {
     try {
-      await api('/stock', { method: 'POST', body: { ...form, qty: Number(form.qty) || 0, low_threshold: Number(form.low_threshold) || 0, cost_per_unit: Number(form.cost_per_unit) || 0 } });
+      await api('/stock', {
+        method: 'POST',
+        body: {
+          ...form, qty: Number(form.qty) || 0, low_threshold: Number(form.low_threshold) || 0,
+          cost_per_unit: Number(form.cost_per_unit) || 0,
+          max_qty: form.max_qty === '' ? null : Number(form.max_qty),
+        },
+      });
       push('تمت إضافة المادة');
       setCreating(false);
-      setForm({ name: '', unit: 'كجم', qty: '', low_threshold: '', cost_per_unit: '' });
+      setForm({ name: '', unit: 'كجم', qty: '', low_threshold: '', max_qty: '', cost_per_unit: '', kind: 'raw' });
+      await loadBranchStock();
       refresh();
     } catch (e: any) {
       push(e.message, 'err');
@@ -216,6 +240,27 @@ export default function Stock() {
           </div>
         </Card>
       )}
+
+      <Card className="overflow-hidden">
+        <div className="px-4 py-3 border-b border-ink-100 bg-ink-50/50 flex items-center justify-between">
+          <h3 className="font-extrabold text-[15px]">مخزون الفروع</h3>
+          <span className="text-[11px] text-ink-400">قيمة كل فرع من الطبقات المسعّرة</span>
+        </div>
+        <div className="divide-y divide-ink-50">
+          {branchBalances.map((b) => (
+            <div key={b.id} className="px-4 py-2.5 flex items-center gap-3 text-[12px]">
+              <span className="font-bold flex-1">{b.name}</span>
+              <span className="text-[11px] text-ink-400 num">{b.items} مادة</span>
+              <span className="num font-extrabold">{money(b.value, currency)}</span>
+            </div>
+          ))}
+        </div>
+        {Math.abs(fifoValue - value) > Math.max(1, value * 0.01) && (
+          <div className="px-4 py-2 text-[11px] text-ink-400 border-t border-ink-50">
+            الفرق بين القيمتين لأن الدفعات مسعّرة بسعر الشراء الفعلي والمخزون بمتوسط التكلفة.
+          </div>
+        )}
+      </Card>
 
       <Card className="overflow-hidden">
         <div className="px-4 py-3 border-b border-ink-100 bg-ink-50/50 flex items-center justify-between">
@@ -284,6 +329,10 @@ export default function Stock() {
                     <div className="flex items-center gap-2">
                       <span className="font-bold text-[14px]">{i.name}</span>
                       {isLow && <span className="chip bg-rose-100 text-rose-600">ناقص</span>}
+                      {Number((i as any).max_qty) > 0 && qty > Number((i as any).max_qty) && (
+                        <span className="chip bg-amber-100 text-amber-700">فوق الحد الأقصى</span>
+                      )}
+                      <span className="text-[10px] text-ink-400">{(KIND[(i as any).kind] || 'مادة خام')}</span>
                     </div>
                     <div className="mt-1.5 h-1.5 w-40 max-w-full rounded-full bg-ink-100 overflow-hidden">
                       <div className={`h-full rounded-full ${isLow ? 'bg-rose-400' : 'bg-emerald-400'}`} style={{ width: `${pct}%` }} />
@@ -415,7 +464,13 @@ export default function Stock() {
           </Field>
           <Field label="الكمية"><input className="field num" value={form.qty} onChange={(e) => setForm({ ...form, qty: e.target.value })} /></Field>
           <Field label="حد التنبيه"><input className="field num" value={form.low_threshold} onChange={(e) => setForm({ ...form, low_threshold: e.target.value })} /></Field>
+          <Field label="الحد الأقصى"><input className="field num" value={form.max_qty} onChange={(e) => setForm({ ...form, max_qty: e.target.value })} /></Field>
           <Field label="سعر الوحدة"><input className="field num" value={form.cost_per_unit} onChange={(e) => setForm({ ...form, cost_per_unit: e.target.value })} /></Field>
+          <Field label="النوع">
+            <select className="field" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
+              {Object.entries(KIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </Field>
         </div>
         <button className="btn-primary w-full" onClick={create}>إضافة</button>
       </Modal>

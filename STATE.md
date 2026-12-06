@@ -106,9 +106,29 @@ Slice D — done and verified on the live site 2026-12-06 22:16:
   adjusting the batch layers. A second branch, فرع المهندسين, was seeded so a transfer has a
   destination. Verified: TR-1001 sent 3 kg beef to فرع المهندسين (stock and layer both dropped,
   a 99,999 kg transfer refused), then received.
-- Caveat that matters: stock is still one pool. A transfer takes quantity out of the single
-  ingredients table and puts it back on receipt, so a branch does not hold its own balance. Real
-  per-branch stock needs a branch_stock table and every stock path writing to it.
+- That caveat is closed by slice E below: stock is now held per branch and a transfer moves it
+  between branch balances.
+
+Slice E — done and verified on the live site 2026-12-06 22:20:
+- Per-branch stock: `branch_stock (branch_id, ingredient_id, qty)`. `ingredients.qty` stays the
+  org total and is recomputed from branch_stock on every move, so every existing screen keeps
+  working. Opening balances put all stock in the first branch.
+- Every stock path writes the branch: sale (main branch), cancel, waste, count, adjust, receiving,
+  new item, and both sides of a transfer. `GET /api/stock/branches` returns each branch's value
+  and item count, shown on the stock screen as مخزون الفروع.
+  Verified: 2 kg of beef sent to فرع المهندسين took the main branch from 42.5 to 40.5 kg
+  (value 42,530 to 41,684) and left the org total at 42.5; receiving it put 846.40 in the second
+  branch.
+- Item kinds (s11-1..6): raw, ingredient, finished, packaging, beverage, supply, chosen on the
+  item form and shown on its row.
+- Maximum level (s11-13): `max_qty` on the item, with a فوق الحد الأقصى flag on the row.
+- Opening batch layers: every ingredient whose quantity was larger than its batch layers got an
+  OPENING layer at its average cost, backdated so FIFO draws it first. The batch-valued total now
+  tracks the stock value (41,247.64 against 42,530.40); the residual is the difference between
+  actual purchase prices on the batches and the weighted average cost, and the stock screen says
+  so in one line.
+- The expiry card now lists only batches that have an expiry date, and only what is left of them,
+  so opening layers no longer show up there as "بدون تاريخ".
 
 Not done in phase 7: stock
 transfers between branches; FIFO valuation (sales still deduct the average cost, not a specific

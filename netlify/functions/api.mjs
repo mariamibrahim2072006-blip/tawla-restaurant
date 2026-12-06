@@ -180,6 +180,21 @@ async function userIdOf(auth) {
   return u ? Number(u.id) : null;
 }
 
+// Stock lives per branch. ingredients.qty stays the org total and is recomputed
+// from branch_stock on every move, so the existing screens keep working.
+async function branchMove(ingredientId, delta, branchId = null) {
+  let bId = branchId ? Number(branchId) : null;
+  if (!bId) {
+    const [main] = await db()`select id from branches order by id limit 1`;
+    bId = Number(main.id);
+  }
+  await db()`insert into branch_stock (branch_id, ingredient_id, qty) values (${bId}, ${ingredientId}, ${delta})
+    on conflict (branch_id, ingredient_id) do update set qty = branch_stock.qty + ${delta}, updated_at = now()`;
+  await db()`update branch_stock set qty = 0 where branch_id = ${bId} and ingredient_id = ${ingredientId} and qty < 0`;
+  await db()`update ingredients set qty = (select coalesce(sum(qty), 0) from branch_stock where ingredient_id = ${ingredientId}),
+      updated_at = now() where id = ${ingredientId}`;
+}
+
 // FIFO: a sale draws from the batch layers, the one expiring soonest first.
 // Layers with no expiry date go last, and the oldest receipt breaks ties.
 async function drawFromBatches(ingredientId, qty) {
@@ -212,7 +227,7 @@ async function deductStock(orderId, items) {
     for (const r of rec) {
       const used = Number(r.qty) * Number(it.qty);
       if (used <= 0) continue;
-      await db()`update ingredients set qty = qty - ${used}, updated_at = now() where id = ${r.ingredient_id}`;
+      await branchMove(r.ingredient_id, -used);
       await db()`insert into stock_movements (ingredient_id, delta, reason, order_id) values (${r.ingredient_id}, ${-used}, 'sale', ${orderId})`;
       await drawFromBatches(r.ingredient_id, used);
     }
@@ -222,7 +237,7 @@ async function deductStock(orderId, items) {
 async function restoreStock(orderId) {
   const moves = await db()`select ingredient_id, delta from stock_movements where order_id = ${orderId} and reason = 'sale'`;
   for (const m of moves) {
-    await db()`update ingredients set qty = qty + ${-Number(m.delta)}, updated_at = now() where id = ${m.ingredient_id}`;
+    await branchMove(m.ingredient_id, -Number(m.delta));
     await db()`insert into stock_movements (ingredient_id, delta, reason, order_id) values (${m.ingredient_id}, ${-Number(m.delta)}, 'cancel', ${orderId})`;
     await returnToBatches(m.ingredient_id, -Number(m.delta));
   }
@@ -721,8 +736,9 @@ export default async function handler(req) {
             const newCost = unitCost > 0
               ? (oldQty + take > 0 ? (oldQty * Number(ing.cost_per_unit || 0) + take * unitCost) / (oldQty + take) : unitCost)
               : Number(ing.cost_per_unit || 0);
-            await db()`update ingredients set qty = qty + ${take}, cost_per_unit = ${Math.round(newCost * 100) / 100}, updated_at = now()
+            await db()`update ingredients set cost_per_unit = ${Math.round(newCost * 100) / 100}, updated_at = now()
               where id = ${ing.id}`;
+            await branchMove(ing.id, take);
             await db()`insert into stock_movements (ingredient_id, delta, reason) values (${ing.id}, ${take}, 'purchase')`;
             await db()`insert into inventory_batches (ingredient_id, batch_no, qty, unit_cost, received_at, expires_on)
               values (${ing.id}, ${po.code || 'PO-' + String(1000 + id)}, ${take}, ${unitCost}, now(), ${body.expires_on || null}::date)`;
@@ -768,7 +784,7 @@ export default async function handler(req) {
         values ((select id from branches order by id limit 1), ${ingredientId}, ${qty}, ${['expired', 'damaged', 'prep_loss', 'returned', 'other'].includes(body.reason) ? body.reason : 'other'},
                 ${cost}, ${body.note || null}, ${await userIdOf(auth)})
         returning *`;
-      await db()`update ingredients set qty = qty - ${qty}, updated_at = now() where id = ${ingredientId}`;
+      await branchMove(ingredientId, -qty);
       await db()`insert into stock_movements (ingredient_id, delta, reason) values (${ingredientId}, ${-qty}, 'waste')`;
       await audit(req, 'waste.log', { actor: auth.id, entity: 'waste_log', entityId: row.id, meta: { qty, cost } });
       return json({ waste: row }, 201);
@@ -1176,12 +1192,14 @@ export default async function handler(req) {
     // Batches from goods receiving, with expiry.
     if (path === '/stock/expiry' && method === 'GET') {
       const days = Math.max(0, Math.min(365, num(url.searchParams.get('days'), 30)));
-      const batches = await db()`select b.id, b.ingredient_id, i.name as ingredient, i.unit, b.batch_no, b.qty,
+      const batches = await db()`select b.id, b.ingredient_id, i.name as ingredient, i.unit, b.batch_no,
+          coalesce(b.remaining, b.qty) as qty,
           b.unit_cost, b.received_at, b.expires_on,
-          case when b.expires_on is null then null else (b.expires_on - (now() at time zone ${TZ})::date) end as days_left
+          (b.expires_on - (now() at time zone ${TZ})::date) as days_left
         from inventory_batches b left join ingredients i on i.id = b.ingredient_id
-        where b.qty > 0 and (b.expires_on is null or b.expires_on <= (now() at time zone ${TZ})::date + ${days}::int)
-        order by b.expires_on nulls last, b.id desc limit 100`;
+        where coalesce(b.remaining, b.qty) > 0 and b.expires_on is not null
+          and b.expires_on <= (now() at time zone ${TZ})::date + ${days}::int
+        order by b.expires_on asc, b.id desc limit 100`;
       const expired = batches.filter((b) => b.days_left != null && Number(b.days_left) < 0).length;
       return json({ batches, expired, days });
     }
@@ -1198,7 +1216,7 @@ export default async function handler(req) {
         const counted = num(r.counted_qty, 0);
         const delta = Math.round((counted - Number(ing.qty)) * 1000) / 1000;
         if (delta === 0) { results.push({ id: ing.id, delta: 0 }); continue; }
-        await db()`update ingredients set qty = ${counted}, updated_at = now() where id = ${ing.id}`;
+        await branchMove(ing.id, delta);
         await db()`insert into stock_movements (ingredient_id, delta, reason) values (${ing.id}, ${delta}, 'count')`;
         results.push({ id: ing.id, name: ing.name, delta });
       }
@@ -1264,10 +1282,14 @@ export default async function handler(req) {
     if (path === '/stock' && method === 'POST') {
       const name = String(body.name || '').trim();
       if (!name) return json({ error: 'اسم المادة مطلوب' }, 400);
-      const [row] = await db()`insert into ingredients (name, unit, qty, low_threshold, cost_per_unit)
-        values (${name}, ${body.unit || 'كجم'}, ${num(body.qty, 0)}, ${num(body.low_threshold, 0)}, ${num(body.cost_per_unit, 0)})
+      const [row] = await db()`insert into ingredients (name, unit, qty, low_threshold, max_qty, cost_per_unit, kind)
+        values (${name}, ${body.unit || 'كجم'}, ${num(body.qty, 0)}, ${num(body.low_threshold, 0)},
+                ${body.max_qty != null ? num(body.max_qty) : null}::numeric, ${num(body.cost_per_unit, 0)},
+                ${['raw', 'ingredient', 'finished', 'packaging', 'beverage', 'supply'].includes(body.kind) ? body.kind : 'raw'})
         returning *`;
-      return json({ ingredient: row }, 201);
+      if (Number(row.qty) > 0) await branchMove(row.id, Number(row.qty));
+      const [fresh] = await db()`select * from ingredients where id = ${row.id}`;
+      return json({ ingredient: fresh }, 201);
     }
     const stockMatch = path.match(/^\/stock\/(\d+)(?:\/(adjust))?$/);
     if (stockMatch) {
@@ -1276,9 +1298,10 @@ export default async function handler(req) {
       if (action === 'adjust' && method === 'POST') {
         const delta = num(body.delta, 0);
         if (!delta) return json({ error: 'أدخل كمية' }, 400);
-        const [row] = await db()`update ingredients set qty = greatest(0, qty + ${delta}), updated_at = now()
-          where id = ${id} returning *`;
-        if (!row) return json({ error: 'المادة غير موجودة' }, 404);
+        const [exists] = await db()`select id from ingredients where id = ${id}`;
+        if (!exists) return json({ error: 'المادة غير موجودة' }, 404);
+        await branchMove(id, delta);
+        const [row] = await db()`select * from ingredients where id = ${id}`;
         await db()`insert into stock_movements (ingredient_id, delta, reason) values (${id}, ${delta}, ${body.reason || 'adjust'})`;
         return json({ ingredient: row });
       }
@@ -1287,6 +1310,8 @@ export default async function handler(req) {
             name = coalesce(${body.name ?? null}, name),
             unit = coalesce(${body.unit ?? null}, unit),
             low_threshold = coalesce(${body.low_threshold != null ? num(body.low_threshold) : null}::numeric, low_threshold),
+            max_qty = coalesce(${body.max_qty != null ? num(body.max_qty) : null}::numeric, max_qty),
+            kind = coalesce(${['raw', 'ingredient', 'finished', 'packaging', 'beverage', 'supply'].includes(body.kind) ? body.kind : null}, kind),
             cost_per_unit = coalesce(${body.cost_per_unit != null ? num(body.cost_per_unit) : null}::numeric, cost_per_unit),
             updated_at = now()
           where id = ${id} returning *`;
@@ -1322,6 +1347,21 @@ export default async function handler(req) {
       const [totals] = await db()`select coalesce(sum(coalesce(b.remaining, 0) * b.unit_cost), 0) as value,
           count(*)::int as layers from inventory_batches b where coalesce(b.remaining, 0) > 0`;
       return json({ layers, totals });
+    }
+
+    // What each branch holds (s11-10, branch isolation).
+    if (path === '/stock/branches' && method === 'GET') {
+      const branches = await db()`select b.id, b.name, b.code,
+          coalesce(sum(bs.qty * i.cost_per_unit), 0) as value,
+          count(bs.ingredient_id) filter (where bs.qty <> 0)::int as items
+        from branches b
+        left join branch_stock bs on bs.branch_id = b.id
+        left join ingredients i on i.id = bs.ingredient_id
+        group by b.id, b.name, b.code order by b.id`;
+      const stock = await db()`select bs.ingredient_id, i.name as ingredient, i.unit, bs.branch_id, bs.qty
+        from branch_stock bs join ingredients i on i.id = bs.ingredient_id
+        where bs.qty <> 0 order by i.name, bs.branch_id`;
+      return json({ branches, stock });
     }
 
     // Stock transfers between branches (s11-10).
@@ -1369,7 +1409,7 @@ export default async function handler(req) {
       for (const i of items) {
         const qty = num(i.qty);
         await db()`insert into stock_transfer_items (transfer_id, ingredient_id, qty) values (${tr.id}, ${num(i.ingredient_id)}, ${qty})`;
-        await db()`update ingredients set qty = qty - ${qty}, updated_at = now() where id = ${num(i.ingredient_id)}`;
+        await branchMove(num(i.ingredient_id), -qty, fromId);
         await db()`insert into stock_movements (ingredient_id, delta, reason) values (${num(i.ingredient_id)}, ${-qty}, 'transfer_out')`;
         await drawFromBatches(num(i.ingredient_id), qty);
       }
@@ -1388,7 +1428,7 @@ export default async function handler(req) {
       const lines = await db()`select ingredient_id, qty from stock_transfer_items where transfer_id = ${id}`;
       if (action === 'cancel') {
         for (const l of lines) {
-          await db()`update ingredients set qty = qty + ${Number(l.qty)}, updated_at = now() where id = ${l.ingredient_id}`;
+          await branchMove(l.ingredient_id, Number(l.qty), tr.from_branch_id);
           await db()`insert into stock_movements (ingredient_id, delta, reason) values (${l.ingredient_id}, ${Number(l.qty)}, 'transfer_cancel')`;
           await returnToBatches(l.ingredient_id, Number(l.qty));
         }
@@ -1396,7 +1436,7 @@ export default async function handler(req) {
         return json({ ok: true });
       }
       for (const l of lines) {
-        await db()`update ingredients set qty = qty + ${Number(l.qty)}, updated_at = now() where id = ${l.ingredient_id}`;
+        await branchMove(l.ingredient_id, Number(l.qty), tr.to_branch_id);
         await db()`insert into stock_movements (ingredient_id, delta, reason) values (${l.ingredient_id}, ${Number(l.qty)}, 'transfer_in')`;
         await returnToBatches(l.ingredient_id, Number(l.qty));
       }
