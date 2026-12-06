@@ -59,11 +59,33 @@ Slice B — done and verified on the live site 2026-12-06 21:41:
   ingredient across suppliers and flags the cheapest with `الأرخص`
   (`GET /api/purchases/prices`).
 
-Not done in phase 7: purchase requests and approvals, supplier invoices and payments,
-supplier categories and products, delivery tracking and supplier performance, stock transfers
-between branches, FIFO valuation (sales still deduct the average cost, not a specific batch),
-automatic consumption already works through the recipe on order close but recipe versioning
-does not, and expiry has no automatic alert or auto-waste job.
+Slice C — done and verified on the live site 2026-12-06 21:50:
+- Supplier categories: `category` and `lead_time_days` on the supplier, set in the form, shown
+  as a chip on the card.
+- Purchase requests: `PR-xxxx` with ingredient lines, raised from a new tab on the suppliers
+  screen (`POST /api/purchases/requests`). Status pending/approved/rejected/ordered/cancelled.
+- Approval step: `purchasing.request` lets a cook or cashier raise a request,
+  `purchasing.approve` (manager only) approves or rejects it, and an approved request converts
+  into a purchase order (`POST /api/purchases/requests/:id/order`). Verified: cook raised
+  PR-1003, cook got 403 on the decision, manager approved, PO-1009 created from it.
+- Supplier invoices: number, issue and due date, amount, optional purchase order link,
+  unpaid/partial/paid (`GET|POST /api/suppliers/invoices`).
+- Supplier payments: method, reference and date per payment; a partial payment marks the
+  invoice partial and the last one paid; an overpayment is refused
+  (`POST /api/suppliers/invoices/:id/payments`). Verified: INV-9002 1,000 → 400 partial →
+  600 paid; 5,000 against a 1,000 invoice refused.
+- Delivery tracking: `delivery_status` per purchase order (not shipped, in transit, delivered,
+  returned) with a select on the orders list; receiving stamps `received_at` and marks delivered.
+- Finance totals on the invoices tab: invoiced, paid, remaining.
+- `db/schema-v5.sql`: supplier_products, purchase_requests, purchase_request_items,
+  supplier_invoices, supplier_payments, plus delivery columns and a backfill that gives every
+  active staff member a users row (the token carries the staff id, the accounting tables
+  reference users; without it a cook's request had no name).
+
+Not done in phase 7: the supplier product catalog has an API and a count on the supplier card
+but no screen to edit it; supplier performance is computed by the API but has no screen; stock
+transfers between branches; FIFO valuation (sales still deduct the average cost, not a specific
+batch); recipe versioning; expiry has no automatic alert or auto-waste job.
 
 ## Phase 6 — kitchen display
 

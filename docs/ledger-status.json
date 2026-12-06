@@ -894,5 +894,45 @@
     "status": "partial",
     "note": "Expiry is captured on receiving and listed on the stock screen with days left and an expired count; no automatic alert or auto-waste at expiry.",
     "phase": 7
+  },
+  "s12-3": {
+    "status": "done",
+    "note": "Category field on the supplier, set in the supplier form and shown as a chip on the card.",
+    "phase": 7
+  },
+  "s12-5": {
+    "status": "done",
+    "note": "Purchase requests: PR-xxxx with ingredient lines, quantities and estimated costs, raised from the suppliers screen.",
+    "phase": 7
+  },
+  "s12-7": {
+    "status": "done",
+    "note": "Approval step: purchasing.request raises a request, purchasing.approve (manager only) approves or rejects it, then it converts to a purchase order. A cook gets 403 on the decision.",
+    "phase": 7
+  },
+  "s12-9": {
+    "status": "done",
+    "note": "Supplier invoices with number, issue and due date, amount, optional purchase order link, and unpaid/partial/paid status.",
+    "phase": 7
+  },
+  "s12-11": {
+    "status": "done",
+    "note": "Payments against an invoice with method, reference and date; partial payments set the invoice to partial and the last one to paid. An overpayment is refused.",
+    "phase": 7
+  },
+  "s12-13": {
+    "status": "done",
+    "note": "Delivery status per purchase order (not shipped, in transit, delivered, returned) set from the orders list; receiving stamps received_at and marks it delivered.",
+    "phase": 7
+  },
+  "s12-4": {
+    "status": "partial",
+    "note": "Supplier products are stored (supplier_products: ingredient, unit cost, minimum order, preferred) with an API, and the supplier card counts them; there is no screen to edit the catalog yet.",
+    "phase": 7
+  },
+  "s12-12": {
+    "status": "partial",
+    "note": "Performance is computed from the orders (count, received, on-time, late, average lead days, spend) at GET /api/suppliers/performance; no screen shows it yet.",
+    "phase": 7
   }
 }

@@ -26,11 +26,12 @@ const ROLE_PERMISSIONS = {
     'tables.read', 'tables.write', 'stock.read', 'stock.write', 'stock.movements',
     'reports.read', 'staff.read', 'staff.write', 'settings.read', 'settings.write',
     'finance.read', 'finance.write', 'kitchen.read', 'kitchen.write',
+    'purchasing.request', 'purchasing.approve',
   ],
   cashier: [
     'orders.read', 'orders.write', 'orders.cancel', 'menu.read',
     'tables.read', 'tables.write', 'stock.read', 'settings.read',
-    'kitchen.read', 'kitchen.write',
+    'kitchen.read', 'kitchen.write', 'purchasing.request',
   ],
   waiter: [
     'orders.read', 'orders.write', 'menu.read', 'tables.read', 'tables.write',
@@ -38,7 +39,7 @@ const ROLE_PERMISSIONS = {
   ],
   kitchen: [
     'orders.read', 'menu.read', 'stock.read', 'settings.read',
-    'kitchen.read', 'kitchen.write',
+    'kitchen.read', 'kitchen.write', 'purchasing.request',
   ],
   accountant: [
     'orders.read', 'reports.read', 'finance.read', 'settings.read',
@@ -71,6 +72,20 @@ function permissionFor(path, method) {
   // The kitchen board is its own permission pair, so a cook can move orders
   // through preparation without being able to create, discount or cancel them.
   if (path.startsWith('/kitchen')) return method === 'GET' ? 'kitchen.read' : 'kitchen.write';
+  // A purchase request is raised by staff and decided by a manager, so it carries
+  // its own permission pair instead of riding on stock.write.
+  if (path.startsWith('/purchases/requests')) {
+    if (method === 'GET') return 'stock.read';
+    if (/\/(decide|order)$/.test(path)) return 'purchasing.approve';
+    return 'purchasing.request';
+  }
+  // Supplier invoices and the payments against them are finance documents.
+  if (path.startsWith('/suppliers/invoices')) {
+    return method === 'GET' ? 'finance.read' : 'finance.write';
+  }
+  if (path.startsWith('/supplier-products')) {
+    return method === 'GET' ? 'stock.read' : 'stock.write';
+  }
   // Suppliers, purchasing and waste are stock-side money flows: reading is open to
   // anyone who can see stock, writing is the manager's stock.write.
   if (path.startsWith('/suppliers') || path.startsWith('/purchases') || path === '/waste') {
@@ -155,6 +170,14 @@ async function getSettings() {
   const out = { restaurant_name: 'مطعم الطاولة', service_rate: '12', tax_rate: '14', currency: 'ج.م' };
   for (const r of rows) out[r.key] = r.value;
   return out;
+}
+
+// The token carries a staff id, but the accounting tables reference users. The
+// two rows are linked by name at login, so resolve the users row once per call.
+async function userIdOf(auth) {
+  if (!auth) return null;
+  const [u] = await db()`select id from users where name = ${auth.name} and deleted_at is null order by id limit 1`;
+  return u ? Number(u.id) : null;
 }
 
 async function deductStock(orderId, items) {
@@ -548,7 +571,9 @@ export default async function handler(req) {
     if (path === '/suppliers' && method === 'GET') {
       const rows = await db()`select s.*, 
           (select count(*)::int from purchase_orders p where p.supplier_id = s.id) as orders_count,
-          (select coalesce(sum(p.total),0) from purchase_orders p where p.supplier_id = s.id and p.status = 'received') as spent
+          (select coalesce(sum(p.total),0) from purchase_orders p where p.supplier_id = s.id and p.status = 'received') as spent,
+          (select count(*)::int from supplier_products sp where sp.supplier_id = s.id) as products_count,
+          (select coalesce(sum(v.total),0) from supplier_invoices v where v.supplier_id = s.id and v.status in ('unpaid','partial')) as due
         from suppliers s where s.deleted_at is null order by s.name`;
       return json({ suppliers: rows });
     }
@@ -556,9 +581,10 @@ export default async function handler(req) {
     if (path === '/suppliers' && method === 'POST') {
       const name = String(body.name || '').trim();
       if (name.length < 2) return json({ error: 'اسم المورد مطلوب' }, 400);
-      const [row] = await db()`insert into suppliers (org_id, name, contact_name, phone, email, address, payment_terms)
+      const [row] = await db()`insert into suppliers (org_id, name, contact_name, phone, email, address, payment_terms, category, lead_time_days)
         values ((select id from orgs order by id limit 1), ${name.slice(0, 120)}, ${body.contact_name || null},
-                ${body.phone || null}, ${body.email || null}, ${body.address || null}, ${body.payment_terms || null})
+                ${body.phone || null}, ${body.email || null}, ${body.address || null}, ${body.payment_terms || null},
+                ${body.category || null}, ${body.lead_time_days != null ? num(body.lead_time_days) : null}::int)
         returning *`;
       await audit(req, 'supplier.create', { actor: auth.id, entity: 'supplier', entityId: row.id });
       return json({ supplier: row }, 201);
@@ -575,6 +601,8 @@ export default async function handler(req) {
             email = coalesce(${body.email ?? null}, email),
             address = coalesce(${body.address ?? null}, address),
             payment_terms = coalesce(${body.payment_terms ?? null}, payment_terms),
+            category = coalesce(${body.category ?? null}, category),
+            lead_time_days = coalesce(${body.lead_time_days != null ? num(body.lead_time_days) : null}::int, lead_time_days),
             active = coalesce(${body.active != null ? !!body.active : null}::boolean, active)
           where id = ${id} and deleted_at is null returning *`;
         return row ? json({ supplier: row }) : json({ error: 'المورد غير موجود' }, 404);
@@ -606,7 +634,7 @@ export default async function handler(req) {
         insert into purchase_orders (id, code, branch_id, supplier_id, status, ordered_at, expected_at, note, created_by)
         select n.nid, 'PO-' || (1000 + n.nid), (select id from branches order by id limit 1), ${supplierId}, 'sent', now(),
                ${body.expected_at || null}::timestamptz, ${body.note || null},
-               (select id from users where id = ${auth.id})
+               ${await userIdOf(auth)}
         from n returning id`;
       let total = 0;
       for (const i of items) {
@@ -667,7 +695,10 @@ export default async function handler(req) {
         if (!receivedAny) return json({ error: 'لم يتم إدخال أي كمية مستلمة' }, 400);
         const [{ left }] = await db()`select coalesce(sum(qty - received_qty), 0) as left from purchase_items where purchase_order_id = ${id}`;
         const status = Number(left) <= 0 ? 'received' : 'partial';
-        await db()`update purchase_orders set status = ${status}, updated_at = now() where id = ${id}`;
+        await db()`update purchase_orders set status = ${status}, updated_at = now(),
+            received_at = coalesce(received_at, now()),
+            delivery_status = ${status === 'received' ? 'delivered' : 'in_transit'}
+          where id = ${id}`;
         await audit(req, 'purchase.receive', { actor: auth.id, entity: 'purchase_order', entityId: id, meta: { status, receivedAny } });
         const [fresh] = await db()`select * from purchase_orders where id = ${id}`;
         return json({ purchase: fresh });
@@ -699,7 +730,7 @@ export default async function handler(req) {
       const cost = Math.round(qty * Number(ing.cost_per_unit || 0) * 100) / 100;
       const [row] = await db()`insert into waste_logs (branch_id, ingredient_id, qty, reason, cost, note, logged_by)
         values ((select id from branches order by id limit 1), ${ingredientId}, ${qty}, ${['expired', 'damaged', 'prep_loss', 'returned', 'other'].includes(body.reason) ? body.reason : 'other'},
-                ${cost}, ${body.note || null}, ${auth.id})
+                ${cost}, ${body.note || null}, ${await userIdOf(auth)})
         returning *`;
       await db()`update ingredients set qty = qty - ${qty}, updated_at = now() where id = ${ingredientId}`;
       await db()`insert into stock_movements (ingredient_id, delta, reason) values (${ingredientId}, ${-qty}, 'waste')`;
@@ -708,6 +739,215 @@ export default async function handler(req) {
     }
 
     // ---------- suppliers, purchasing and waste ----------
+
+    // ---------- procurement depth: requests, approvals, invoices, payments ----------
+
+    // What each supplier sells and at what price (s12-4).
+    if (path === '/supplier-products' && method === 'POST') {
+      const supplierId = num(body.supplier_id);
+      const ingredientId = num(body.ingredient_id);
+      if (!supplierId || !ingredientId) return json({ error: 'اختر المورد والمادة' }, 400);
+      const [row] = await db()`insert into supplier_products (supplier_id, ingredient_id, unit, unit_cost, min_order, is_preferred)
+        values (${supplierId}, ${ingredientId}, ${body.unit || null}, ${num(body.unit_cost, 0)}, ${num(body.min_order, 0)}, ${!!body.is_preferred})
+        on conflict (supplier_id, ingredient_id) do update set
+          unit = excluded.unit, unit_cost = excluded.unit_cost, min_order = excluded.min_order,
+          is_preferred = excluded.is_preferred, updated_at = now()
+        returning *`;
+      await audit(req, 'supplier.product', { actor: auth.id, entity: 'supplier_product', entityId: row.id });
+      return json({ product: row }, 201);
+    }
+    const supplierProductMatch = path.match(/^\/supplier-products\/(\d+)$/);
+    if (supplierProductMatch && method === 'DELETE') {
+      await db()`delete from supplier_products where id = ${Number(supplierProductMatch[1])}`;
+      return json({ ok: true });
+    }
+
+    // Supplier performance (s12-12): on-time deliveries and lead time, read off the orders.
+    if (path === '/suppliers/performance' && method === 'GET') {
+      const rows = await db()`select s.id, s.name, s.category, s.lead_time_days,
+          count(p.id)::int as orders,
+          count(p.received_at)::int as received,
+          count(case when p.received_at is not null and p.expected_at is not null
+            and (p.received_at at time zone ${TZ})::date <= p.expected_at then 1 end)::int as on_time,
+          count(case when p.received_at is not null and p.expected_at is not null
+            and (p.received_at at time zone ${TZ})::date > p.expected_at then 1 end)::int as late,
+          round((avg(extract(epoch from (p.received_at - p.ordered_at)) / 86400.0)
+            filter (where p.received_at is not null and p.ordered_at is not null))::numeric, 1) as avg_lead_days,
+          coalesce(sum(p.total) filter (where p.status = 'received'), 0) as spent
+        from suppliers s left join purchase_orders p on p.supplier_id = s.id
+        where s.deleted_at is null group by s.id, s.name, s.category, s.lead_time_days order by s.name`;
+      return json({ performance: rows });
+    }
+
+    // Purchase requests (s12-5) and the approval step (s12-7).
+    if (path === '/purchases/requests' && method === 'GET') {
+      const rows = await db()`select r.*, s.name as supplier_name, u.name as requested_by_name,
+          d.name as decided_by_name,
+          (select count(*)::int from purchase_request_items ri where ri.request_id = r.id) as items_count
+        from purchase_requests r
+        left join suppliers s on s.id = r.supplier_id
+        left join users u on u.id = r.requested_by
+        left join users d on d.id = r.decided_by
+        order by r.id desc limit 60`;
+      const ids = rows.map((r) => Number(r.id));
+      const items = ids.length
+        ? await db()`select ri.*, i.name as ingredient, i.unit from purchase_request_items ri
+            left join ingredients i on i.id = ri.ingredient_id
+            where ri.request_id = any(${ids}::int[]) order by ri.id`
+        : [];
+      return json({ requests: rows, items });
+    }
+
+    if (path === '/purchases/requests' && method === 'POST') {
+      const items = Array.isArray(body.items)
+        ? body.items.filter((i) => num(i.ingredient_id) > 0 && num(i.qty) > 0)
+        : [];
+      if (!items.length) return json({ error: 'أضف مادة واحدة على الأقل' }, 400);
+      const userId = await userIdOf(auth);
+      const [r] = await db()`with n as (select nextval(pg_get_serial_sequence('purchase_requests','id')) as nid)
+        insert into purchase_requests (id, code, branch_id, supplier_id, status, note, requested_by)
+        select n.nid, 'PR-' || (1000 + n.nid), (select id from branches order by id limit 1),
+               ${num(body.supplier_id) || null}, 'pending', ${body.note || null}, ${userId}
+        from n returning id`;
+      let total = 0;
+      for (const i of items) {
+        const qty = num(i.qty, 0);
+        const cost = num(i.unit_cost, 0);
+        total += qty * cost;
+        await db()`insert into purchase_request_items (request_id, ingredient_id, qty, unit_cost)
+          values (${r.id}, ${num(i.ingredient_id)}, ${qty}, ${cost})`;
+      }
+      await db()`update purchase_requests set total = ${Math.round(total * 100) / 100} where id = ${r.id}`;
+      await audit(req, 'purchase.request', { actor: auth.id, entity: 'purchase_request', entityId: r.id, meta: { total } });
+      const [fresh] = await db()`select * from purchase_requests where id = ${r.id}`;
+      return json({ request: fresh }, 201);
+    }
+
+    const requestMatch = path.match(/^\/purchases\/requests\/(\d+)\/(decide|order|cancel)$/);
+    if (requestMatch) {
+      const id = Number(requestMatch[1]);
+      const action = requestMatch[2];
+      const [r] = await db()`select * from purchase_requests where id = ${id}`;
+      if (!r) return json({ error: 'الطلب غير موجود' }, 404);
+
+      if (action === 'decide' && method === 'POST') {
+        if (r.status !== 'pending') return json({ error: 'تم البت في هذا الطلب بالفعل' }, 400);
+        const approve = !!body.approve;
+        const userId = await userIdOf(auth);
+        const [row] = await db()`update purchase_requests set status = ${approve ? 'approved' : 'rejected'},
+            decided_by = ${userId}, decided_at = now(), decision_note = ${body.note || null}
+          where id = ${id} returning *`;
+        await audit(req, approve ? 'purchase.approve' : 'purchase.reject', {
+          actor: auth.id, entity: 'purchase_request', entityId: id, meta: { note: body.note || null },
+        });
+        return json({ request: row });
+      }
+
+      if (action === 'order' && method === 'POST') {
+        if (r.status !== 'approved') return json({ error: 'لا يمكن تحويل طلب غير معتمد' }, 400);
+        if (!r.supplier_id) return json({ error: 'اختر المورد على الطلب أولاً' }, 400);
+        const lines = await db()`select * from purchase_request_items where request_id = ${id} order by id`;
+        if (!lines.length) return json({ error: 'الطلب بلا مواد' }, 400);
+        const userId = await userIdOf(auth);
+        const [po] = await db()`with n as (select nextval(pg_get_serial_sequence('purchase_orders','id')) as nid)
+          insert into purchase_orders (id, code, branch_id, supplier_id, status, ordered_at, note, created_by)
+          select n.nid, 'PO-' || (1000 + n.nid),
+                 coalesce(${r.branch_id}::int, (select id from branches order by id limit 1)),
+                 ${r.supplier_id}, 'sent', now(), ${'من طلب الشراء ' + r.code}, ${userId}
+          from n returning id`;
+        let total = 0;
+        for (const l of lines) {
+          total += Number(l.qty) * Number(l.unit_cost);
+          await db()`insert into purchase_items (purchase_order_id, ingredient_id, qty, received_qty, unit_cost)
+            values (${po.id}, ${l.ingredient_id}, ${l.qty}, 0, ${l.unit_cost})`;
+        }
+        await db()`update purchase_orders set total = ${Math.round(total * 100) / 100} where id = ${po.id}`;
+        await db()`update purchase_requests set status = 'ordered', purchase_order_id = ${po.id} where id = ${id}`;
+        await audit(req, 'purchase.order', { actor: auth.id, entity: 'purchase_request', entityId: id, meta: { po: po.id, total } });
+        const [fresh] = await db()`select * from purchase_orders where id = ${po.id}`;
+        return json({ purchase: fresh }, 201);
+      }
+
+      if (action === 'cancel' && method === 'POST') {
+        if (r.status === 'ordered') return json({ error: 'تم تحويل الطلب إلى أمر شراء' }, 400);
+        await db()`update purchase_requests set status = 'cancelled' where id = ${id}`;
+        return json({ ok: true });
+      }
+    }
+
+    // Delivery tracking on a purchase order (s12-13).
+    const deliveryMatch = path.match(/^\/purchases\/(\d+)\/delivery$/);
+    if (deliveryMatch && method === 'POST') {
+      const id = Number(deliveryMatch[1]);
+      const status = ['pending', 'in_transit', 'delivered', 'returned'].includes(body.delivery_status)
+        ? body.delivery_status : null;
+      if (!status) return json({ error: 'حالة تسليم غير معروفة' }, 400);
+      const [row] = await db()`update purchase_orders set delivery_status = ${status},
+          delivery_note = ${body.note || null}, updated_at = now()
+        where id = ${id} returning *`;
+      return row ? json({ purchase: row }) : json({ error: 'أمر الشراء غير موجود' }, 404);
+    }
+
+    // Supplier invoices (s12-9) and payments against them (s12-11).
+    if (path === '/suppliers/invoices' && method === 'GET') {
+      const rows = await db()`select v.*, s.name as supplier_name, p.code as po_code,
+          coalesce((select sum(sp.amount) from supplier_payments sp where sp.invoice_id = v.id), 0) as paid
+        from supplier_invoices v left join suppliers s on s.id = v.supplier_id
+        left join purchase_orders p on p.id = v.purchase_order_id
+        order by v.issued_on desc, v.id desc limit 80`;
+      const [totals] = await db()`select
+          coalesce(sum(v.total) filter (where v.status <> 'void'), 0) as invoiced,
+          coalesce(sum((select coalesce(sum(sp.amount), 0) from supplier_payments sp where sp.invoice_id = v.id)
+            ) filter (where v.status <> 'void'), 0) as paid_total
+        from supplier_invoices v`;
+      const balance = Math.round((Number(totals.invoiced) - Number(totals.paid_total)) * 100) / 100;
+      return json({ invoices: rows, totals: { ...totals, balance } });
+    }
+
+    if (path === '/suppliers/invoices' && method === 'POST') {
+      const supplierId = num(body.supplier_id);
+      const number = String(body.number || '').trim();
+      const total = num(body.total, 0);
+      if (!supplierId) return json({ error: 'اختر المورد' }, 400);
+      if (!number) return json({ error: 'رقم الفاتورة مطلوب' }, 400);
+      if (total <= 0) return json({ error: 'أدخل مبلغ الفاتورة' }, 400);
+      const userId = await userIdOf(auth);
+      const [row] = await db()`insert into supplier_invoices
+          (supplier_id, purchase_order_id, number, issued_on, due_on, total, note, created_by)
+        values (${supplierId}, ${num(body.purchase_order_id) || null}, ${number.slice(0, 60)},
+                coalesce(${body.issued_on || null}::date, current_date), ${body.due_on || null}::date, ${total},
+                ${body.note || null}, ${userId})
+        on conflict (supplier_id, number) do update set
+          total = excluded.total, due_on = excluded.due_on,
+          note = coalesce(excluded.note, supplier_invoices.note),
+          purchase_order_id = coalesce(excluded.purchase_order_id, supplier_invoices.purchase_order_id)
+        returning *`;
+      await audit(req, 'supplier.invoice', { actor: auth.id, entity: 'supplier_invoice', entityId: row.id, meta: { total } });
+      return json({ invoice: row }, 201);
+    }
+
+    const invoicePayMatch = path.match(/^\/suppliers\/invoices\/(\d+)\/payments$/);
+    if (invoicePayMatch && method === 'POST') {
+      const id = Number(invoicePayMatch[1]);
+      const amount = num(body.amount, 0);
+      if (amount <= 0) return json({ error: 'أدخل مبلغ الدفعة' }, 400);
+      const [inv] = await db()`select * from supplier_invoices where id = ${id}`;
+      if (!inv) return json({ error: 'الفاتورة غير موجودة' }, 404);
+      const [{ paid }] = await db()`select coalesce(sum(amount), 0) as paid from supplier_payments where invoice_id = ${id}`;
+      if (Number(paid) + amount > Number(inv.total) + 0.009) {
+        return json({ error: 'المبلغ أكبر من المتبقي على الفاتورة' }, 400);
+      }
+      const payMethod = ['cash', 'bank', 'card', 'cheque', 'wallet'].includes(body.method) ? body.method : 'cash';
+      const userId = await userIdOf(auth);
+      const [pay] = await db()`insert into supplier_payments (invoice_id, amount, method, paid_on, reference, paid_by)
+        values (${id}, ${amount}, ${payMethod}, coalesce(${body.paid_on || null}::date, current_date),
+                ${body.reference || null}, ${userId}) returning *`;
+      const newPaid = Math.round((Number(paid) + amount) * 100) / 100;
+      const status = newPaid >= Number(inv.total) - 0.009 ? 'paid' : 'partial';
+      await db()`update supplier_invoices set status = ${status} where id = ${id}`;
+      await audit(req, 'supplier.payment', { actor: auth.id, entity: 'supplier_invoice', entityId: id, meta: { amount, status } });
+      return json({ payment: pay, status, paid: newPaid });
+    }
 
     // ---------- kitchen display (KDS) ----------
     if (path === '/kitchen/orders' && method === 'GET') {
