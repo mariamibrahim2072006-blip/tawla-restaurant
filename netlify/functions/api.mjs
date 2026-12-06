@@ -3,7 +3,16 @@ import crypto from 'node:crypto';
 
 export const config = { path: '/api/*' };
 
-const sql = neon(process.env.DATABASE_URL);
+const DB_URL = () => process.env.DATABASE_URL || process.env.NETLIFY_DATABASE_URL || process.env.DATABASE_URL_UNPOOLED || process.env.NETLIFY_DATABASE_URL_UNPOOLED;
+let _sql = null;
+const db = () => {
+  if (!_sql) {
+    const url = DB_URL();
+    if (!url) throw new Error('DATABASE_URL not configured');
+    _sql = neon(url);
+  }
+  return _sql;
+};
 const SECRET = process.env.AUTH_SECRET || 'tawla-demo-secret';
 const TZ = 'Africa/Cairo';
 
@@ -43,7 +52,7 @@ function orderCode(id) {
 }
 
 async function getSettings() {
-  const rows = await sql`select key, value from settings`;
+  const rows = await db()`select key, value from settings`;
   const out = { restaurant_name: 'مطعم الطاولة', service_rate: '12', tax_rate: '14', currency: 'ج.م' };
   for (const r of rows) out[r.key] = r.value;
   return out;
@@ -51,29 +60,29 @@ async function getSettings() {
 
 async function deductStock(orderId, items) {
   for (const it of items) {
-    const rec = await sql`select ingredient_id, qty from recipes where item_id = ${it.item_id}`;
+    const rec = await db()`select ingredient_id, qty from recipes where item_id = ${it.item_id}`;
     for (const r of rec) {
       const used = Number(r.qty) * Number(it.qty);
       if (used <= 0) continue;
-      await sql`update ingredients set qty = qty - ${used}, updated_at = now() where id = ${r.ingredient_id}`;
-      await sql`insert into stock_movements (ingredient_id, delta, reason, order_id) values (${r.ingredient_id}, ${-used}, 'sale', ${orderId})`;
+      await db()`update ingredients set qty = qty - ${used}, updated_at = now() where id = ${r.ingredient_id}`;
+      await db()`insert into stock_movements (ingredient_id, delta, reason, order_id) values (${r.ingredient_id}, ${-used}, 'sale', ${orderId})`;
     }
   }
 }
 
 async function restoreStock(orderId) {
-  const moves = await sql`select ingredient_id, delta from stock_movements where order_id = ${orderId} and reason = 'sale'`;
+  const moves = await db()`select ingredient_id, delta from stock_movements where order_id = ${orderId} and reason = 'sale'`;
   for (const m of moves) {
-    await sql`update ingredients set qty = qty + ${-Number(m.delta)}, updated_at = now() where id = ${m.ingredient_id}`;
-    await sql`insert into stock_movements (ingredient_id, delta, reason, order_id) values (${m.ingredient_id}, ${-Number(m.delta)}, 'cancel', ${orderId})`;
+    await db()`update ingredients set qty = qty + ${-Number(m.delta)}, updated_at = now() where id = ${m.ingredient_id}`;
+    await db()`insert into stock_movements (ingredient_id, delta, reason, order_id) values (${m.ingredient_id}, ${-Number(m.delta)}, 'cancel', ${orderId})`;
   }
 }
 
 async function loadOrder(id) {
-  const [o] = await sql`select * from orders where id = ${id}`;
+  const [o] = await db()`select * from orders where id = ${id}`;
   if (!o) return null;
-  const items = await sql`select * from order_items where order_id = ${id} order by id`;
-  const [t] = o.table_id ? await sql`select label, zone from dining_tables where id = ${o.table_id}` : [null];
+  const items = await db()`select * from order_items where order_id = ${id} order by id`;
+  const [t] = o.table_id ? await db()`select label, zone from dining_tables where id = ${o.table_id}` : [null];
   return { ...o, items, table_label: t ? `${t.zone} · ${t.label}` : null };
 }
 
@@ -84,10 +93,10 @@ export default async function handler(req) {
 
   if (path === '/health') {
     try {
-      const [r] = await sql`select now() as now`;
+      const [r] = await db()`select now() as now`;
       return json({ ok: true, db: r.now, service: 'tawla' });
     } catch (e) {
-      return json({ ok: false, error: String(e.message || e) }, 500);
+      return json({ ok: false, error: String(e.message || e), envkeys: Object.keys(process.env).filter((k) => /DATA|NEON|POSTGRES|PG|DB/i.test(k)) }, 500);
     }
   }
 
@@ -103,7 +112,7 @@ export default async function handler(req) {
   if (path === '/auth/login' && method === 'POST') {
     const pin = String(body.pin || '').trim();
     if (!pin) return json({ error: 'أدخل رمز الدخول' }, 400);
-    const [staff] = await sql`select id, name, role from staff where pin = ${pin} and active = true limit 1`;
+    const [staff] = await db()`select id, name, role from staff where pin = ${pin} and active = true limit 1`;
     if (!staff) return json({ error: 'رمز الدخول غير صحيح' }, 401);
     const token = sign({ id: staff.id, name: staff.name, role: staff.role, exp: Date.now() + 1000 * 60 * 60 * 24 * 30 });
     return json({ token, staff });
@@ -117,12 +126,12 @@ export default async function handler(req) {
     if (path === '/bootstrap' && method === 'GET') {
       const [settings, staff, categories, items, tables, ingredients, openOrders] = await Promise.all([
         getSettings(),
-        sql`select id, name, role, active from staff order by id`,
-        sql`select * from categories order by sort, id`,
-        sql`select * from menu_items order by sort, id`,
-        sql`select * from dining_tables order by id`,
-        sql`select * from ingredients order by name`,
-        sql`select count(*)::int as n from orders where status in ('open','preparing','ready','served')`,
+        db()`select id, name, role, active from staff order by id`,
+        db()`select * from categories order by sort, id`,
+        db()`select * from menu_items order by sort, id`,
+        db()`select * from dining_tables order by id`,
+        db()`select * from ingredients order by name`,
+        db()`select count(*)::int as n from orders where status in ('open','preparing','ready','served')`,
       ]);
       const low = ingredients.filter((i) => Number(i.qty) <= Number(i.low_threshold));
       return json({
@@ -143,20 +152,20 @@ export default async function handler(req) {
       const limit = Math.min(200, num(url.searchParams.get('limit'), 60));
       let rows;
       if (scope === 'active') {
-        rows = await sql`select o.*, t.label as table_label, t.zone as table_zone,
+        rows = await db()`select o.*, t.label as table_label, t.zone as table_zone,
             (select count(*)::int from order_items oi where oi.order_id = o.id) as items_count
           from orders o left join dining_tables t on t.id = o.table_id
           where o.status in ('open','preparing','ready','served')
           order by o.created_at desc limit ${limit}`;
       } else if (scope === 'today') {
-        rows = await sql`select o.*, t.label as table_label, t.zone as table_zone,
+        rows = await db()`select o.*, t.label as table_label, t.zone as table_zone,
             (select count(*)::int from order_items oi where oi.order_id = o.id) as items_count
           from orders o left join dining_tables t on t.id = o.table_id
           where (o.paid_at at time zone ${TZ})::date = (now() at time zone ${TZ})::date
              or (o.created_at at time zone ${TZ})::date = (now() at time zone ${TZ})::date
           order by o.created_at desc limit ${limit}`;
       } else {
-        rows = await sql`select o.*, t.label as table_label, t.zone as table_zone,
+        rows = await db()`select o.*, t.label as table_label, t.zone as table_zone,
             (select count(*)::int from order_items oi where oi.order_id = o.id) as items_count
           from orders o left join dining_tables t on t.id = o.table_id
           order by o.created_at desc limit ${limit}`;
@@ -175,27 +184,27 @@ export default async function handler(req) {
       if (action === 'status' && method === 'PATCH') {
         const status = String(body.status || '');
         if (!['open', 'preparing', 'ready', 'served'].includes(status)) return json({ error: 'حالة غير معروفة' }, 400);
-        await sql`update orders set status = ${status} where id = ${id} and status in ('open','preparing','ready','served')`;
+        await db()`update orders set status = ${status} where id = ${id} and status in ('open','preparing','ready','served')`;
         const o = await loadOrder(id);
         return json({ order: o && { ...o, code: o.code || orderCode(o.id) } });
       }
       if (action === 'cancel' && method === 'POST') {
-        const [o] = await sql`select * from orders where id = ${id}`;
+        const [o] = await db()`select * from orders where id = ${id}`;
         if (!o) return json({ error: 'الطلب غير موجود' }, 404);
         if (o.status === 'cancelled') return json({ error: 'الطلب ملغي بالفعل' }, 400);
         if (o.status !== 'paid') await restoreStock(id);
-        await sql`update orders set status = 'cancelled' where id = ${id}`;
-        if (o.table_id) await sql`update dining_tables set status = 'free' where id = ${o.table_id}`;
+        await db()`update orders set status = 'cancelled' where id = ${id}`;
+        if (o.table_id) await db()`update dining_tables set status = 'free' where id = ${o.table_id}`;
         const fresh = await loadOrder(id);
         return json({ order: fresh && { ...fresh, code: fresh.code || orderCode(fresh.id) } });
       }
       if (action === 'pay' && method === 'POST') {
-        const [o] = await sql`select * from orders where id = ${id}`;
+        const [o] = await db()`select * from orders where id = ${id}`;
         if (!o) return json({ error: 'الطلب غير موجود' }, 404);
         if (o.status === 'paid') return json({ error: 'تم دفع الطلب بالفعل' }, 400);
         if (o.status === 'cancelled') return json({ error: 'الطلب ملغي' }, 400);
         const s = await getSettings();
-        const items = await sql`select coalesce(sum(price * qty), 0) as subtotal from order_items where order_id = ${id}`;
+        const items = await db()`select coalesce(sum(price * qty), 0) as subtotal from order_items where order_id = ${id}`;
         const subtotal = Number(items[0].subtotal);
         const discount = Math.min(subtotal, Math.max(0, num(body.discount, 0)));
         const net = subtotal - discount;
@@ -203,20 +212,20 @@ export default async function handler(req) {
         const tax = Math.round((net + service) * (num(s.tax_rate) / 100) * 100) / 100;
         const total = Math.round((net + service + tax) * 100) / 100;
         const payment = ['cash', 'card', 'wallet'].includes(body.method) ? body.method : 'cash';
-        await sql`update orders set status = 'paid', paid_at = now(), payment_method = ${payment},
+        await db()`update orders set status = 'paid', paid_at = now(), payment_method = ${payment},
             subtotal = ${subtotal}, discount = ${discount}, service = ${service}, tax = ${tax}, total = ${total},
             code = coalesce(code, ${orderCode(id)})
           where id = ${id}`;
-        if (o.table_id) await sql`update dining_tables set status = 'free' where id = ${o.table_id}`;
+        if (o.table_id) await db()`update dining_tables set status = 'free' where id = ${o.table_id}`;
         const fresh = await loadOrder(id);
         return json({ order: { ...fresh, code: fresh.code || orderCode(fresh.id) } });
       }
       if (action === 'items' && method === 'POST') {
         // add item to an existing open order
-        const [it] = await sql`select * from menu_items where id = ${num(body.item_id)} and active = true`;
+        const [it] = await db()`select * from menu_items where id = ${num(body.item_id)} and active = true`;
         if (!it) return json({ error: 'الصنف غير متاح' }, 404);
         const qty = Math.max(1, num(body.qty, 1));
-        await sql`insert into order_items (order_id, item_id, name, price, qty, notes)
+        await db()`insert into order_items (order_id, item_id, name, price, qty, notes)
           values (${id}, ${it.id}, ${it.name}, ${it.price}, ${qty}, ${body.notes || null})`;
         await deductStock(id, [{ item_id: it.id, qty }]);
         const o = await loadOrder(id);
@@ -231,21 +240,21 @@ export default async function handler(req) {
       const tableId = type === 'dine_in' ? num(body.table_id) || null : null;
       if (type === 'dine_in' && !tableId) return json({ error: 'اختر الطاولة' }, 400);
       const ids = items.map((i) => num(i.item_id));
-      const menu = await sql`select id, name, price from menu_items where id = any(${ids}::int[])`;
+      const menu = await db()`select id, name, price from menu_items where id = any(${ids}::int[])`;
       const byId = new Map(menu.map((m) => [Number(m.id), m]));
-      const [order] = await sql`insert into orders (type, table_id, status, notes, customer_name, customer_phone, staff_id)
+      const [order] = await db()`insert into orders (type, table_id, status, notes, customer_name, customer_phone, staff_id)
         values (${type}, ${tableId}, 'open', ${body.notes || null}, ${body.customer_name || null}, ${body.customer_phone || null}, ${auth.id})
         returning id`;
       for (const i of items) {
         const m = byId.get(num(i.item_id));
         if (!m) continue;
-        await sql`insert into order_items (order_id, item_id, name, price, qty, notes)
+        await db()`insert into order_items (order_id, item_id, name, price, qty, notes)
           values (${order.id}, ${m.id}, ${m.name}, ${m.price}, ${num(i.qty, 1)}, ${i.notes || null})`;
       }
-      await sql`update orders set code = ${orderCode(order.id)},
+      await db()`update orders set code = ${orderCode(order.id)},
           subtotal = (select coalesce(sum(price * qty), 0) from order_items where order_id = ${order.id})
         where id = ${order.id}`;
-      if (tableId) await sql`update dining_tables set status = 'occupied' where id = ${tableId}`;
+      if (tableId) await db()`update dining_tables set status = 'occupied' where id = ${tableId}`;
       await deductStock(order.id, items.map((i) => ({ item_id: num(i.item_id), qty: num(i.qty, 1) })));
       const fresh = await loadOrder(order.id);
       return json({ order: fresh }, 201);
@@ -254,15 +263,15 @@ export default async function handler(req) {
     // ---------- menu ----------
     if (path === '/menu' && method === 'GET') {
       const [categories, items] = await Promise.all([
-        sql`select * from categories order by sort, id`,
-        sql`select * from menu_items order by sort, id`,
+        db()`select * from categories order by sort, id`,
+        db()`select * from menu_items order by sort, id`,
       ]);
       return json({ categories, items });
     }
     if (path === '/menu/items' && method === 'POST') {
       const name = String(body.name || '').trim();
       if (!name) return json({ error: 'اسم الصنف مطلوب' }, 400);
-      const [row] = await sql`insert into menu_items (category_id, name, description, price, active)
+      const [row] = await db()`insert into menu_items (category_id, name, description, price, active)
         values (${num(body.category_id) || null}, ${name}, ${body.description || null}, ${num(body.price, 0)}, ${body.active !== false})
         returning *`;
       return json({ item: row }, 201);
@@ -271,7 +280,7 @@ export default async function handler(req) {
     if (itemMatch) {
       const id = Number(itemMatch[1]);
       if (method === 'PATCH') {
-        const [row] = await sql`update menu_items set
+        const [row] = await db()`update menu_items set
             name = coalesce(${body.name ?? null}, name),
             description = coalesce(${body.description ?? null}, description),
             price = coalesce(${body.price != null ? num(body.price) : null}::numeric, price),
@@ -281,20 +290,20 @@ export default async function handler(req) {
         return row ? json({ item: row }) : json({ error: 'الصنف غير موجود' }, 404);
       }
       if (method === 'DELETE') {
-        await sql`update menu_items set active = false where id = ${id}`;
+        await db()`update menu_items set active = false where id = ${id}`;
         return json({ ok: true });
       }
     }
     if (path === '/menu/categories' && method === 'POST') {
       const name = String(body.name || '').trim();
       if (!name) return json({ error: 'اسم القسم مطلوب' }, 400);
-      const [row] = await sql`insert into categories (name, sort) values (${name}, ${num(body.sort, 0)}) returning *`;
+      const [row] = await db()`insert into categories (name, sort) values (${name}, ${num(body.sort, 0)}) returning *`;
       return json({ category: row }, 201);
     }
 
     // ---------- tables ----------
     if (path === '/tables' && method === 'GET') {
-      const rows = await sql`select t.*, o.id as order_id, o.code as order_code
+      const rows = await db()`select t.*, o.id as order_id, o.code as order_code
         from dining_tables t
         left join lateral (
           select id, code from orders where table_id = t.id and status in ('open','preparing','ready','served')
@@ -306,13 +315,13 @@ export default async function handler(req) {
     if (path === '/tables' && method === 'POST') {
       const label = String(body.label || '').trim();
       if (!label) return json({ error: 'اسم الطاولة مطلوب' }, 400);
-      const [row] = await sql`insert into dining_tables (label, zone, seats) values (${label}, ${body.zone || 'الصالة'}, ${num(body.seats, 4)}) returning *`;
+      const [row] = await db()`insert into dining_tables (label, zone, seats) values (${label}, ${body.zone || 'الصالة'}, ${num(body.seats, 4)}) returning *`;
       return json({ table: row }, 201);
     }
     const tableMatch = path.match(/^\/tables\/(\d+)$/);
     if (tableMatch && method === 'PATCH') {
       const id = Number(tableMatch[1]);
-      const [row] = await sql`update dining_tables set
+      const [row] = await db()`update dining_tables set
           label = coalesce(${body.label ?? null}, label),
           zone = coalesce(${body.zone ?? null}, zone),
           seats = coalesce(${body.seats != null ? num(body.seats) : null}::int, seats),
@@ -323,13 +332,13 @@ export default async function handler(req) {
 
     // ---------- stock ----------
     if (path === '/stock' && method === 'GET') {
-      const rows = await sql`select * from ingredients order by name`;
+      const rows = await db()`select * from ingredients order by name`;
       return json({ ingredients: rows, low: rows.filter((r) => Number(r.qty) <= Number(r.low_threshold)) });
     }
     if (path === '/stock' && method === 'POST') {
       const name = String(body.name || '').trim();
       if (!name) return json({ error: 'اسم المادة مطلوب' }, 400);
-      const [row] = await sql`insert into ingredients (name, unit, qty, low_threshold, cost_per_unit)
+      const [row] = await db()`insert into ingredients (name, unit, qty, low_threshold, cost_per_unit)
         values (${name}, ${body.unit || 'كجم'}, ${num(body.qty, 0)}, ${num(body.low_threshold, 0)}, ${num(body.cost_per_unit, 0)})
         returning *`;
       return json({ ingredient: row }, 201);
@@ -341,14 +350,14 @@ export default async function handler(req) {
       if (action === 'adjust' && method === 'POST') {
         const delta = num(body.delta, 0);
         if (!delta) return json({ error: 'أدخل كمية' }, 400);
-        const [row] = await sql`update ingredients set qty = greatest(0, qty + ${delta}), updated_at = now()
+        const [row] = await db()`update ingredients set qty = greatest(0, qty + ${delta}), updated_at = now()
           where id = ${id} returning *`;
         if (!row) return json({ error: 'المادة غير موجودة' }, 404);
-        await sql`insert into stock_movements (ingredient_id, delta, reason) values (${id}, ${delta}, ${body.reason || 'adjust'})`;
+        await db()`insert into stock_movements (ingredient_id, delta, reason) values (${id}, ${delta}, ${body.reason || 'adjust'})`;
         return json({ ingredient: row });
       }
       if (!action && method === 'PATCH') {
-        const [row] = await sql`update ingredients set
+        const [row] = await db()`update ingredients set
             name = coalesce(${body.name ?? null}, name),
             unit = coalesce(${body.unit ?? null}, unit),
             low_threshold = coalesce(${body.low_threshold != null ? num(body.low_threshold) : null}::numeric, low_threshold),
@@ -359,7 +368,7 @@ export default async function handler(req) {
       }
     }
     if (path === '/stock/movements' && method === 'GET') {
-      const rows = await sql`select m.*, i.name as ingredient, i.unit from stock_movements m
+      const rows = await db()`select m.*, i.name as ingredient, i.unit from stock_movements m
         join ingredients i on i.id = m.ingredient_id order by m.created_at desc limit 50`;
       return json({ movements: rows });
     }
@@ -368,7 +377,7 @@ export default async function handler(req) {
     if (path === '/reports/summary' && method === 'GET') {
       const date = url.searchParams.get('date');
       const day = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
-      const [totals] = await sql`select
+      const [totals] = await db()`select
           count(*)::int as orders,
           coalesce(sum(o.total), 0) as revenue,
           coalesce(sum(o.discount), 0) as discounts,
@@ -381,45 +390,45 @@ export default async function handler(req) {
         from orders o
         where o.status = 'paid'
           and (o.paid_at at time zone ${TZ})::date = coalesce(${day}::date, (now() at time zone ${TZ})::date)`;
-      const top = await sql`select oi.name, sum(oi.qty)::int as qty, sum(oi.qty * oi.price) as revenue
+      const top = await db()`select oi.name, sum(oi.qty)::int as qty, sum(oi.qty * oi.price) as revenue
         from order_items oi join orders o on o.id = oi.order_id
         where o.status = 'paid'
           and (o.paid_at at time zone ${TZ})::date = coalesce(${day}::date, (now() at time zone ${TZ})::date)
         group by oi.name order by qty desc limit 6`;
-      const hourly = await sql`select extract(hour from (o.paid_at at time zone ${TZ}))::int as hour,
+      const hourly = await db()`select extract(hour from (o.paid_at at time zone ${TZ}))::int as hour,
           count(*)::int as orders, coalesce(sum(o.total), 0) as revenue
         from orders o where o.status = 'paid'
           and (o.paid_at at time zone ${TZ})::date = coalesce(${day}::date, (now() at time zone ${TZ})::date)
         group by 1 order by 1`;
-      const byType = await sql`select o.type, count(*)::int as orders, coalesce(sum(o.total),0) as revenue
+      const byType = await db()`select o.type, count(*)::int as orders, coalesce(sum(o.total),0) as revenue
         from orders o where o.status = 'paid'
           and (o.paid_at at time zone ${TZ})::date = coalesce(${day}::date, (now() at time zone ${TZ})::date) group by 1`;
-      const days = await sql`select (o.paid_at at time zone ${TZ})::date as day,
+      const days = await db()`select (o.paid_at at time zone ${TZ})::date as day,
           count(*)::int as orders, coalesce(sum(o.total),0) as revenue
         from orders o where o.status = 'paid' and o.paid_at > now() - interval '14 days'
         group by 1 order by 1`;
-      const [openCount] = await sql`select count(*)::int as n from orders where status in ('open','preparing','ready','served')`;
-      const [stockValue] = await sql`select coalesce(sum(qty * cost_per_unit), 0) as value, count(*) filter (where qty <= low_threshold)::int as low from ingredients`;
+      const [openCount] = await db()`select count(*)::int as n from orders where status in ('open','preparing','ready','served')`;
+      const [stockValue] = await db()`select coalesce(sum(qty * cost_per_unit), 0) as value, count(*) filter (where qty <= low_threshold)::int as low from ingredients`;
       return json({ totals, top, hourly, byType, days, open_orders: openCount.n, stock: stockValue, date: day });
     }
 
     // ---------- staff ----------
     if (path === '/staff' && method === 'GET') {
-      const rows = await sql`select id, name, role, active, created_at from staff order by id`;
+      const rows = await db()`select id, name, role, active, created_at from staff order by id`;
       return json({ staff: rows });
     }
     if (path === '/staff' && method === 'POST') {
       const name = String(body.name || '').trim();
       const pin = String(body.pin || '').trim();
       if (!name || pin.length < 4) return json({ error: 'الاسم ورمز من ٤ أرقام مطلوبان' }, 400);
-      const [row] = await sql`insert into staff (name, role, pin) values (${name}, ${body.role === 'manager' ? 'manager' : 'cashier'}, ${pin}) returning id, name, role, active`;
+      const [row] = await db()`insert into staff (name, role, pin) values (${name}, ${body.role === 'manager' ? 'manager' : 'cashier'}, ${pin}) returning id, name, role, active`;
       return json({ staff: row }, 201);
     }
     const staffMatch = path.match(/^\/staff\/(\d+)$/);
     if (staffMatch) {
       const id = Number(staffMatch[1]);
       if (method === 'PATCH') {
-        const [row] = await sql`update staff set
+        const [row] = await db()`update staff set
             name = coalesce(${body.name ?? null}, name),
             pin = coalesce(${body.pin ? String(body.pin) : null}, pin),
             role = coalesce(${body.role ?? null}, role),
@@ -428,7 +437,7 @@ export default async function handler(req) {
         return row ? json({ staff: row }) : json({ error: 'الموظف غير موجود' }, 404);
       }
       if (method === 'DELETE') {
-        await sql`update staff set active = false where id = ${id}`;
+        await db()`update staff set active = false where id = ${id}`;
         return json({ ok: true });
       }
     }
@@ -436,7 +445,7 @@ export default async function handler(req) {
     if (path === '/settings' && method === 'GET') return json({ settings: await getSettings() });
     if (path === '/settings' && method === 'PATCH') {
       for (const [k, v] of Object.entries(body || {})) {
-        await sql`insert into settings (key, value) values (${k}, ${String(v)})
+        await db()`insert into settings (key, value) values (${k}, ${String(v)})
           on conflict (key) do update set value = excluded.value`;
       }
       return json({ settings: await getSettings() });
