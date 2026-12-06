@@ -180,6 +180,32 @@ async function userIdOf(auth) {
   return u ? Number(u.id) : null;
 }
 
+// FIFO: a sale draws from the batch layers, the one expiring soonest first.
+// Layers with no expiry date go last, and the oldest receipt breaks ties.
+async function drawFromBatches(ingredientId, qty) {
+  let left = Number(qty);
+  if (!(left > 0)) return;
+  const layers = await db()`select id, remaining from inventory_batches
+    where ingredient_id = ${ingredientId} and coalesce(remaining, 0) > 0
+    order by expires_on nulls last, received_at asc, id asc`;
+  for (const l of layers) {
+    if (left <= 0) break;
+    const take = Math.min(Number(l.remaining), left);
+    await db()`update inventory_batches set remaining = coalesce(remaining, 0) - ${take} where id = ${l.id}`;
+    left = Math.round((left - take) * 1000) / 1000;
+  }
+}
+
+// Undoing a sale puts the quantity back on the newest layer, which is where a
+// reversal of a FIFO draw belongs when the original layers are unknown.
+async function returnToBatches(ingredientId, qty) {
+  const back = Number(qty);
+  if (!(back > 0)) return;
+  const [l] = await db()`select id from inventory_batches where ingredient_id = ${ingredientId}
+    order by received_at desc, id desc limit 1`;
+  if (l) await db()`update inventory_batches set remaining = coalesce(remaining, 0) + ${back} where id = ${l.id}`;
+}
+
 async function deductStock(orderId, items) {
   for (const it of items) {
     const rec = await db()`select ingredient_id, qty from recipes where item_id = ${it.item_id}`;
@@ -188,6 +214,7 @@ async function deductStock(orderId, items) {
       if (used <= 0) continue;
       await db()`update ingredients set qty = qty - ${used}, updated_at = now() where id = ${r.ingredient_id}`;
       await db()`insert into stock_movements (ingredient_id, delta, reason, order_id) values (${r.ingredient_id}, ${-used}, 'sale', ${orderId})`;
+      await drawFromBatches(r.ingredient_id, used);
     }
   }
 }
@@ -197,6 +224,7 @@ async function restoreStock(orderId) {
   for (const m of moves) {
     await db()`update ingredients set qty = qty + ${-Number(m.delta)}, updated_at = now() where id = ${m.ingredient_id}`;
     await db()`insert into stock_movements (ingredient_id, delta, reason, order_id) values (${m.ingredient_id}, ${-Number(m.delta)}, 'cancel', ${orderId})`;
+    await returnToBatches(m.ingredient_id, -Number(m.delta));
   }
 }
 
@@ -1266,9 +1294,117 @@ export default async function handler(req) {
       }
     }
     if (path === '/stock/movements' && method === 'GET') {
+      const ingredientId = num(url.searchParams.get('ingredient_id')) || null;
+      const reason = String(url.searchParams.get('reason') || '');
+      const days = Math.min(365, Math.max(1, num(url.searchParams.get('days'), 30)));
       const rows = await db()`select m.*, i.name as ingredient, i.unit from stock_movements m
-        join ingredients i on i.id = m.ingredient_id order by m.created_at desc limit 50`;
-      return json({ movements: rows });
+        join ingredients i on i.id = m.ingredient_id
+        where m.created_at > now() - (${days} || ' days')::interval
+          and (${ingredientId}::int is null or m.ingredient_id = ${ingredientId}::int)
+          and (${reason} = '' or m.reason = ${reason})
+        order by m.created_at desc limit 200`;
+      const [totals] = await db()`select count(*)::int as n,
+          coalesce(sum(case when m.delta > 0 then m.delta else 0 end), 0) as in_qty,
+          coalesce(sum(case when m.delta < 0 then -m.delta else 0 end), 0) as out_qty
+        from stock_movements m where m.created_at > now() - (${days} || ' days')::interval`;
+      const reasons = await db()`select reason, count(*)::int as n from stock_movements
+        where created_at > now() - (${days} || ' days')::interval group by reason order by n desc`;
+      return json({ movements: rows, totals, reasons, days });
+    }
+
+    // FIFO valuation: what is on hand per batch layer (s11-17).
+    if (path === '/stock/valuation' && method === 'GET') {
+      const layers = await db()`select b.id, b.ingredient_id, i.name as ingredient, i.unit, b.batch_no,
+          coalesce(b.remaining, 0) as remaining, b.qty, b.unit_cost, b.expires_on, b.received_at
+        from inventory_batches b join ingredients i on i.id = b.ingredient_id
+        where coalesce(b.remaining, 0) > 0
+        order by i.name, b.expires_on nulls last, b.received_at asc`;
+      const [totals] = await db()`select coalesce(sum(coalesce(b.remaining, 0) * b.unit_cost), 0) as value,
+          count(*)::int as layers from inventory_batches b where coalesce(b.remaining, 0) > 0`;
+      return json({ layers, totals });
+    }
+
+    // Stock transfers between branches (s11-10).
+    if (path === '/stock/transfers' && method === 'GET') {
+      const rows = await db()`select t.*, f.name as from_branch, d.name as to_branch, u.name as created_by_name,
+          (select count(*)::int from stock_transfer_items ti where ti.transfer_id = t.id) as items_count,
+          (select coalesce(sum(ti.qty), 0) from stock_transfer_items ti where ti.transfer_id = t.id) as total_qty
+        from stock_transfers t
+        left join branches f on f.id = t.from_branch_id
+        left join branches d on d.id = t.to_branch_id
+        left join users u on u.id = t.created_by
+        order by t.id desc limit 40`;
+      const ids = rows.map((r) => Number(r.id));
+      const items = ids.length
+        ? await db()`select ti.*, i.name as ingredient, i.unit from stock_transfer_items ti
+            left join ingredients i on i.id = ti.ingredient_id
+            where ti.transfer_id = any(${ids}::int[]) order by ti.id`
+        : [];
+      const branches = await db()`select id, name, code from branches order by id`;
+      return json({ transfers: rows, items, branches });
+    }
+
+    if (path === '/stock/transfers' && method === 'POST') {
+      const items = Array.isArray(body.items)
+        ? body.items.filter((i) => num(i.ingredient_id) > 0 && num(i.qty) > 0)
+        : [];
+      if (!items.length) return json({ error: 'أضف مادة واحدة على الأقل' }, 400);
+      const [main] = await db()`select id from branches order by id limit 1`;
+      const fromId = num(body.from_branch_id) || Number(main.id);
+      const toId = num(body.to_branch_id);
+      if (!toId) return json({ error: 'اختر الفرع المستلم' }, 400);
+      if (toId === fromId) return json({ error: 'لا يمكن التحويل إلى نفس الفرع' }, 400);
+      const [dest] = await db()`select id from branches where id = ${toId}`;
+      if (!dest) return json({ error: 'الفرع غير موجود' }, 404);
+      for (const i of items) {
+        const [ing] = await db()`select qty from ingredients where id = ${num(i.ingredient_id)}`;
+        if (!ing) return json({ error: 'المادة غير موجودة' }, 404);
+        if (Number(ing.qty) < num(i.qty)) return json({ error: 'الكمية أكبر من المتاح في المخزون' }, 400);
+      }
+      const userId = await userIdOf(auth);
+      const [tr] = await db()`with n as (select nextval(pg_get_serial_sequence('stock_transfers','id')) as nid)
+        insert into stock_transfers (id, code, from_branch_id, to_branch_id, status, note, created_by)
+        select n.nid, 'TR-' || (1000 + n.nid), ${fromId}, ${toId}, 'in_transit', ${body.note || null}, ${userId}
+        from n returning id`;
+      for (const i of items) {
+        const qty = num(i.qty);
+        await db()`insert into stock_transfer_items (transfer_id, ingredient_id, qty) values (${tr.id}, ${num(i.ingredient_id)}, ${qty})`;
+        await db()`update ingredients set qty = qty - ${qty}, updated_at = now() where id = ${num(i.ingredient_id)}`;
+        await db()`insert into stock_movements (ingredient_id, delta, reason) values (${num(i.ingredient_id)}, ${-qty}, 'transfer_out')`;
+        await drawFromBatches(num(i.ingredient_id), qty);
+      }
+      await audit(req, 'stock.transfer', { actor: auth.id, entity: 'stock_transfer', entityId: tr.id, meta: { toId } });
+      const [fresh] = await db()`select * from stock_transfers where id = ${tr.id}`;
+      return json({ transfer: fresh }, 201);
+    }
+
+    const transferMatch = path.match(/^\/stock\/transfers\/(\d+)\/(receive|cancel)$/);
+    if (transferMatch && method === 'POST') {
+      const id = Number(transferMatch[1]);
+      const action = transferMatch[2];
+      const [tr] = await db()`select * from stock_transfers where id = ${id}`;
+      if (!tr) return json({ error: 'التحويل غير موجود' }, 404);
+      if (tr.status !== 'in_transit') return json({ error: 'تم البت في هذا التحويل بالفعل' }, 400);
+      const lines = await db()`select ingredient_id, qty from stock_transfer_items where transfer_id = ${id}`;
+      if (action === 'cancel') {
+        for (const l of lines) {
+          await db()`update ingredients set qty = qty + ${Number(l.qty)}, updated_at = now() where id = ${l.ingredient_id}`;
+          await db()`insert into stock_movements (ingredient_id, delta, reason) values (${l.ingredient_id}, ${Number(l.qty)}, 'transfer_cancel')`;
+          await returnToBatches(l.ingredient_id, Number(l.qty));
+        }
+        await db()`update stock_transfers set status = 'cancelled' where id = ${id}`;
+        return json({ ok: true });
+      }
+      for (const l of lines) {
+        await db()`update ingredients set qty = qty + ${Number(l.qty)}, updated_at = now() where id = ${l.ingredient_id}`;
+        await db()`insert into stock_movements (ingredient_id, delta, reason) values (${l.ingredient_id}, ${Number(l.qty)}, 'transfer_in')`;
+        await returnToBatches(l.ingredient_id, Number(l.qty));
+      }
+      const userId = await userIdOf(auth);
+      await db()`update stock_transfers set status = 'received', received_at = now(), received_by = ${userId} where id = ${id}`;
+      await audit(req, 'stock.transfer.receive', { actor: auth.id, entity: 'stock_transfer', entityId: id });
+      const [fresh] = await db()`select * from stock_transfers where id = ${id}`;
+      return json({ transfer: fresh });
     }
 
     // ---------- reports ----------

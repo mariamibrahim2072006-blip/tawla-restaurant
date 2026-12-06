@@ -204,8 +204,9 @@
     "note": "low_stock list in /api/bootstrap and on the Stock screen"
   },
   "s11-20": {
-    "status": "partial",
-    "note": "stock_movements table records adjustments; not surfaced as a full audit screen"
+    "status": "done",
+    "note": "Inventory audit: the movement log with reason and date filters, plus in/out totals for the window (GET /api/stock/movements?reason=&days=).",
+    "phase": 7
   },
   "s19-1": {
     "status": "done",
@@ -933,6 +934,16 @@
   "s12-12": {
     "status": "done",
     "note": "Supplier performance on the card: deliveries count, on-time ratio against the expected date, late count and average lead days, from GET /api/suppliers/performance.",
+    "phase": 7
+  },
+  "s11-17": {
+    "status": "done",
+    "note": "FIFO valuation: every batch keeps what is left of it, a sale draws the layer expiring soonest first, cancelling an order returns it to the newest layer, and GET /api/stock/valuation lists the layers with their value (shown on the stock screen). Only goods received through purchasing carry a layer; older stock has none.",
+    "phase": 7
+  },
+  "s11-10": {
+    "status": "partial",
+    "note": "Transfers between branches work as a two-step document: sending deducts and writes a transfer_out movement, receiving adds it back and writes transfer_in, cancelling reverses it. Stock is still one pool, so a branch does not hold its own balance yet.",
     "phase": 7
   }
 }

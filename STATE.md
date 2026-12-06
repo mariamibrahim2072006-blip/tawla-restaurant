@@ -90,6 +90,26 @@ Slice C, second pass — done and verified 2026-12-06 21:53:
   count and average lead days (`GET /api/suppliers/performance`). Verified after receiving
   PO-1009: 1 delivery, 0.0 days average, spend 7,940.
 
+Slice D — done and verified on the live site 2026-12-06 22:16:
+- FIFO layers: `inventory_batches.remaining` holds what is left of each batch. A sale draws the
+  layer expiring soonest first (no expiry goes last, oldest receipt breaks ties), cancelling an
+  order returns the quantity to the newest layer, and `GET /api/stock/valuation` lists the layers
+  with their value. The stock screen shows it as "مُقيَّم بالدفعات".
+  Verified: 3 kg beef transferred out took a layer from 8 to 5 (value 7,940 -> 6,665), a sale of
+  كباب لحم took 0.25 kg from that layer (4.75 left), cancelling the order put it back (8 again,
+  value 7,940). Only goods received through purchasing carry a layer; stock that predates
+  purchasing has none, which is why the batch-valued total is smaller than the stock value.
+- Movement audit: `GET /api/stock/movements?reason=&days=` with in/out totals and a reason list,
+  and the stock screen now filters the log by reason and by day/week/month/year.
+- Branch transfers: `stock_transfers` + `stock_transfer_items`, TR-xxxx, sent -> received or
+  cancelled, each step writing a stock movement (transfer_out, transfer_in, transfer_cancel) and
+  adjusting the batch layers. A second branch, فرع المهندسين, was seeded so a transfer has a
+  destination. Verified: TR-1001 sent 3 kg beef to فرع المهندسين (stock and layer both dropped,
+  a 99,999 kg transfer refused), then received.
+- Caveat that matters: stock is still one pool. A transfer takes quantity out of the single
+  ingredients table and puts it back on receipt, so a branch does not hold its own balance. Real
+  per-branch stock needs a branch_stock table and every stock path writing to it.
+
 Not done in phase 7: stock
 transfers between branches; FIFO valuation (sales still deduct the average cost, not a specific
 batch); recipe versioning; expiry has no automatic alert or auto-waste job.

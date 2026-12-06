@@ -8,6 +8,24 @@ import type { Ingredient } from '../types';
 
 type Movement = { id: number; ingredient: string; unit: string; delta: string; reason: string; created_at: string };
 type Batch = { id: number; ingredient: string | null; unit: string | null; batch_no: string | null; qty: string; expires_on: string | null; days_left: number | null };
+type Transfer = {
+  id: number; code: string; from_branch: string | null; to_branch: string | null; status: string;
+  note: string | null; created_at: string; received_at: string | null;
+  created_by_name: string | null; items_count: number; total_qty: string;
+};
+type TransferLine = { id: number; transfer_id: number; ingredient_id: number; qty: string; ingredient: string | null; unit: string | null };
+type Branch = { id: number; name: string; code: string | null };
+
+const REASON: Record<string, string> = {
+  sale: 'بيع', purchase: 'شراء', waste: 'هالك', count: 'جرد', adjust: 'تسوية',
+  cancel: 'إلغاء طلب', transfer_out: 'تحويل صادر', transfer_in: 'تحويل وارد', transfer_cancel: 'إلغاء تحويل',
+};
+
+const TR_STATUS: Record<string, { label: string; cls: string }> = {
+  in_transit: { label: 'في الطريق', cls: 'bg-amber-100 text-amber-700' },
+  received: { label: 'تم الاستلام', cls: 'bg-emerald-100 text-emerald-700' },
+  cancelled: { label: 'ملغي', cls: 'bg-rose-100 text-rose-600' },
+};
 
 export default function Stock() {
   const { data, refresh, currency } = useStore();
@@ -22,15 +40,42 @@ export default function Stock() {
   const [counts, setCounts] = useState<Record<number, string>>({});
   const [batches, setBatches] = useState<Batch[]>([]);
   const [expired, setExpired] = useState(0);
+  const [transfers, setTransfers] = useState<Transfer[]>([]);
+  const [transferLines, setTransferLines] = useState<TransferLine[]>([]);
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [fifoValue, setFifoValue] = useState(0);
+  const [layers, setLayers] = useState(0);
+  const [auditDays, setAuditDays] = useState('30');
+  const [auditReason, setAuditReason] = useState('');
+  const [trOpen, setTrOpen] = useState(false);
+  const [trf, setTrf] = useState<{ to_branch_id: string; note: string; items: { ingredient_id: string; qty: string }[] }>({
+    to_branch_id: '', note: '', items: [{ ingredient_id: '', qty: '' }],
+  });
 
   const ingredients = data?.ingredients || [];
   const low = ingredients.filter((i) => Number(i.qty) <= Number(i.low_threshold));
   const value = ingredients.reduce((s, i) => s + Number(i.qty) * Number(i.cost_per_unit), 0);
 
-  const loadMovements = async () => {
+  const loadMovements = async (days = auditDays, reason = auditReason) => {
     try {
-      const res = await api<{ movements: Movement[] }>('/stock/movements');
+      const qs = `?days=${days}${reason ? `&reason=${reason}` : ''}`;
+      const res = await api<{ movements: Movement[] }>(`/stock/movements${qs}`);
       setMovements(res.movements);
+    } catch {}
+  };
+  const loadTransfers = async () => {
+    try {
+      const res = await api<{ transfers: Transfer[]; items: TransferLine[]; branches: Branch[] }>('/stock/transfers');
+      setTransfers(res.transfers);
+      setTransferLines(res.items);
+      setBranches(res.branches);
+    } catch {}
+  };
+  const loadValuation = async () => {
+    try {
+      const res = await api<{ totals: { value: string; layers: number } }>('/stock/valuation');
+      setFifoValue(Number(res.totals.value) || 0);
+      setLayers(Number(res.totals.layers) || 0);
     } catch {}
   };
   const loadExpiry = async () => {
@@ -40,7 +85,8 @@ export default function Stock() {
       setExpired(res.expired);
     } catch {}
   };
-  useEffect(() => { loadMovements(); loadExpiry(); }, []);
+  useEffect(() => { loadMovements(); loadExpiry(); loadTransfers(); loadValuation(); }, []);
+  useEffect(() => { loadMovements(auditDays, auditReason); }, [auditDays, auditReason]);
 
   const submitCount = async () => {
     const items = Object.entries(counts)
@@ -74,6 +120,39 @@ export default function Stock() {
     }
   };
 
+  const submitTransfer = async () => {
+    const items = trf.items
+      .filter((i) => Number(i.ingredient_id) > 0 && Number(i.qty) > 0)
+      .map((i) => ({ ingredient_id: Number(i.ingredient_id), qty: Number(i.qty) }));
+    if (!Number(trf.to_branch_id)) return push('اختر الفرع المستلم', 'err');
+    if (!items.length) return push('أضف مادة واحدة على الأقل', 'err');
+    try {
+      await api('/stock/transfers', { method: 'POST', body: { to_branch_id: Number(trf.to_branch_id), note: trf.note || null, items } });
+      push('تم إنشاء التحويل وخصمه من المخزون', 'ok');
+      setTrOpen(false);
+      setTrf({ to_branch_id: '', note: '', items: [{ ingredient_id: '', qty: '' }] });
+      await loadTransfers();
+      await loadMovements();
+      await loadValuation();
+      refresh();
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const receiveTransfer = async (tr: Transfer, action: 'receive' | 'cancel') => {
+    try {
+      await api(`/stock/transfers/${tr.id}/${action}`, { method: 'POST', body: {} });
+      push(action === 'receive' ? 'تم استلام التحويل وإضافته للمخزون' : 'تم إلغاء التحويل وإرجاع الكمية', 'ok');
+      await loadTransfers();
+      await loadMovements();
+      await loadValuation();
+      refresh();
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
   const create = async () => {
     try {
       await api('/stock', { method: 'POST', body: { ...form, qty: Number(form.qty) || 0, low_threshold: Number(form.low_threshold) || 0, cost_per_unit: Number(form.cost_per_unit) || 0 } });
@@ -91,7 +170,8 @@ export default function Stock() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Stat label="عدد المواد" value={String(ingredients.length)} icon="box" />
         <Stat label="مواد تحت الحد" value={String(low.length)} icon="alert" tone={low.length ? 'warn' : 'good'} hint="تنبيه تلقائي عند النقص" />
-        <Stat label="قيمة المخزون" value={money(value, currency)} icon="stock" tone="dark" />
+        <Stat label="قيمة المخزون" value={money(value, currency)} icon="stock" tone="dark"
+          hint={layers ? `مُقيَّم بالدفعات: ${money(fifoValue, currency)} · ${layers} دفعة` : undefined} />
         <Card className="p-4 flex flex-col gap-2 justify-center">
           <button className="btn-primary w-full" onClick={() => setCreating(true)}><Icon name="plus" className="w-4 h-4" /> مادة جديدة</button>
           <button className="btn-outline w-full" onClick={() => { setCounts({}); setCountOpen(true); }}>
@@ -139,6 +219,55 @@ export default function Stock() {
 
       <Card className="overflow-hidden">
         <div className="px-4 py-3 border-b border-ink-100 bg-ink-50/50 flex items-center justify-between">
+          <h3 className="font-extrabold text-[15px]">التحويلات بين الفروع</h3>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-ink-400">{transfers.length} تحويل</span>
+            <button className="btn-primary !py-1.5 !px-3 text-[12px]" onClick={() => setTrOpen(true)}>
+              <Icon name="plus" className="w-3.5 h-3.5" /> تحويل
+            </button>
+          </div>
+        </div>
+        {transfers.length === 0 ? (
+          <div className="px-4 py-6 text-center text-[12px] text-ink-400">لا توجد تحويلات بعد</div>
+        ) : (
+          <div className="divide-y divide-ink-50">
+            {transfers.slice(0, 8).map((tr) => {
+              const lines = transferLines.filter((l) => l.transfer_id === tr.id);
+              return (
+                <div key={tr.id} className="px-4 py-2.5">
+                  <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                    <span className="font-extrabold num">{tr.code}</span>
+                    <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 ${TR_STATUS[tr.status]?.cls || 'bg-ink-100 text-ink-600'}`}>
+                      {TR_STATUS[tr.status]?.label || tr.status}
+                    </span>
+                    <span className="font-bold text-ink-600">{tr.from_branch} ← {tr.to_branch}</span>
+                    <div className="flex-1" />
+                    <span className="text-[11px] text-ink-400 num">{Number(tr.total_qty)} وحدة</span>
+                    {tr.status === 'in_transit' && (
+                      <div className="flex gap-1.5">
+                        <button className="btn-primary !py-1 !px-2 text-[11px]" onClick={() => receiveTransfer(tr, 'receive')}>استلام</button>
+                        <button className="btn-ghost !py-1 !px-2 text-[11px]" onClick={() => receiveTransfer(tr, 'cancel')}>إلغاء</button>
+                      </div>
+                    )}
+                  </div>
+                  {lines.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mt-1.5">
+                      {lines.map((l) => (
+                        <span key={l.id} className="text-[11px] rounded-lg bg-ink-100/60 px-2 py-0.5">
+                          {l.ingredient || '—'} · <b className="num">{Number(l.qty)}</b> {l.unit || ''}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+
+      <Card className="overflow-hidden">
+        <div className="px-4 py-3 border-b border-ink-100 bg-ink-50/50 flex items-center justify-between">
           <h3 className="font-extrabold text-[15px]">المواد الخام</h3>
           <span className="text-[11px] text-ink-400">اضغط + أو − لتعديل الكمية</span>
         </div>
@@ -174,17 +303,30 @@ export default function Stock() {
       </Card>
 
       <div>
-        <SectionTitle title="آخر حركات المخزون" sub="بيع، شراء، تسويات" />
+        <div className="flex flex-wrap items-center gap-2">
+          <SectionTitle title="حركات المخزون" sub="سجل تدقيق: بيع، شراء، جرد، هالك، تحويل" />
+          <div className="flex-1" />
+          <select className="field !py-1.5 !px-2 !w-auto text-[12px]" value={auditReason} onChange={(e) => setAuditReason(e.target.value)}>
+            <option value="">كل الأسباب</option>
+            {Object.entries(REASON).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+          <select className="field !py-1.5 !px-2 !w-auto text-[12px]" value={auditDays} onChange={(e) => setAuditDays(e.target.value)}>
+            <option value="1">اليوم</option>
+            <option value="7">٧ أيام</option>
+            <option value="30">٣٠ يوم</option>
+            <option value="365">سنة</option>
+          </select>
+        </div>
         <Card className="overflow-hidden">
           {movements.length === 0 ? <Empty text="لا توجد حركات" icon="clock" /> : (
             <div className="divide-y divide-ink-50">
-              {movements.slice(0, 12).map((m) => (
+              {movements.slice(0, 20).map((m) => (
                 <div key={m.id} className="px-4 py-2.5 flex items-center gap-3 text-[13px]">
                   <span className={`chip ${Number(m.delta) > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-600'}`}>
                     {Number(m.delta) > 0 ? '+' : ''}{EGP(m.delta)} {m.unit}
                   </span>
                   <span className="font-bold flex-1">{m.ingredient}</span>
-                  <span className="text-[11px] text-ink-400">{m.reason === 'sale' ? 'بيع' : m.reason === 'cancel' ? 'إلغاء طلب' : m.reason === 'purchase' ? 'شراء' : m.reason}</span>
+                  <span className="text-[11px] text-ink-400">{REASON[m.reason] || m.reason}</span>
                   <span className="text-[11px] text-ink-300 num w-32 text-left">{arDateTime(m.created_at)}</span>
                 </div>
               ))}
@@ -192,6 +334,42 @@ export default function Stock() {
           )}
         </Card>
       </div>
+
+      <Modal open={trOpen} onClose={() => setTrOpen(false)} title="تحويل مخزون بين الفروع" wide>
+        <p className="text-[12px] text-ink-500 mb-3">تُخصم الكمية من مخزون الفرع الحالي عند الإنشاء، وتُضاف عند استلام الفرع الآخر.</p>
+        <Field label="الفرع المستلم">
+          <select className="field" value={trf.to_branch_id} onChange={(e) => setTrf({ ...trf, to_branch_id: e.target.value })}>
+            <option value="">اختر</option>
+            {branches.filter((b) => b.code !== 'MAIN').map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select>
+        </Field>
+        <div className="space-y-2 mt-2">
+          {trf.items.map((line, idx) => (
+            <div key={idx} className="grid grid-cols-12 gap-2 items-end">
+              <div className="col-span-8">
+                <select className="field" value={line.ingredient_id}
+                  onChange={(e) => setTrf({ ...trf, items: trf.items.map((l, i) => (i === idx ? { ...l, ingredient_id: e.target.value } : l)) })}>
+                  <option value="">اختر المادة</option>
+                  {ingredients.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.unit}) · متاح {Number(i.qty)}</option>)}
+                </select>
+              </div>
+              <div className="col-span-3">
+                <input className="field num" placeholder="كمية" inputMode="decimal" value={line.qty}
+                  onChange={(e) => setTrf({ ...trf, items: trf.items.map((l, i) => (i === idx ? { ...l, qty: e.target.value } : l)) })} />
+              </div>
+              <button className="col-span-1 grid place-items-center h-10 rounded-xl text-ink-400 hover:text-rose-600"
+                onClick={() => setTrf({ ...trf, items: trf.items.filter((_, i) => i !== idx) })}>
+                <Icon name="trash" className="w-4 h-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+        <button className="btn-ghost mt-2" onClick={() => setTrf({ ...trf, items: [...trf.items, { ingredient_id: '', qty: '' }] })}>
+          <Icon name="plus" className="w-4 h-4" /> إضافة مادة
+        </button>
+        <Field label="ملاحظة"><input className="field" value={trf.note} onChange={(e) => setTrf({ ...trf, note: e.target.value })} /></Field>
+        <button className="btn-primary w-full mt-2" onClick={submitTransfer}>إنشاء التحويل</button>
+      </Modal>
 
       <Modal open={!!adjusting} onClose={() => setAdjusting(null)} title={`تعديل كمية — ${adjusting?.name || ''}`}>
         <div className="rounded-2xl bg-ink-50 p-4 mb-4 flex items-center justify-between">
