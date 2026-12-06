@@ -10,6 +10,7 @@ import Tables from './pages/Tables';
 import MenuPage from './pages/MenuPage';
 import Stock from './pages/Stock';
 import Suppliers from './pages/Suppliers';
+import Finance from './pages/Finance';
 import Reports from './pages/Reports';
 import StaffPage from './pages/StaffPage';
 
@@ -47,6 +48,7 @@ export default function App() {
       {safePage === 'menu' && <MenuPage />}
       {safePage === 'stock' && <Stock />}
       {safePage === 'suppliers' && <Suppliers />}
+      {safePage === 'finance' && <Finance />}
       {safePage === 'reports' && <Reports />}
       {safePage === 'staff' && <StaffPage />}
     </Layout>

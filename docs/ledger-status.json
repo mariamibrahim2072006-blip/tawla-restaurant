@@ -1146,5 +1146,115 @@
     "status": "done",
     "note": "Activity log on the staff screen: every HR action with who did it and when — employee records, shifts and schedule changes, swaps, leave decisions, clock in and out, absences, breaks, payroll runs, adjustments and approvals, plus logins — read from audit_logs filtered to HR and auth actions (GET /api/hr/activity).",
     "phase": 8
+  },
+  "s14-1": {
+    "status": "done",
+    "note": "Every paid order posts a balanced journal entry: cash or bank debited with the total, sales, service and VAT credited, the discount debited to a contra-revenue account, and cost of goods sold debited against inventory from the recipe cost (postSale in api.mjs, runs automatically on payment and again on POST /api/finance/post-all).",
+    "phase": 9
+  },
+  "s14-2": {
+    "status": "done",
+    "note": "Expenses recorded from the finance screen with category, amount, note, date and cash or bank payment; saving one writes the expense row, posts a balanced entry against the category account and stamps the entry on the row (GET/POST /api/finance/expenses).",
+    "phase": 9
+  },
+  "s14-3": {
+    "status": "done",
+    "note": "Operating costs live on the chart of accounts: rent, utilities, supplies, maintenance, marketing and salaries each have their own expense account, and the P&L reports them by account (GET /api/finance/pnl).",
+    "phase": 9
+  },
+  "s14-4": {
+    "status": "done",
+    "note": "A received purchase order posts inventory debited and the supplier credited for the order total, once per order (postPurchaseOrder).",
+    "phase": 9
+  },
+  "s14-5": {
+    "status": "done",
+    "note": "A paid payroll run posts salaries and wages debited, cash credited with the net and the deductions credited to a payable account (postPayrollRun).",
+    "phase": 9
+  },
+  "s14-6": {
+    "status": "done",
+    "note": "VAT charged on orders is credited to a tax payable account at the moment of sale, and appears as a liability on the balance sheet (account 2100).",
+    "phase": 9
+  },
+  "s14-7": {
+    "status": "done",
+    "note": "Order discounts are debited to a contra-revenue account, so the P&L shows gross sales and the discounts given against them (account 4900).",
+    "phase": 9
+  },
+  "s14-9": {
+    "status": "done",
+    "note": "Cash flow on the finance screen: money in and out of the cash and bank accounts by day and by source — sales, supplier payments, expenses — with the period totals and the net (GET /api/finance/cash-flow).",
+    "phase": 9
+  },
+  "s14-10": {
+    "status": "done",
+    "note": "Profit and loss for any date range, on the finance screen: revenue by account, cost of goods sold, operating expenses, gross profit, net profit and margin (GET /api/finance/pnl).",
+    "phase": 9
+  },
+  "s14-14": {
+    "status": "done",
+    "note": "Accounts payable: every supplier invoice that is not fully paid, with the supplier, the amount already paid and what is still owed, totalled (GET /api/finance/payable).",
+    "phase": 9
+  },
+  "s14-15": {
+    "status": "done",
+    "note": "Accounts receivable: every order that is not yet paid, with the customer, the phone and the amount owed, totalled (GET /api/finance/receivable).",
+    "phase": 9
+  },
+  "s14-16": {
+    "status": "done",
+    "note": "Journal entries: a numbered double-entry ledger with the date, memo, source and both sides of each entry, readable on the finance screen and idempotent per source document so re-posting never duplicates a sale, purchase, payment, payroll run or expense (GET /api/finance/journal).",
+    "phase": 9
+  },
+  "s14-17": {
+    "status": "done",
+    "note": "Expense categories seeded with their accounts (rent 6200, utilities 6300, supplies 6400, maintenance 6500, marketing 6600, salaries 6100, other 6700); a new category is added from the API and every category shows how many expenses use it (GET/POST /api/finance/expense-categories).",
+    "phase": 9
+  },
+  "s14-18": {
+    "status": "done",
+    "note": "Financial reports on one screen: trial balance that proves debits equal credits, profit and loss, balance sheet with a balance check, and cash flow, each for a chosen date range (GET /api/finance/trial-balance, /pnl, /balance-sheet, /cash-flow).",
+    "phase": 9
+  },
+  "s14-19": {
+    "status": "done",
+    "note": "Total revenue for the period, split across the sales, service and discount accounts, on the P&L and the finance overview.",
+    "phase": 9
+  },
+  "s14-20": {
+    "status": "done",
+    "note": "Total expenses for the period, split between cost of goods sold and operating expenses by account, on the P&L and the finance overview.",
+    "phase": 9
+  },
+  "s14-21": {
+    "status": "done",
+    "note": "Gross profit — revenue minus cost of goods sold — on the P&L and the finance overview card.",
+    "phase": 9
+  },
+  "s14-22": {
+    "status": "done",
+    "note": "Net profit — gross profit minus operating expenses — on the P&L and the finance overview card.",
+    "phase": 9
+  },
+  "s14-23": {
+    "status": "done",
+    "note": "Profit margin as a percentage of revenue, on the P&L header and the overview card.",
+    "phase": 9
+  },
+  "s19-25": {
+    "status": "done",
+    "note": "Profit and loss report for any date range, wired to the journal rather than to order totals, shown on the finance screen (GET /api/finance/pnl).",
+    "phase": 9
+  },
+  "s19-26": {
+    "status": "done",
+    "note": "Expenses report: every expense in the period with its category, account, note, payment method and amount, plus the period total (GET /api/finance/expenses).",
+    "phase": 9
+  },
+  "s14": {
+    "status": "partial",
+    "note": "Double-entry ledger, expenses, AP/AR, cash flow, P&L, balance sheet and trial balance are live; daily closing, register reconciliation, refunds and payment tracking remain",
+    "phase": 9
   }
 }

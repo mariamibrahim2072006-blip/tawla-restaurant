@@ -1,6 +1,6 @@
 # STATE — where the build is right now
 
-Last updated: 2026-12-06 21:35 EET
+Last updated: 2026-12-06 23:58 EET
 
 ## Live
 
@@ -250,6 +250,36 @@ recorded but does not block a suspended or terminated person from logging in; ap
 does not change the employee's status to on leave; payroll reads the current salary (no
 salary history) and only سارة محمود has a salary entered, so the other staff show 0; staff
 cannot submit their own leave or swap requests yet; and a payslip has no PDF export.
+
+## Phase 9 — finance and accounting (slice A: the ledger)
+
+Done and verified on the live site 2026-12-06 23:57:
+- `db/schema-v9.sql`: chart of accounts (21 accounts, 5 kinds, cash and contra flags),
+  `journal_entries` (unique on source + ref type + ref id, so re-posting is idempotent),
+  `journal_lines`, `expense_categories` (7 seeded, existing free-text categories migrated),
+  and `expenses` gained `account_code`, `method`, `supplier_id`, `journal_entry_id`.
+- Posting functions: `postSale`, `postPurchaseOrder`, `postSupplierPayment`,
+  `postPayrollRun`, `postExpenseRow` — every money event becomes one balanced entry.
+  `postSale` runs automatically when an order is paid at the till, not only from the
+  backfill route.
+- Routes: `/api/finance/accounts`, `/journal`, `/trial-balance`, `/pnl`, `/balance-sheet`,
+  `/cash-flow`, `/expense-categories` (GET/POST), `/expenses` (GET/POST), `/receivable`,
+  `/payable`, `/summary`, `POST /post-all`. All gated by `finance.read` / `finance.write`
+  in `permissionFor()`.
+- Finance screen (`/` → المالية والحسابات): overview, P&L, balance sheet, trial balance,
+  cash flow, journal, expenses with a create form, AR/AP, chart of accounts.
+- Numbers checked live: 99 paid orders backfilled into 105 entries, trial balance
+  51,853.26 debit = 51,853.26 credit, P&L revenue 26,679.52 − COGS 8,369.58 =
+  18,309.94 gross, balance sheet 25,105.10 = 6,795.16 + 18,309.94, balanced. A test
+  expense of 150 entered in the browser posted JV-00106 (6700 debit, 1000 credit) and
+  moved the P&L and both statements without breaking the balance.
+
+Known gaps in this slice:
+- Opening inventory was never posted, so account 1200 shows a credit balance of 429.58
+  (COGS from recipes exceeds the purchases posted into the ledger). An opening-balance
+  entry fixes it; it is not a wrong entry, just a missing starting point.
+- Not built yet: daily closing, cash register reconciliation, refunds, payment tracking,
+  cheque and card clearing accounts, exports, and per-branch P&L.
 
 ## Phase 6 — kitchen display
 

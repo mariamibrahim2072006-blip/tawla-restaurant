@@ -68,6 +68,7 @@ function permissionFor(path, method) {
   }
   // HR records, documents and attendance sit with the staff permission pair.
   if (path.startsWith('/hr')) return method === 'GET' ? 'staff.read' : 'staff.write';
+  if (path.startsWith('/finance')) return method === 'GET' ? 'finance.read' : 'finance.write';
   if (path === '/settings') return method === 'GET' ? 'settings.read' : 'settings.write';
   if (path.startsWith('/menu')) return method === 'GET' ? 'menu.read' : 'menu.write';
   if (path === '/stock/movements') return 'stock.movements';
@@ -283,6 +284,126 @@ async function payrollRecalculate(runId) {
       total_deductions = ${Math.round(totalDeductions * 100) / 100}, total_net = ${Math.round(totalNet * 100) / 100}
     where id = ${runId} returning *`;
   return updated;
+}
+
+// ---------------------------------------------------------------- accounting
+// Every money event becomes a balanced journal entry. Posting is idempotent on
+// (source, ref_type, ref_id), so re-posting a period never double-counts.
+function dayOf(v) {
+  if (!v) return new Date().toISOString().slice(0, 10);
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  const s = String(v);
+  const iso = s.match(/^\d{4}-\d{2}-\d{2}/);
+  if (iso) return iso[0];
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? new Date().toISOString().slice(0, 10) : d.toISOString().slice(0, 10);
+}
+
+async function postEntry({ date, memo, source, refType, refId, lines, createdBy = null }) {
+  const clean = lines.filter((l) => num(l.debit) || num(l.credit));
+  if (!clean.length) return null;
+  if (refType && refId != null) {
+    const [existing] = await db()`select id from journal_entries
+      where source = ${source} and ref_type = ${refType} and ref_id = ${num(refId)}`;
+    if (existing) return Number(existing.id);
+  }
+  const [entry] = await db()`insert into journal_entries (entry_date, memo, source, ref_type, ref_id, created_by)
+    values (${date}::date, ${memo || null}, ${source}, ${refType || null}, ${refId != null ? num(refId) : null}, ${createdBy})
+    returning id`;
+  for (const l of clean) {
+    await db()`insert into journal_lines (entry_id, account_code, debit, credit, description)
+      values (${entry.id}, ${l.account}, ${Math.round(num(l.debit) * 100) / 100}, ${Math.round(num(l.credit) * 100) / 100}, ${l.description || null})`;
+  }
+  await db()`update journal_entries set code = ${'JV-' + String(entry.id).padStart(5, '0')} where id = ${entry.id}`;
+  return Number(entry.id);
+}
+
+// Recipe cost of an order at today's ingredient cost, used for the COGS line.
+async function orderCost(orderId) {
+  const rows = await db()`select oi.qty, coalesce(sum(r.qty * i.cost_per_unit), 0) as unit_cost
+    from order_items oi
+    left join recipes r on r.item_id = oi.item_id
+    left join ingredients i on i.id = r.ingredient_id
+    where oi.order_id = ${orderId}
+    group by oi.id, oi.qty`;
+  return Math.round(rows.reduce((s, r) => s + Number(r.qty) * Number(r.unit_cost || 0), 0) * 100) / 100;
+}
+
+async function postSale(orderId) {
+  const [o] = await db()`select * from orders where id = ${orderId}`;
+  if (!o || o.status !== 'paid') return null;
+  const cash = o.payment_method === 'cash' ? '1000' : '1010';
+  const total = Number(o.total);
+  const discount = Number(o.discount || 0);
+  const subtotal = Number(o.subtotal || 0);
+  const service = Number(o.service || 0);
+  const tax = Number(o.tax || 0);
+  const cogs = await orderCost(orderId);
+  const lines = [
+    { account: cash, debit: total, description: `تحصيل ${o.code || ''}` },
+    { account: '4900', debit: discount, description: 'خصم' },
+    { account: '4000', credit: subtotal, description: 'مبيعات' },
+    { account: '4100', credit: service, description: 'خدمة' },
+    { account: '2100', credit: tax, description: 'ضريبة' },
+  ];
+  if (cogs > 0) {
+    lines.push({ account: '5000', debit: cogs, description: 'تكلفة مبيعات' });
+    lines.push({ account: '1200', credit: cogs, description: 'صرف مخزون' });
+  }
+  return postEntry({ date: dayOf(o.paid_at),
+    memo: `طلب ${o.code || o.id}`, source: 'sale', refType: 'order', refId: orderId, lines });
+}
+
+async function postPurchaseOrder(poId) {
+  const [po] = await db()`select * from purchase_orders where id = ${poId}`;
+  if (!po || po.status !== 'received') return null;
+  const total = Number(po.total || 0);
+  if (!total) return null;
+  return postEntry({ date: dayOf(po.received_at || po.ordered_at),
+    memo: `شراء ${po.code || po.id}`, source: 'purchase', refType: 'purchase_order', refId: poId,
+    lines: [{ account: '1200', debit: total, description: 'مخزون' }, { account: '2000', credit: total, description: 'موردون' }] });
+}
+
+async function postSupplierPayment(payId) {
+  const [p] = await db()`select * from supplier_payments where id = ${payId}`;
+  if (!p) return null;
+  const amount = Number(p.amount || 0);
+  if (!amount) return null;
+  const cash = p.method === 'cash' ? '1000' : '1010';
+  return postEntry({ date: dayOf(p.paid_on), memo: 'سداد مورد', source: 'payment',
+    refType: 'supplier_payment', refId: payId,
+    lines: [{ account: '2000', debit: amount, description: 'سداد' }, { account: cash, credit: amount, description: 'نقدية' }] });
+}
+
+async function postPayrollRun(runId) {
+  const [run] = await db()`select * from payroll_runs where id = ${runId}`;
+  if (!run || run.status !== 'paid') return null;
+  const gross = Number(run.total_gross || 0);
+  const net = Number(run.total_net || 0);
+  if (!gross) return null;
+  return postEntry({ date: dayOf(run.period_end), memo: 'رواتب', source: 'payroll',
+    refType: 'payroll_run', refId: runId,
+    lines: [
+      { account: '6100', debit: gross, description: 'رواتب وأجور' },
+      { account: '1000', credit: net, description: 'صرف رواتب' },
+      { account: '2200', credit: Math.round((gross - net) * 100) / 100, description: 'استقطاعات مستحقة' },
+    ] });
+}
+
+async function postExpenseRow(expenseId) {
+  const [e] = await db()`select * from expenses where id = ${expenseId}`;
+  if (!e) return null;
+  const amount = Number(e.amount || 0);
+  if (!amount) return null;
+  const account = e.account_code
+    || (await db()`select account_code from expense_categories where name = ${e.category || ''} limit 1`)[0]?.account_code
+    || '6700';
+  const cash = e.method === 'bank' ? '1010' : '1000';
+  const entryId = await postEntry({ date: dayOf(e.spent_at), memo: e.note || e.category || 'مصروف',
+    source: 'expense', refType: 'expense', refId: expenseId,
+    lines: [{ account, debit: amount, description: e.category || 'مصروف' }, { account: cash, credit: amount, description: 'نقدية' }] });
+  if (entryId) await db()`update expenses set account_code = ${account}, journal_entry_id = ${entryId} where id = ${expenseId}`;
+  return entryId;
 }
 
 // Grace periods for lateness and overtime, in one row.
@@ -678,6 +799,7 @@ export default async function handler(req) {
             code = coalesce(code, ${orderCode(id)})
           where id = ${id}`;
         if (o.table_id) await db()`update dining_tables set status = 'free' where id = ${o.table_id}`;
+        try { await postSale(id); } catch (e) { console.error('postSale', e.message); }
         const fresh = await loadOrder(id);
         return json({ order: { ...fresh, code: fresh.code || orderCode(fresh.id) } });
       }
@@ -2351,6 +2473,244 @@ export default async function handler(req) {
         where al.action like 'hr.%' or al.action like 'auth.%' or al.entity in ('employee', 'shift', 'payroll_run')
         order by al.created_at desc limit ${limit}`;
       return json({ activity: rows });
+    }
+
+    // ---------- Finance & accounting (section 14) ----------
+    if (path === '/finance/accounts' && method === 'GET') {
+      const rows = await db()`select a.*,
+          coalesce((select sum(jl.debit) from journal_lines jl where jl.account_code = a.code), 0) as debit,
+          coalesce((select sum(jl.credit) from journal_lines jl where jl.account_code = a.code), 0) as credit
+        from accounts a where a.active order by a.code`;
+      return json({ accounts: rows.map((r) => ({ ...r,
+        balance: Math.round((Number(r.debit) - Number(r.credit)) * 100) / 100 })) });
+    }
+
+    if (path === '/finance/journal' && method === 'GET') {
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('from') || '') ? url.searchParams.get('from') : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('to') || '') ? url.searchParams.get('to') : null;
+      const limit = Math.min(500, Math.max(1, num(url.searchParams.get('limit'), 100)));
+      const entries = await db()`select je.*, coalesce(sum(jl.debit), 0) as total
+        from journal_entries je left join journal_lines jl on jl.entry_id = je.id
+        where (${from}::date is null or je.entry_date >= ${from}::date)
+          and (${to}::date is null or je.entry_date <= ${to}::date)
+        group by je.id order by je.entry_date desc, je.id desc limit ${limit}`;
+      const ids = entries.map((e) => Number(e.id));
+      const lines = ids.length
+        ? await db()`select jl.*, a.name as account_name from journal_lines jl
+            join accounts a on a.code = jl.account_code
+            where jl.entry_id = any(${ids}::int[]) order by jl.id`
+        : [];
+      return json({ entries: entries.map((e) => ({ ...e, lines: lines.filter((l) => Number(l.entry_id) === Number(e.id)) })) });
+    }
+
+    if (path === '/finance/trial-balance' && method === 'GET') {
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('from') || '') ? url.searchParams.get('from') : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('to') || '') ? url.searchParams.get('to') : null;
+      const rows = await db()`select a.code, a.name, a.kind,
+          coalesce(sum(jl.debit), 0) as debit, coalesce(sum(jl.credit), 0) as credit
+        from accounts a
+        join journal_lines jl on jl.account_code = a.code
+        join journal_entries je on je.id = jl.entry_id
+        where (${from}::date is null or je.entry_date >= ${from}::date)
+          and (${to}::date is null or je.entry_date <= ${to}::date)
+        group by a.code, a.name, a.kind order by a.code`;
+      const totals = rows.reduce((s, r) => ({ debit: s.debit + Number(r.debit), credit: s.credit + Number(r.credit) }), { debit: 0, credit: 0 });
+      return json({ rows: rows.map((r) => ({ ...r,
+        balance: Math.round((Number(r.debit) - Number(r.credit)) * 100) / 100 })), totals });
+    }
+
+    if (path === '/finance/pnl' && method === 'GET') {
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('from') || '') ? url.searchParams.get('from') : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('to') || '') ? url.searchParams.get('to') : null;
+      const rows = await db()`select a.code, a.name, a.kind, a.is_contra,
+          coalesce(sum(jl.debit), 0) as debit, coalesce(sum(jl.credit), 0) as credit
+        from accounts a
+        join journal_lines jl on jl.account_code = a.code
+        join journal_entries je on je.id = jl.entry_id
+        where a.kind in ('revenue', 'expense')
+          and (${from}::date is null or je.entry_date >= ${from}::date)
+          and (${to}::date is null or je.entry_date <= ${to}::date)
+        group by a.code, a.name, a.kind, a.is_contra order by a.code`;
+      const revenue = [];
+      const expenses = [];
+      let revenueTotal = 0;
+      let cogs = 0;
+      let expenseTotal = 0;
+      for (const r of rows) {
+        const net = r.is_contra
+          ? -Math.round((Number(r.debit) - Number(r.credit)) * 100) / 100
+          : Math.round((Number(r.credit) - Number(r.debit)) * 100) / 100;
+        const amount = Math.round(net * 100) / 100;
+        if (r.kind === 'revenue') {
+          revenue.push({ code: r.code, name: r.name, amount });
+          revenueTotal += amount;
+        } else {
+          const value = Math.round((Number(r.debit) - Number(r.credit)) * 100) / 100;
+          expenses.push({ code: r.code, name: r.name, amount: value });
+          if (r.code === '5000') cogs += value;
+          else expenseTotal += value;
+        }
+      }
+      const grossProfit = Math.round((revenueTotal - cogs) * 100) / 100;
+      const netProfit = Math.round((grossProfit - expenseTotal) * 100) / 100;
+      return json({ revenue, expenses, revenue_total: Math.round(revenueTotal * 100) / 100, cogs: Math.round(cogs * 100) / 100,
+        expenses_total: Math.round(expenseTotal * 100) / 100, gross_profit: grossProfit, net_profit: netProfit,
+        margin: revenueTotal ? Math.round((netProfit / revenueTotal) * 10000) / 100 : 0 });
+    }
+
+    if (path === '/finance/balance-sheet' && method === 'GET') {
+      const asOf = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('as_of') || '') ? url.searchParams.get('as_of') : null;
+      const rows = await db()`select a.code, a.name, a.kind,
+          coalesce(sum(jl.debit), 0) - coalesce(sum(jl.credit), 0) as balance
+        from accounts a
+        join journal_lines jl on jl.account_code = a.code
+        join journal_entries je on je.id = jl.entry_id
+        where (${asOf}::date is null or je.entry_date <= ${asOf}::date)
+        group by a.code, a.name, a.kind order by a.code`;
+      const assets = rows.filter((r) => r.kind === 'asset').map((r) => ({ code: r.code, name: r.name, amount: Math.round(Number(r.balance) * 100) / 100 }));
+      const liabilities = rows.filter((r) => r.kind === 'liability').map((r) => ({ code: r.code, name: r.name, amount: Math.round(-Number(r.balance) * 100) / 100 }));
+      const equity = rows.filter((r) => r.kind === 'equity').map((r) => ({ code: r.code, name: r.name, amount: Math.round(-Number(r.balance) * 100) / 100 }));
+      const profit = rows.filter((r) => r.kind === 'revenue').reduce((s, r) => s - Number(r.balance), 0)
+        + rows.filter((r) => r.kind === 'expense').reduce((s, r) => s - Number(r.balance), 0);
+      const assetTotal = Math.round(assets.reduce((s, r) => s + r.amount, 0) * 100) / 100;
+      const liabilityTotal = Math.round(liabilities.reduce((s, r) => s + r.amount, 0) * 100) / 100;
+      const equityTotal = Math.round((equity.reduce((s, r) => s + r.amount, 0) + profit) * 100) / 100;
+      return json({ assets, liabilities, equity, profit: Math.round(profit * 100) / 100,
+        asset_total: assetTotal, liability_total: liabilityTotal, equity_total: equityTotal,
+        balanced: Math.abs(assetTotal - (liabilityTotal + equityTotal)) < 0.05 });
+    }
+
+    if (path === '/finance/cash-flow' && method === 'GET') {
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('from') || '') ? url.searchParams.get('from') : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('to') || '') ? url.searchParams.get('to') : null;
+      const rows = await db()`select je.entry_date as day, je.source,
+          coalesce(sum(jl.debit), 0) as inn, coalesce(sum(jl.credit), 0) as out
+        from journal_lines jl
+        join journal_entries je on je.id = jl.entry_id
+        join accounts a on a.code = jl.account_code
+        where a.is_cash
+          and (${from}::date is null or je.entry_date >= ${from}::date)
+          and (${to}::date is null or je.entry_date <= ${to}::date)
+        group by je.entry_date, je.source order by je.entry_date desc`;
+      const totals = rows.reduce((s, r) => ({ inn: s.inn + Number(r.inn), out: s.out + Number(r.out) }), { inn: 0, out: 0 });
+      return json({ rows, totals: { ...totals, net: Math.round((totals.inn - totals.out) * 100) / 100 } });
+    }
+
+    if (path === '/finance/expense-categories' && method === 'GET') {
+      const rows = await db()`select ec.*, (select count(*)::int from expenses e where e.category = ec.name) as used
+        from expense_categories ec order by ec.id`;
+      return json({ categories: rows });
+    }
+
+    if (path === '/finance/expense-categories' && method === 'POST') {
+      const name = String(body.name || '').trim();
+      if (!name) return json({ error: 'اسم التصنيف مطلوب' }, 400);
+      const account = String(body.account_code || '6700');
+      const [row] = await db()`insert into expense_categories (name, account_code) values (${name.slice(0, 60)}, ${account})
+        on conflict (name) do update set account_code = excluded.account_code returning *`;
+      return json({ category: row }, 201);
+    }
+
+    if (path === '/finance/expenses' && method === 'GET') {
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('from') || '') ? url.searchParams.get('from') : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('to') || '') ? url.searchParams.get('to') : null;
+      const rows = await db()`select e.*, b.name as branch_name, a.name as account_name
+        from expenses e
+        left join branches b on b.id = e.branch_id left join accounts a on a.code = e.account_code
+        where (${from}::date is null or (e.spent_at at time zone ${TZ})::date >= ${from}::date)
+          and (${to}::date is null or (e.spent_at at time zone ${TZ})::date <= ${to}::date)
+        order by e.spent_at desc limit 300`;
+      const [tot] = await db()`select coalesce(sum(amount), 0) as total, count(*)::int as n from expenses e
+        where (${from}::date is null or (e.spent_at at time zone ${TZ})::date >= ${from}::date)
+          and (${to}::date is null or (e.spent_at at time zone ${TZ})::date <= ${to}::date)`;
+      return json({ expenses: rows, total: tot.total, count: tot.n });
+    }
+
+    if (path === '/finance/expenses' && method === 'POST') {
+      const amount = num(body.amount);
+      if (amount <= 0) return json({ error: 'المبلغ مطلوب' }, 400);
+      const category = String(body.category || 'أخرى').trim();
+      const [cat] = await db()`select account_code from expense_categories where name = ${category} limit 1`;
+      const account = cat?.account_code || '6700';
+      const method = body.method === 'bank' ? 'bank' : 'cash';
+      const spentAt = /^\d{4}-\d{2}-\d{2}$/.test(String(body.spent_at || '')) ? String(body.spent_at) : null;
+      const [row] = await db()`insert into expenses (branch_id, category, amount, note, spent_at, created_by, account_code, method)
+        values (coalesce(${num(body.branch_id) || null}::int, (select id from branches order by id limit 1)),
+                ${category.slice(0, 60)}, ${amount}, ${body.note || null},
+                coalesce(${spentAt}::date, (now() at time zone ${TZ})::date), ${await userIdOf(auth)}, ${account}, ${method})
+        returning *`;
+      const entryId = await postExpenseRow(row.id);
+      await audit(req, 'finance.expense.create', { actor: auth.id, entity: 'expense', entityId: row.id, meta: { amount, category } });
+      return json({ expense: { ...row, journal_entry_id: entryId } }, 201);
+    }
+
+    if (path === '/finance/receivable' && method === 'GET') {
+      const rows = await db()`select o.id, o.code, o.customer_name, o.customer_phone, o.total, o.status, o.created_at,
+          (select count(*)::int from order_items oi where oi.order_id = o.id) as items
+        from orders o where o.status in ('open', 'preparing', 'ready', 'served') and o.deleted_at is null
+        order by o.created_at limit 200`;
+      const [tot] = await db()`select coalesce(sum(total), 0) as total from orders
+        where status in ('open', 'preparing', 'ready', 'served') and deleted_at is null`;
+      return json({ orders: rows, total: tot.total });
+    }
+
+    if (path === '/finance/payable' && method === 'GET') {
+      const rows = await db()`select si.*, s.name as supplier,
+          coalesce((select sum(sp.amount) from supplier_payments sp where sp.invoice_id = si.id), 0) as paid
+        from supplier_invoices si left join suppliers s on s.id = si.supplier_id
+        where si.status <> 'paid' order by si.due_on nulls last, si.id desc limit 200`;
+      const open = rows.map((r) => ({ ...r, remaining: Math.round((Number(r.total) - Number(r.paid)) * 100) / 100 }));
+      return json({ invoices: open, total: Math.round(open.reduce((s, r) => s + r.remaining, 0) * 100) / 100 });
+    }
+
+    if (path === '/finance/summary' && method === 'GET') {
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('from') || '') ? url.searchParams.get('from') : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('to') || '') ? url.searchParams.get('to') : null;
+      const [range] = await db()`select coalesce(${from}::date, (now() at time zone ${TZ})::date - 29) as d1,
+          coalesce(${to}::date, (now() at time zone ${TZ})::date) as d2`;
+      const [cash] = await db()`select coalesce(sum(jl.debit), 0) - coalesce(sum(jl.credit), 0) as balance
+        from journal_lines jl join accounts a on a.code = jl.account_code
+        join journal_entries je on je.id = jl.entry_id
+        where a.is_cash and je.entry_date <= ${range.d2}::date`;
+      const [rev] = await db()`select coalesce(sum(o.total), 0) as revenue, count(*)::int as orders
+        from orders o where o.status = 'paid'
+          and (o.paid_at at time zone ${TZ})::date between ${range.d1}::date and ${range.d2}::date`;
+      const [exp] = await db()`select coalesce(sum(amount), 0) as total from expenses
+        where (spent_at at time zone ${TZ})::date between ${range.d1}::date and ${range.d2}::date`;
+      const [entries] = await db()`select count(*)::int as n from journal_entries
+        where entry_date between ${range.d1}::date and ${range.d2}::date`;
+      return json({ from: range.d1, to: range.d2, cash: Math.round(Number(cash.balance) * 100) / 100,
+        revenue: Math.round(Number(rev.revenue) * 100) / 100, orders: rev.orders,
+        expenses: Math.round(Number(exp.total) * 100) / 100, entries: entries.n });
+    }
+
+    if (path === '/finance/post-all' && method === 'POST') {
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(String(body.from || '')) ? String(body.from) : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(String(body.to || '')) ? String(body.to) : null;
+      const [range] = await db()`select coalesce(${from}::date, (now() at time zone ${TZ})::date - 365) as d1,
+          coalesce(${to}::date, (now() at time zone ${TZ})::date) as d2`;
+      const orders = await db()`select id from orders where status = 'paid'
+        and (paid_at at time zone ${TZ})::date between ${range.d1}::date and ${range.d2}::date`;
+      let sales = 0;
+      for (const o of orders) if (await postSale(o.id)) sales += 1;
+      const purchases = await db()`select id from purchase_orders where status = 'received'
+        and coalesce((received_at at time zone ${TZ})::date, (ordered_at at time zone ${TZ})::date) between ${range.d1}::date and ${range.d2}::date`;
+      let buys = 0;
+      for (const p of purchases) if (await postPurchaseOrder(p.id)) buys += 1;
+      const payments = await db()`select id from supplier_payments
+        where paid_on between ${range.d1}::date and ${range.d2}::date`;
+      let pays = 0;
+      for (const p of payments) if (await postSupplierPayment(p.id)) pays += 1;
+      const runs = await db()`select id from payroll_runs where status = 'paid'
+        and period_end between ${range.d1}::date and ${range.d2}::date`;
+      let payroll = 0;
+      for (const r of runs) if (await postPayrollRun(r.id)) payroll += 1;
+      const exp = await db()`select id from expenses
+        where (spent_at at time zone ${TZ})::date between ${range.d1}::date and ${range.d2}::date`;
+      let expenses = 0;
+      for (const e of exp) if (await postExpenseRow(e.id)) expenses += 1;
+      await audit(req, 'finance.post', { actor: auth.id, entity: 'journal', meta: { sales, buys, pays, payroll, expenses } });
+      return json({ posted: { sales, purchases: buys, supplier_payments: pays, payroll, expenses }, from: range.d1, to: range.d2 });
     }
 
     if (path === '/staff' && method === 'GET') {

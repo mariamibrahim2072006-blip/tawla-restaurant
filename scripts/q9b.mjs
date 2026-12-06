@@ -1,0 +1,11 @@
+import { neon } from '@neondatabase/serverless';
+import fs from 'node:fs';
+const url = fs.readFileSync('/downloads/.secrets/neon', 'utf8').trim();
+const sql = neon(url);
+const q = async (label, t) => { try { const r = await sql(t, []); console.log(label, JSON.stringify(r)); } catch (e) { console.log(label, 'ERR', e.message); } };
+await q('orders', "select column_name from information_schema.columns where table_name='orders' order by ordinal_position");
+await q('po', "select column_name from information_schema.columns where table_name='purchase_orders' order by ordinal_position");
+await q('sp', "select column_name from information_schema.columns where table_name='supplier_payments' order by ordinal_position");
+await q('payroll', "select column_name from information_schema.columns where table_name='payroll_runs' order by ordinal_position");
+await q('expenses', "select column_name from information_schema.columns where table_name='expenses' order by ordinal_position");
+await q('recipes', "select column_name from information_schema.columns where table_name='recipes' order by ordinal_position");
