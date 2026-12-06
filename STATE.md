@@ -1,6 +1,6 @@
 # STATE — where the build is right now
 
-Last updated: 2026-12-07 01:01 EET
+Last updated: 2026-12-07 01:21 EET
 
 ## Live
 
@@ -341,6 +341,39 @@ the board and the drivers table are empty and the trial balance stayed at 93,591
 
 Known gap: the earnings are calculated and shown; paying a driver is recorded as an expense in
 المالية rather than through a payout button here, and there is no per-order bonus or tip split.
+
+## Phase 10 — CRM (slice D, the customer book; section 16 items 1-9)
+
+Done and verified 2026-12-07 01:21:
+- `db/schema-v11a.sql`: a unique phone index on customers, plus an index on
+  `orders.customer_phone` so the book's aggregate stays fast.
+- The customer book (`/api/crm/customers`) lists every customer with phone, orders, total
+  spend, average ticket, last order and segment, searchable by name or phone; a customer can
+  be added from the screen and every web order already adds or matches one by phone.
+- Segments are computed from paid orders with the rule shown on screen: VIP (1000 ج.م spent
+  or 3 orders), متكرر, جديد, على وشك الفقد (30 days idle), غير نشط (60 days idle), بلا طلبات.
+- `GET /api/crm/overview`: customer count, average spend (the lifetime value), average orders,
+  repeat rate (retention), revenue and spend per segment, and the top customers.
+- `GET/PATCH /api/crm/customers/:id`: a profile with spend, orders, average ticket, last
+  order, recent orders, reviews, tickets, loyalty points, and editable email, birthday, tags
+  and notes.
+- New العملاء page in the nav with two tabs (العملاء, الشرائح) and a profile modal.
+- Permissions: a new `customers.read` / `customers.write` pair — manager and cashier write,
+  waiter and accountant read, kitchen and driver none.
+
+Verified on the live site 2026-12-07 01:19-01:20: the book listed 11 customers with real
+numbers (سارة محمد VIP, 2 orders, 1,053.36); the segments tab showed 11 customers, 373.17
+average spend, 1.09 average orders, 9.09% repeat rate and the per-segment counts; a profile
+opened with its metrics and order list; saving an email and two tags to a profile persisted
+and came back from the API; adding a customer from the screen created the row. Those two test
+edits were then removed, so the book holds only real customers.
+
+What the CRM can and cannot see: the book is built from orders that carry a customer phone, so
+it covers web and delivery orders. A POS walk-in has no phone and is not a customer record,
+which is why the book shows 12 orders while the POS has more paid orders than that.
+
+Next: section 16 items 10-13 (feedback, complaints, tickets, communication history), then the
+campaign items.
 
 ## Phase 9 — finance and accounting (slice A: the ledger)
 

@@ -26,23 +26,23 @@ const ROLE_PERMISSIONS = {
     'tables.read', 'tables.write', 'stock.read', 'stock.write', 'stock.movements',
     'reports.read', 'staff.read', 'staff.write', 'settings.read', 'settings.write',
     'finance.read', 'finance.write', 'kitchen.read', 'kitchen.write',
-    'purchasing.request', 'purchasing.approve',
+    'purchasing.request', 'purchasing.approve', 'customers.read', 'customers.write',
   ],
   cashier: [
     'orders.read', 'orders.write', 'orders.cancel', 'menu.read',
     'tables.read', 'tables.write', 'stock.read', 'settings.read',
-    'kitchen.read', 'kitchen.write', 'purchasing.request',
+    'kitchen.read', 'kitchen.write', 'purchasing.request', 'customers.read', 'customers.write',
   ],
   waiter: [
     'orders.read', 'orders.write', 'menu.read', 'tables.read', 'tables.write',
-    'stock.read', 'settings.read', 'kitchen.read',
+    'stock.read', 'settings.read', 'kitchen.read', 'customers.read',
   ],
   kitchen: [
     'orders.read', 'menu.read', 'stock.read', 'settings.read',
     'kitchen.read', 'kitchen.write', 'purchasing.request',
   ],
   accountant: [
-    'orders.read', 'reports.read', 'finance.read', 'settings.read',
+    'orders.read', 'reports.read', 'finance.read', 'settings.read', 'customers.read',
   ],
   driver: [
     'orders.read', 'settings.read',
@@ -57,6 +57,7 @@ function permissionsOf(role) {
 function permissionFor(path, method) {
   if (path === '/bootstrap') return 'orders.read';
   if (path.startsWith('/reports')) return 'reports.read';
+  if (path.startsWith('/crm')) return method === 'GET' ? 'customers.read' : 'customers.write';
   if (path === '/staff' || path.startsWith('/staff/')) {
     return method === 'GET' ? 'staff.read' : 'staff.write';
   }
@@ -2174,6 +2175,146 @@ async function myDriverId(auth) {
         on_time_pct: Number(totals.measured) ? Math.round((Number(totals.on_time) / Number(totals.measured)) * 10000) / 100 : 0,
         fail_pct: Number(totals.total) ? Math.round((Number(totals.failed) / Number(totals.total)) * 10000) / 100 : 0 },
         per_driver: perDriver, per_zone: perZone });
+    }
+
+    // ---------- CRM (section 16) ----------
+    // The customer book is the master record; every number on these screens is derived
+    // from paid orders matched by phone, so a profile can never show invented history.
+    if (path.startsWith('/crm')) {
+      const VIP_SPEND = 1000;
+      const VIP_ORDERS = 3;
+      const INACTIVE_DAYS = 60;
+      const AT_RISK_DAYS = 30;
+      const daysSince = (d) => (d ? Math.floor((Date.now() - new Date(d).getTime()) / 86400000) : null);
+      const segmentOf = (row) => {
+        const orders = Number(row.orders || 0);
+        const spent = Number(row.spent || 0);
+        const days = daysSince(row.last_order);
+        if (!orders) return 'no_orders';
+        if (days !== null && days >= INACTIVE_DAYS) return 'inactive';
+        if (days !== null && days >= AT_RISK_DAYS) return 'at_risk';
+        if (spent >= VIP_SPEND || orders >= VIP_ORDERS) return 'vip';
+        if (orders >= 2) return 'loyal';
+        return 'new';
+      };
+      const RULES = {
+        vip: `صرف ${VIP_SPEND} ج.م أو أكثر، أو ${VIP_ORDERS} طلبات أو أكثر`,
+        inactive: `آخر طلب قبل ${INACTIVE_DAYS} يوماً أو أكثر`,
+        at_risk: `آخر طلب قبل ${AT_RISK_DAYS} إلى ${INACTIVE_DAYS} يوماً`,
+        loyal: 'طلبان أو أكثر خلال آخر 30 يوماً',
+        new: 'طلب واحد خلال آخر 30 يوماً',
+        no_orders: 'مسجل بلا طلبات مدفوعة',
+      };
+      const loadBook = async () => {
+        const rows = await db()`select c.id, c.name, c.phone, c.email, c.birthday, c.notes, c.tags,
+            c.accepts_marketing, c.created_at,
+            coalesce(a.orders, 0)::int as orders, coalesce(a.spent, 0) as spent,
+            a.first_order, a.last_order, coalesce(a.avg_ticket, 0) as avg_ticket
+          from customers c
+          left join (
+            select customer_phone as phone, count(*)::int as orders, sum(total) as spent,
+              min(created_at) as first_order, max(created_at) as last_order, avg(total) as avg_ticket
+            from orders where status = 'paid' and customer_phone is not null group by 1
+          ) a on a.phone = c.phone
+          where c.deleted_at is null
+          order by coalesce(a.spent, 0) desc, c.id`;
+        return rows.map((r) => ({ ...r, segment: segmentOf(r), days_since: daysSince(r.last_order) }));
+      };
+
+      if (path === '/crm/customers' && method === 'GET') {
+        const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
+        const segment = String(url.searchParams.get('segment') || '').trim();
+        let rows = await loadBook();
+        if (q) rows = rows.filter((r) => String(r.name || '').toLowerCase().includes(q) || String(r.phone || '').includes(q));
+        if (segment && segment !== 'all') rows = rows.filter((r) => r.segment === segment);
+        return json({ customers: rows, count: rows.length, rules: RULES });
+      }
+
+      if (path === '/crm/overview' && method === 'GET') {
+        const rows = await loadBook();
+        const withOrders = rows.filter((r) => Number(r.orders) > 0);
+        const repeat = withOrders.filter((r) => Number(r.orders) > 1);
+        const totalSpent = withOrders.reduce((a, r) => a + Number(r.spent), 0);
+        const totalOrders = withOrders.reduce((a, r) => a + Number(r.orders), 0);
+        const segments = {};
+        for (const key of ['vip', 'loyal', 'new', 'at_risk', 'inactive', 'no_orders']) {
+          const list = rows.filter((r) => r.segment === key);
+          segments[key] = {
+            count: list.length,
+            rule: RULES[key],
+            spent: list.reduce((a, r) => a + Number(r.spent), 0),
+          };
+        }
+        return json({
+          totals: {
+            customers: rows.length,
+            with_orders: withOrders.length,
+            orders: totalOrders,
+            revenue: totalSpent,
+            avg_orders: withOrders.length ? Math.round((totalOrders / withOrders.length) * 100) / 100 : 0,
+            avg_spend: withOrders.length ? Math.round((totalSpent / withOrders.length) * 100) / 100 : 0,
+            repeat_rate: withOrders.length ? Math.round((repeat.length / withOrders.length) * 10000) / 100 : 0,
+            ltv: withOrders.length ? Math.round((totalSpent / withOrders.length) * 100) / 100 : 0,
+          },
+          segments,
+          rules: RULES,
+          top: withOrders.slice(0, 5),
+        });
+      }
+
+      if (path === '/crm/customers' && method === 'POST') {
+        const name = String(body.name || '').trim();
+        const phone = String(body.phone || '').trim();
+        if (name.length < 2) return json({ error: 'اسم العميل مطلوب' }, 400);
+        if (!/^[0-9+\s-]{8,20}$/.test(phone)) return json({ error: 'رقم الهاتف غير صحيح' }, 400);
+        const [existing] = await db()`select id from customers where phone = ${phone} and deleted_at is null limit 1`;
+        if (existing) return json({ error: 'الرقم مسجل لعميل آخر', customer_id: existing.id }, 409);
+        const [row] = await db()`insert into customers (org_id, name, phone, email, birthday, notes, tags, accepts_marketing)
+          values ((select id from orgs order by id limit 1), ${name.slice(0, 80)}, ${phone},
+                  ${body.email || null}, ${body.birthday || null}::date, ${body.notes || null},
+                  ${Array.isArray(body.tags) ? body.tags.slice(0, 10) : []}::text[],
+                  ${body.accepts_marketing != null ? !!body.accepts_marketing : true})
+          returning *`;
+        await audit(req, 'crm.customer.create', { actor: auth.id, entity: 'customer', entityId: row.id });
+        return json({ customer: row }, 201);
+      }
+
+      const customerMatch = path.match(/^\/crm\/customers\/(\d+)$/);
+      if (customerMatch && method === 'GET') {
+        const id = Number(customerMatch[1]);
+        const [c] = await db()`select id, name, phone, email, birthday, notes, tags, accepts_marketing, created_at
+          from customers where id = ${id} and deleted_at is null`;
+        if (!c) return json({ error: 'العميل غير موجود' }, 404);
+        const [agg] = await db()`select count(*)::int as orders, coalesce(sum(total), 0) as spent,
+            min(created_at) as first_order, max(created_at) as last_order, coalesce(avg(total), 0) as avg_ticket
+          from orders where status = 'paid' and customer_phone = ${c.phone}`;
+        const orders = await db()`select id, code, created_at, total, type, status from orders
+          where customer_phone = ${c.phone} order by created_at desc limit 20`;
+        const reviews = await db()`select id, rating, comment, created_at from reviews
+          where customer_id = ${id} order by created_at desc limit 20`;
+        const tickets = await db()`select id, subject, status, priority, created_at from support_tickets
+          where customer_id = ${id} order by created_at desc limit 20`;
+        const [loyalty] = await db()`select points, tier, joined_at from loyalty_accounts where customer_id = ${id}`;
+        const merged = { ...c, ...agg };
+        return json({ customer: { ...merged, segment: segmentOf(merged), days_since: daysSince(agg.last_order) },
+          orders, reviews, tickets, loyalty: loyalty || null, rules: RULES });
+      }
+
+      if (customerMatch && method === 'PATCH') {
+        const id = Number(customerMatch[1]);
+        const [row] = await db()`update customers set
+            name = coalesce(${body.name ? String(body.name).slice(0, 80) : null}, name),
+            email = coalesce(${body.email ?? null}, email),
+            birthday = coalesce(${body.birthday || null}::date, birthday),
+            notes = coalesce(${body.notes ?? null}, notes),
+            tags = coalesce(${Array.isArray(body.tags) ? body.tags.slice(0, 10) : null}::text[], tags),
+            accepts_marketing = coalesce(${body.accepts_marketing != null ? !!body.accepts_marketing : null}::boolean, accepts_marketing),
+            updated_at = now()
+          where id = ${id} and deleted_at is null returning id, name, phone, email, birthday, notes, tags, accepts_marketing`;
+        if (!row) return json({ error: 'العميل غير موجود' }, 404);
+        await audit(req, 'crm.customer.update', { actor: auth.id, entity: 'customer', entityId: id });
+        return json({ customer: row });
+      }
     }
 
     // ---------- Analytics and exports (section 19) ----------

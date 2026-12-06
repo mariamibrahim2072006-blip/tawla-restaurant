@@ -1486,5 +1486,55 @@
     "status": "done",
     "note": "Driver earnings: each driver carries a rate per delivered order, set in the drivers table or from the delivery screen; the earnings tab totals delivered orders times that rate for any date range, split by driver, with failed deliveries shown but not paid, and a driver signed in sees their own month and rate (GET /api/delivery/earnings, GET /api/delivery/earnings/mine).",
     "phase": 10
+  },
+  "s16-1": {
+    "status": "done",
+    "note": "Customer database: a دفتر العملاء screen lists every customer with phone, orders, total spend and last order, searchable by name or phone, and every web order adds or matches the customer by phone (GET /api/crm/customers, POST /api/crm/customers).",
+    "phase": 10
+  },
+  "s16-2": {
+    "status": "done",
+    "note": "Customer segmentation: six segments computed from paid orders with the rule shown on screen — VIP, متكرر, جديد, على وشك الفقد, غير نشط, بلا طلبات — filterable from the book and counted on the segments tab (GET /api/crm/overview).",
+    "phase": 10
+  },
+  "s16-3": {
+    "status": "done",
+    "note": "Customer profiles: a profile per customer with total spend, order count, average ticket, last order, segment, recent orders, reviews, tickets and loyalty points, and editable email, birthday, tags and notes saved to the customer record (GET/PATCH /api/crm/customers/:id).",
+    "phase": 10
+  },
+  "s16-4": {
+    "status": "done",
+    "note": "Customer lifetime value: the average lifetime spend per customer is calculated from paid orders and shown on the segments tab, with the top customers by spend listed.",
+    "phase": 10
+  },
+  "s16-5": {
+    "status": "done",
+    "note": "Purchase frequency: average orders per customer, computed from paid orders and shown next to the customer count.",
+    "phase": 10
+  },
+  "s16-6": {
+    "status": "done",
+    "note": "Average spending: average ticket per customer from their own paid orders, on both the book and the profile.",
+    "phase": 10
+  },
+  "s16-7": {
+    "status": "done",
+    "note": "Customer retention: the repeat rate — the share of customers with more than one paid order — is calculated and shown on the segments tab.",
+    "phase": 10
+  },
+  "s16-8": {
+    "status": "done",
+    "note": "Inactive customer identification: customers with no paid order for 30 days are flagged على وشك الفقد and 60 days غير نشط, each with its count and total spend, and filterable from the book.",
+    "phase": 10
+  },
+  "s16-9": {
+    "status": "done",
+    "note": "VIP customers: a customer who spent 1000 ج.م or more, or made 3 orders or more, is marked VIP, with a badge in the book, on the profile and a count on the segments tab.",
+    "phase": 10
+  },
+  "s16": {
+    "status": "partial",
+    "note": "Customer book, profiles, segments, LTV, frequency, average spend, retention, inactive and VIP are live; feedback, complaints, tickets, communication history and campaigns remain",
+    "phase": 10
   }
 }
