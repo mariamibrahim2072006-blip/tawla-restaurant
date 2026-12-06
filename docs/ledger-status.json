@@ -1406,5 +1406,75 @@
     "status": "partial",
     "note": "Sales in every time bucket and split, profitability, food cost, operations times, table turnover, staff and shift performance, P&L, expenses, cash flow and CSV export work; delivery performance and reservation conversion wait on those modules; Excel, PDF and print are not built",
     "phase": 9
+  },
+  "s15-1": {
+    "status": "done",
+    "note": "Delivery orders: an order can be turned into a delivery with a zone, a fee and an estimated arrival; it reaches the POS and the kitchen board exactly like a dine-in order, and the fee is added to the order total, taxed and posted to the ledger as delivery revenue (POST /api/delivery/orders).",
+    "phase": 10
+  },
+  "s15-2": {
+    "status": "done",
+    "note": "Driver records with name, phone, vehicle and availability, added from the delivery screen (GET/POST /api/delivery/drivers, PATCH /api/delivery/drivers/:id).",
+    "phase": 10
+  },
+  "s15-3": {
+    "status": "done",
+    "note": "Driver assignment: a delivery is assigned to an available driver in one pick, the driver flips to on-delivery, and returns to available when the last open delivery closes (POST /api/delivery/:id/assign).",
+    "phase": 10
+  },
+  "s15-4": {
+    "status": "done",
+    "note": "Delivery zones with a fee, a minimum order and an expected arrival time, seeded with three Cairo zones and editable from the screen (GET/POST /api/delivery/zones, PATCH /api/delivery/zones/:id).",
+    "phase": 10
+  },
+  "s15-5": {
+    "status": "done",
+    "note": "Delivery pricing: the zone fee is charged on the order and posted with the service revenue line, so it appears in revenue, VAT and the P&L rather than being an off-book charge.",
+    "phase": 10
+  },
+  "s15-6": {
+    "status": "done",
+    "note": "Distance-based pricing: a zone can carry a per-kilometre fee, added to the base fee when a distance is supplied with the delivery.",
+    "phase": 10
+  },
+  "s15-7": {
+    "status": "done",
+    "note": "Estimated delivery time: each delivery gets an estimated arrival from its zone ETA, and the performance report measures how many arrived inside it.",
+    "phase": 10
+  },
+  "s15-8": {
+    "status": "done",
+    "note": "Delivery status: pending, assigned, picked up, delivered and failed, moved from the delivery board with a timestamp on each step (POST /api/delivery/:id/status).",
+    "phase": 10
+  },
+  "s15-9": {
+    "status": "done",
+    "note": "Driver availability: offline, available or on delivery, set by the manager or automatically by assignment and completion, and only available drivers can be assigned.",
+    "phase": 10
+  },
+  "s15-10": {
+    "status": "done",
+    "note": "Delivery history: the board keeps the last 40 finished deliveries with driver, status, time and duration, and the performance report covers any date range.",
+    "phase": 10
+  },
+  "s15-12": {
+    "status": "done",
+    "note": "Delivery performance: totals, average minutes from order to delivery, average time on the road, on-time percentage against the estimate, failure percentage and fees, split by driver and by zone (GET /api/delivery/performance).",
+    "phase": 10
+  },
+  "s15-13": {
+    "status": "done",
+    "note": "Failed deliveries: a failure is recorded with its reason, the driver is freed, and the order is cancelled so it stops showing as live.",
+    "phase": 10
+  },
+  "s15-14": {
+    "status": "done",
+    "note": "Proof of delivery: the name of who received the order is stored on the delivery when it is marked delivered.",
+    "phase": 10
+  },
+  "s15": {
+    "status": "partial",
+    "note": "Delivery orders, zones, fees, drivers, assignment, status, history, proof and performance are live; customer tracking of the delivery step and driver screens remain",
+    "phase": 10
   }
 }

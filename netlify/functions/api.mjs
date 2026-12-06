@@ -74,6 +74,7 @@ function permissionFor(path, method) {
   if (path === '/stock/movements') return 'stock.movements';
   if (path.startsWith('/stock')) return method === 'GET' ? 'stock.read' : 'stock.write';
   if (path.startsWith('/tables')) return method === 'GET' ? 'tables.read' : 'tables.write';
+  if (path.startsWith('/delivery')) return method === 'GET' ? 'orders.read' : 'orders.write';
   if (path.startsWith('/orders')) {
     if (/\/cancel$/.test(path)) return 'orders.cancel';
     return method === 'GET' ? 'orders.read' : 'orders.write';
@@ -336,7 +337,7 @@ async function postSale(orderId) {
   const total = Number(o.total);
   const discount = Number(o.discount || 0);
   const subtotal = Number(o.subtotal || 0);
-  const service = Number(o.service || 0);
+  const service = Number(o.service || 0) + Number(o.delivery_fee || 0);
   const tax = Number(o.tax || 0);
   const cogs = await orderCost(orderId);
   const lines = [
@@ -749,7 +750,11 @@ export default async function handler(req) {
     const [order] = await db()`select id, code, status, total, created_at, customer_phone from orders where code = ${code} limit 1`;
     if (!order || String(order.customer_phone || '') !== phone) return json({ error: 'لا يوجد طلب بهذا الرقم' }, 404);
     const items = await db()`select name, qty from order_items where order_id = ${order.id} order by id`;
-    return json({ order: { code: order.code, status: order.status, total: order.total, created_at: order.created_at, items } });
+    const [delivery] = await db()`select d.status, d.estimated_at, d.delivered_at, dr.name as driver_name
+      from deliveries d left join drivers dr on dr.id = d.driver_id
+      where d.order_id = ${order.id} order by d.id desc limit 1`;
+    return json({ order: { code: order.code, status: order.status, total: order.total, created_at: order.created_at, items,
+      delivery: delivery || null } });
   }
 
   if (path === '/auth/login' && method === 'POST') {
@@ -894,9 +899,11 @@ export default async function handler(req) {
         const subtotal = Number(items[0].subtotal);
         const discount = Math.min(subtotal, Math.max(0, num(body.discount, 0)));
         const net = subtotal - discount;
+        // A delivery fee is revenue too: it is charged, taxed and posted with the service line.
+        const fee = Number(o.delivery_fee || 0);
         const service = Math.round(net * (num(s.service_rate) / 100) * 100) / 100;
-        const tax = Math.round((net + service) * (num(s.tax_rate) / 100) * 100) / 100;
-        const total = Math.round((net + service + tax) * 100) / 100;
+        const tax = Math.round((net + service + fee) * (num(s.tax_rate) / 100) * 100) / 100;
+        const total = Math.round((net + service + fee + tax) * 100) / 100;
         const payment = ['cash', 'card', 'wallet'].includes(body.method) ? body.method : 'cash';
         await db()`update orders set status = 'paid', paid_at = now(), payment_method = ${payment},
             subtotal = ${subtotal}, discount = ${discount}, service = ${service}, tax = ${tax}, total = ${total},
@@ -1877,6 +1884,208 @@ export default async function handler(req) {
       const [openCount] = await db()`select count(*)::int as n from orders where status in ('open','preparing','ready','served')`;
       const [stockValue] = await db()`select coalesce(sum(qty * cost_per_unit), 0) as value, count(*) filter (where qty <= low_threshold)::int as low from ingredients`;
       return json({ totals, top, hourly, byType, days, open_orders: openCount.n, stock: stockValue, date: day });
+    }
+
+    // ---------- Delivery management (section 15) ----------
+    if (path === '/delivery/zones' && method === 'GET') {
+      const rows = await db()`select z.*, (select count(*)::int from deliveries d where d.zone_id = z.id) as orders
+        from delivery_zones z order by z.id`;
+      return json({ zones: rows });
+    }
+    if (path === '/delivery/zones' && method === 'POST') {
+      const name = String(body.name || '').trim();
+      if (name.length < 2) return json({ error: 'اسم المنطقة مطلوب' }, 400);
+      const [row] = await db()`insert into delivery_zones (branch_id, name, fee, min_order, eta_min, active, fee_per_km, free_over)
+        values ((select id from branches order by id limit 1), ${name.slice(0, 60)}, ${num(body.fee)}, ${num(body.min_order)},
+                ${num(body.eta_min, 40)}, true, ${num(body.fee_per_km)}, ${body.free_over != null && body.free_over !== '' ? num(body.free_over) : null})
+        returning *`;
+      return json({ zone: row }, 201);
+    }
+    const zoneMatch = path.match(/^\/delivery\/zones\/(\d+)$/);
+    if (zoneMatch && method === 'PATCH') {
+      const id = Number(zoneMatch[1]);
+      const [row] = await db()`update delivery_zones set
+          name = coalesce(${body.name ?? null}, name),
+          fee = coalesce(${body.fee != null ? num(body.fee) : null}, fee),
+          min_order = coalesce(${body.min_order != null ? num(body.min_order) : null}, min_order),
+          eta_min = coalesce(${body.eta_min != null ? num(body.eta_min) : null}, eta_min),
+          fee_per_km = coalesce(${body.fee_per_km != null ? num(body.fee_per_km) : null}, fee_per_km),
+          free_over = ${body.free_over === null ? null : body.free_over != null && body.free_over !== '' ? num(body.free_over) : null}::numeric,
+          active = coalesce(${body.active != null ? !!body.active : null}::boolean, active)
+        where id = ${id} returning *`;
+      return row ? json({ zone: row }) : json({ error: 'المنطقة غير موجودة' }, 404);
+    }
+
+    if (path === '/delivery/drivers' && method === 'GET') {
+      const rows = await db()`select d.*,
+          (select count(*)::int from deliveries dl where dl.driver_id = d.id and dl.status in ('assigned', 'picked_up')) as active_orders,
+          (select count(*)::int from deliveries dl where dl.driver_id = d.id and dl.status = 'delivered'
+            and dl.delivered_at > now() - interval '7 days') as delivered_week
+        from drivers d order by d.active desc, d.id`;
+      return json({ drivers: rows });
+    }
+    if (path === '/delivery/drivers' && method === 'POST') {
+      const name = String(body.name || '').trim();
+      const phone = String(body.phone || '').trim();
+      if (name.length < 2) return json({ error: 'اسم السائق مطلوب' }, 400);
+      if (!/^[0-9+\s-]{8,20}$/.test(phone)) return json({ error: 'رقم هاتف السائق غير صحيح' }, 400);
+      const [row] = await db()`insert into drivers (branch_id, name, phone, vehicle, status, active)
+        values ((select id from branches order by id limit 1), ${name.slice(0, 80)}, ${phone},
+                ${body.vehicle || null}, 'available', true) returning *`;
+      return json({ driver: row }, 201);
+    }
+    const driverMatch = path.match(/^\/delivery\/drivers\/(\d+)$/);
+    if (driverMatch && method === 'PATCH') {
+      const id = Number(driverMatch[1]);
+      const status = ['offline', 'available', 'on_delivery'].includes(body.status) ? body.status : null;
+      const [row] = await db()`update drivers set
+          name = coalesce(${body.name ?? null}, name),
+          phone = coalesce(${body.phone ?? null}, phone),
+          vehicle = coalesce(${body.vehicle ?? null}, vehicle),
+          status = coalesce(${status}, status),
+          active = coalesce(${body.active != null ? !!body.active : null}::boolean, active)
+        where id = ${id} returning *`;
+      return row ? json({ driver: row }) : json({ error: 'السائق غير موجود' }, 404);
+    }
+
+    if (path === '/delivery/board' && method === 'GET') {
+      const rows = await db()`select d.*, o.code, o.customer_name, o.customer_phone, o.delivery_address, o.total,
+          o.status as order_status, o.created_at as order_created_at,
+          z.name as zone_name, dr.name as driver_name, dr.phone as driver_phone
+        from deliveries d
+        join orders o on o.id = d.order_id
+        left join delivery_zones z on z.id = d.zone_id
+        left join drivers dr on dr.id = d.driver_id
+        where d.status in ('pending', 'assigned', 'picked_up')
+        order by d.created_at`;
+      const done = await db()`select d.id, d.status, d.fee, d.created_at, d.assigned_at, d.picked_up_at, d.delivered_at, d.failed_reason,
+          o.code, o.customer_name, dr.name as driver_name
+        from deliveries d join orders o on o.id = d.order_id left join drivers dr on dr.id = d.driver_id
+        where d.status in ('delivered', 'failed') order by d.updated_at desc limit 40`;
+      const available = await db()`select id, name, phone, status from drivers
+        where active and status <> 'offline' order by name`;
+      return json({ active: rows, recent: done, drivers: available });
+    }
+
+    if (path === '/delivery/orders' && method === 'POST') {
+      const orderId = num(body.order_id);
+      const [o] = orderId ? await db()`select * from orders where id = ${orderId}` : [null];
+      if (!o) return json({ error: 'الطلب غير موجود' }, 404);
+      let fee = num(body.fee);
+      let zoneId = num(body.zone_id) || null;
+      let eta = num(body.eta_min, 0);
+      if (zoneId) {
+        const [z] = await db()`select * from delivery_zones where id = ${zoneId}`;
+        if (z) {
+          fee = fee || Number(z.fee) + (Number(z.fee_per_km) && num(body.km) ? Number(z.fee_per_km) * num(body.km) : 0);
+          eta = eta || Number(z.eta_min || 0);
+        }
+      }
+      const [existing] = await db()`select id from deliveries where order_id = ${orderId} order by id desc limit 1`;
+      let row;
+      if (existing) {
+        [row] = await db()`update deliveries set zone_id = coalesce(${zoneId}, zone_id), fee = ${fee},
+            estimated_at = ${eta ? new Date(Date.now() + eta * 60000) : null}::timestamptz, updated_at = now()
+          where id = ${existing.id} returning *`;
+      } else {
+        [row] = await db()`insert into deliveries (order_id, zone_id, fee, status, estimated_at)
+          values (${orderId}, ${zoneId}, ${fee}, 'pending', ${eta ? new Date(Date.now() + eta * 60000) : null}::timestamptz)
+          returning *`;
+      }
+      // The fee changes the total, so the customer-facing figure has to change with it.
+      const [o2] = await db()`select * from orders where id = ${orderId}`;
+      if (o2 && o2.status !== 'paid') {
+        const st = await getSettings();
+        const sub = Number(o2.subtotal || 0) || (await db()`select coalesce(sum(price * qty), 0) as s from order_items where order_id = ${orderId}`)[0].s;
+        const disc = Number(o2.discount || 0);
+        const net = Number(sub) - disc;
+        const service = Math.round(net * (num(st.service_rate) / 100) * 100) / 100;
+        const tax = Math.round((net + service + fee) * (num(st.tax_rate) / 100) * 100) / 100;
+        await db()`update orders set subtotal = ${net}, service = ${service}, tax = ${tax},
+            total = ${Math.round((net + service + fee + tax) * 100) / 100} where id = ${orderId}`;
+      }
+      await db()`update orders set type = 'delivery', delivery_fee = ${fee},
+          delivery_address = coalesce(${body.address || null}, delivery_address) where id = ${orderId}`;
+      return json({ delivery: row }, 201);
+    }
+
+    const deliveryRoute = path.match(/^\/delivery\/(\d+)(?:\/(assign|status))?$/);
+    if (deliveryRoute) {
+      const id = Number(deliveryRoute[1]);
+      const sub = deliveryRoute[2];
+      const [d] = await db()`select * from deliveries where id = ${id}`;
+      if (!d) return json({ error: 'التوصيل غير موجود' }, 404);
+
+      if (sub === 'assign' && method === 'POST') {
+        const driverId = num(body.driver_id);
+        const [dr] = driverId ? await db()`select * from drivers where id = ${driverId} and active` : [null];
+        if (!dr) return json({ error: 'السائق غير موجود أو غير مفعّل' }, 400);
+        if (dr.status === 'offline') return json({ error: 'السائق غير متاح الآن' }, 400);
+        const [row] = await db()`update deliveries set driver_id = ${driverId}, status = 'assigned',
+            assigned_at = coalesce(assigned_at, now()), updated_at = now() where id = ${id} returning *`;
+        await db()`update drivers set status = 'on_delivery' where id = ${driverId}`;
+        await audit(req, 'delivery.assign', { actor: auth.id, entity: 'delivery', entityId: id, meta: { driverId } });
+        return json({ delivery: row });
+      }
+
+      if (sub === 'status' && method === 'POST') {
+        const next = String(body.status || '');
+        if (!['picked_up', 'delivered', 'failed'].includes(next)) return json({ error: 'حالة غير معروفة' }, 400);
+        if (next === 'delivered' && !String(body.proof_note || '').trim() && !d.driver_id) {
+          return json({ error: 'سجّل اسم من استلم الطلب' }, 400);
+        }
+        const stamp = next === 'picked_up' ? 'picked_up_at' : next === 'delivered' ? 'delivered_at' : null;
+        const [row] = await db()`update deliveries set status = ${next}, updated_at = now(),
+            picked_up_at = ${next === 'picked_up' ? new Date() : d.picked_up_at},
+            delivered_at = ${next === 'delivered' ? new Date() : d.delivered_at},
+            proof_note = coalesce(${body.proof_note || null}, proof_note),
+            failed_reason = coalesce(${body.failed_reason || null}, failed_reason)
+          where id = ${id} returning *`;
+        if (d.driver_id && (next === 'delivered' || next === 'failed')) {
+          await db()`update drivers set status = 'available' where id = ${d.driver_id}
+            and not exists (select 1 from deliveries x where x.driver_id = ${d.driver_id}
+              and x.status in ('assigned', 'picked_up') and x.id <> ${id})`;
+        }
+        if (next === 'failed') {
+          await db()`update orders set status = 'cancelled' where id = ${d.order_id} and status in ('open', 'preparing', 'ready')`;
+        }
+        await audit(req, `delivery.${next}`, { actor: auth.id, entity: 'delivery', entityId: id });
+        return json({ delivery: row });
+      }
+    }
+
+    if (path === '/delivery/performance' && method === 'GET') {
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('from') || '') ? url.searchParams.get('from') : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('to') || '') ? url.searchParams.get('to') : null;
+      const [range] = await db()`select coalesce(${from}::date, (now() at time zone ${TZ})::date - 29) as d1,
+          coalesce(${to}::date, (now() at time zone ${TZ})::date) as d2`;
+      const [totals] = await db()`select count(*)::int as total,
+          count(*) filter (where status = 'delivered')::int as delivered,
+          count(*) filter (where status = 'failed')::int as failed,
+          coalesce(avg(extract(epoch from (delivered_at - created_at)) / 60) filter (where delivered_at is not null), 0) as avg_minutes,
+          coalesce(avg(extract(epoch from (delivered_at - picked_up_at)) / 60) filter (where delivered_at is not null and picked_up_at is not null), 0) as avg_ride_minutes,
+          count(*) filter (where delivered_at is not null and estimated_at is not null and delivered_at <= estimated_at)::int as on_time,
+          count(*) filter (where delivered_at is not null and estimated_at is not null)::int as measured,
+          coalesce(sum(fee), 0) as fees
+        from deliveries where (created_at at time zone ${TZ})::date between ${range.d1}::date and ${range.d2}::date`;
+      const perDriver = await db()`select coalesce(dr.name, 'بدون سائق') as name, count(*)::int as deliveries,
+          count(*) filter (where d.status = 'delivered')::int as delivered,
+          count(*) filter (where d.status = 'failed')::int as failed,
+          coalesce(avg(extract(epoch from (d.delivered_at - d.assigned_at)) / 60) filter (where d.delivered_at is not null and d.assigned_at is not null), 0) as avg_minutes
+        from deliveries d left join drivers dr on dr.id = d.driver_id
+        where (d.created_at at time zone ${TZ})::date between ${range.d1}::date and ${range.d2}::date
+        group by 1 order by deliveries desc`;
+      const perZone = await db()`select coalesce(z.name, 'بدون منطقة') as name, count(*)::int as deliveries,
+          coalesce(sum(d.fee), 0) as fees
+        from deliveries d left join delivery_zones z on z.id = d.zone_id
+        where (d.created_at at time zone ${TZ})::date between ${range.d1}::date and ${range.d2}::date
+        group by 1 order by deliveries desc`;
+      return json({ from: range.d1, to: range.d2, totals: { ...totals,
+        avg_minutes: Math.round(Number(totals.avg_minutes) * 10) / 10,
+        avg_ride_minutes: Math.round(Number(totals.avg_ride_minutes) * 10) / 10,
+        on_time_pct: Number(totals.measured) ? Math.round((Number(totals.on_time) / Number(totals.measured)) * 10000) / 100 : 0,
+        fail_pct: Number(totals.total) ? Math.round((Number(totals.failed) / Number(totals.total)) * 10000) / 100 : 0 },
+        per_driver: perDriver, per_zone: perZone });
     }
 
     // ---------- Analytics and exports (section 19) ----------

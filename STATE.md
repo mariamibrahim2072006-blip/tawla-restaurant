@@ -1,6 +1,6 @@
 # STATE — where the build is right now
 
-Last updated: 2026-12-07 00:12 EET
+Last updated: 2026-12-07 00:18 EET
 
 ## Live
 
@@ -250,6 +250,30 @@ recorded but does not block a suspended or terminated person from logging in; ap
 does not change the employee's status to on leave; payroll reads the current salary (no
 salary history) and only سارة محمود has a salary entered, so the other staff show 0; staff
 cannot submit their own leave or swap requests yet; and a payslip has no PDF export.
+
+## Phase 10 — delivery (slice A, section 15)
+
+Done and verified 2026-12-07 00:18:
+- `db/schema-v10.sql`: deliveries gained `estimated_at`, `failed_reason`, `proof_note`,
+  `updated_at` and indexes; zones gained `fee_per_km` and `free_over`; three Cairo zones
+  seeded (الدقي والعجوزة 20، المهندسين 30، وسط البلد 45).
+- Routes under `/delivery`: zones (list, create, patch), drivers (list, create, patch),
+  board (active, recent, available drivers), create a delivery for an order, assign a
+  driver, move status, and performance. Gated by orders.read / orders.write.
+- A delivery fee is now real revenue: it is included in the order total at payment, taxed,
+  and posted on the service line of the journal entry, so it shows in revenue and VAT.
+- New التوصيل page in the nav: board with 15 second refresh, drivers, zones, performance,
+  and the assign / picked up / delivered / failed actions with proof or failure note.
+
+Verified end to end by API and on the board: a public delivery order for ORD-1107 with
+zone الدقي (fee 20), assigned to driver محمود, picked up, appeared on the kitchen board,
+paid at 393.07 = 290 subtotal + 34.80 service + 20 fee + 48.27 VAT, delivered with a proof
+name. Trial balance stayed balanced at 94,098.79 both sides. That test order, its delivery
+and its entries were then deleted, so the board is empty until she takes a real delivery.
+
+Known gaps: the customer tracking page shows the order status but not the delivery step yet;
+there is no driver-side screen; delivery performance and reservation conversion in the
+section 19 report read from these tables and will fill as deliveries happen.
 
 ## Phase 9 — finance and accounting (slice A: the ledger)
 

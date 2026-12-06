@@ -3,7 +3,7 @@ import Icon from './Icon';
 import { useStore } from '../store';
 import { arDate, ROLE_LABEL } from '../lib/format';
 
-export type PageKey = 'cashier' | 'kitchen' | 'orders' | 'tables' | 'menu' | 'stock' | 'suppliers' | 'finance' | 'reports' | 'staff';
+export type PageKey = 'cashier' | 'kitchen' | 'orders' | 'tables' | 'menu' | 'stock' | 'suppliers' | 'delivery' | 'finance' | 'reports' | 'staff';
 
 export const NAV: { key: PageKey; label: string; icon: string; perm: string }[] = [
   { key: 'cashier', label: 'الكاشير', icon: 'cashier', perm: 'orders.write' },
@@ -13,6 +13,7 @@ export const NAV: { key: PageKey; label: string; icon: string; perm: string }[] 
   { key: 'menu', label: 'المنيو', icon: 'menu', perm: 'menu.write' },
   { key: 'stock', label: 'المخزون', icon: 'stock', perm: 'stock.write' },
   { key: 'suppliers', label: 'الموردين والمشتريات', icon: 'box', perm: 'stock.write' },
+  { key: 'delivery', label: 'التوصيل', icon: 'box', perm: 'orders.read' },
   { key: 'finance', label: 'المالية والحسابات', icon: 'cash', perm: 'finance.read' },
   { key: 'reports', label: 'التقارير', icon: 'reports', perm: 'reports.read' },
   { key: 'staff', label: 'الموظفين', icon: 'staff', perm: 'staff.read' },
@@ -29,6 +30,7 @@ const TITLES: Record<PageKey, { title: string; sub: string }> = {
   menu: { title: 'المنيو', sub: 'الأصناف والأسعار والأقسام' },
   stock: { title: 'المخزون', sub: 'كميات المواد الخام وتنبيهات النقص' },
   suppliers: { title: 'الموردين والمشتريات', sub: 'الموردون، أوامر الشراء، والاستلام' },
+  delivery: { title: 'التوصيل', sub: 'الطلبات في الطريق، السائقون، المناطق، والأداء' },
   finance: { title: 'المالية والحسابات', sub: 'القيود، قائمة الدخل، الميزانية، والمصروفات' },
   reports: { title: 'تقارير المبيعات', sub: 'أرقام اليوم والفترة السابقة' },
   staff: { title: 'الموظفين والإعدادات', sub: 'الحسابات والصلاحيات وبيانات المطعم' },
