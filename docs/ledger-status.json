@@ -1071,5 +1071,35 @@
     "status": "done",
     "note": "Overtime is recorded per attendance row in minutes (overtime_minutes) and totalled per employee over the chosen period in the attendance summary, so it is ready to feed payroll.",
     "phase": 8
+  },
+  "s13-17": {
+    "status": "done",
+    "note": "Shifts are rows with a name and a start and end time (GET/POST /api/hr/shifts, PATCH/DELETE /api/hr/shifts/:id). The staff screen lists them with their upcoming assignment count and adds a new one inline; a shift that is still used by a future assignment cannot be deleted.",
+    "phase": 8
+  },
+  "s13-18": {
+    "status": "done",
+    "note": "Weekly schedule on the staff screen: a grid of every active employee against the seven days of the week, Saturday first, with previous and next week buttons. Each cell picks the shift for that day or clears it, and holidays in the week are marked in the header.",
+    "phase": 8
+  },
+  "s13-19": {
+    "status": "done",
+    "note": "Shift assignments are written per employee and day (POST /api/hr/schedule, one row per employee per day, enforced by a unique index), including a bulk endpoint that fills a date range for a list of employees on chosen weekdays. Assignments carry the real start and end timestamps, with an evening shift that ends after midnight rolling to the next day.",
+    "phase": 8
+  },
+  "s13-20": {
+    "status": "done",
+    "note": "Shift swapping: a swap request names the assignment and the covering employee (POST /api/hr/swaps), stays pending while another request is open on the same shift, and a manager approves or rejects it. Approval moves the assignment to the covering employee with status swapped and removes any conflicting assignment that person already had that day.",
+    "phase": 8
+  },
+  "s13-21": {
+    "status": "done",
+    "note": "Leave requests with a kind (annual, sick, unpaid, emergency, maternity, other), a from and to date and the day count, approved or rejected by a manager (GET/POST /api/hr/leaves, POST /api/hr/leaves/:id/decide). Approved leave writes leave days onto the attendance log for the range, so leave shows up in the attendance summary instead of being counted as absence.",
+    "phase": 8
+  },
+  "s13-22": {
+    "status": "done",
+    "note": "Holidays with a name, date and kind (public, religious, company), listed with delete and added from the staff screen (GET/POST /api/hr/holidays, DELETE /api/hr/holidays/:id). Holidays falling in the displayed week are flagged in the schedule header.",
+    "phase": 8
   }
 }

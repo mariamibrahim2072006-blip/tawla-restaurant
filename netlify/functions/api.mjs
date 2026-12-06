@@ -1799,6 +1799,235 @@ export default async function handler(req) {
       return json({ attendance: row });
     }
 
+    // ---------- HR: shifts, schedule, swaps, leave, holidays (sections 13.17-13.22) ----------
+    if (path === '/hr/shifts' && method === 'GET') {
+      const rows = await db()`select s.*, b.name as branch_name,
+          (select count(*)::int from employee_shifts es where es.shift_id = s.id and es.work_date >= (now() at time zone ${TZ})::date) as upcoming
+        from shifts s left join branches b on b.id = s.branch_id order by s.starts_at, s.id`;
+      return json({ shifts: rows });
+    }
+
+    if (path === '/hr/shifts' && method === 'POST') {
+      const name = String(body.name || '').trim();
+      const start = String(body.starts_at || '').trim();
+      const end = String(body.ends_at || '').trim();
+      if (!name) return json({ error: 'اسم الشيفت مطلوب' }, 400);
+      if (!/^\d{2}:\d{2}$/.test(start) || !/^\d{2}:\d{2}$/.test(end)) return json({ error: 'وقت البداية والنهاية مطلوبان' }, 400);
+      const [row] = await db()`insert into shifts (branch_id, name, starts_at, ends_at)
+        values (coalesce(${num(body.branch_id) || null}::int, (select id from branches order by id limit 1)),
+                ${name.slice(0, 60)}, ${start}::time, ${end}::time) returning *`;
+      await audit(req, 'hr.shift.create', { actor: auth.id, entity: 'shift', entityId: row.id });
+      return json({ shift: row }, 201);
+    }
+
+    const hrShift = path.match(/^\/hr\/shifts\/(\d+)$/);
+    if (hrShift) {
+      const id = Number(hrShift[1]);
+      if (method === 'PATCH') {
+        const [row] = await db()`update shifts set
+            name = coalesce(${body.name || null}, name),
+            starts_at = coalesce(${/^\d{2}:\d{2}$/.test(String(body.starts_at || '')) ? body.starts_at : null}::time, starts_at),
+            ends_at = coalesce(${/^\d{2}:\d{2}$/.test(String(body.ends_at || '')) ? body.ends_at : null}::time, ends_at)
+          where id = ${id} returning *`;
+        return row ? json({ shift: row }) : json({ error: 'الشيفت غير موجود' }, 404);
+      }
+      if (method === 'DELETE') {
+        const [used] = await db()`select count(*)::int as n from employee_shifts where shift_id = ${id} and work_date >= (now() at time zone ${TZ})::date`;
+        if (used.n > 0) return json({ error: 'الشيفت مستخدم في جدول قادم' }, 400);
+        await db()`delete from shifts where id = ${id}`;
+        return json({ ok: true });
+      }
+    }
+
+    if (path === '/hr/schedule' && method === 'GET') {
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('from') || '') ? url.searchParams.get('from') : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('to') || '') ? url.searchParams.get('to') : null;
+      const [w] = await db()`select coalesce(${from}::date, (now() at time zone ${TZ})::date) as d1,
+          coalesce(${to}::date, (now() at time zone ${TZ})::date + 6) as d2`;
+      const assignments = await db()`select es.id, es.employee_id, es.shift_id, es.work_date, es.status, es.note,
+          coalesce(e.full_name, u.name) as employee, e.position, s.name as shift_name, s.starts_at, s.ends_at
+        from employee_shifts es
+        join employees e on e.id = es.employee_id
+        left join users u on u.id = e.user_id
+        left join shifts s on s.id = es.shift_id
+        where es.work_date between ${w.d1}::date and ${w.d2}::date and e.deleted_at is null
+        order by es.work_date, coalesce(e.full_name, u.name)`;
+      const holidays = await db()`select * from holidays where holiday_date between ${w.d1}::date and ${w.d2}::date order by holiday_date`;
+      const employees = await db()`select e.id, coalesce(e.full_name, u.name) as employee, e.position, e.status
+        from employees e left join users u on u.id = e.user_id
+        where e.deleted_at is null and e.status <> 'terminated' order by coalesce(e.full_name, u.name)`;
+      const shifts = await db()`select * from shifts order by starts_at, id`;
+      return json({ assignments, holidays, employees, shifts, from: w.d1, to: w.d2 });
+    }
+
+    if (path === '/hr/schedule' && method === 'POST') {
+      const employeeId = num(body.employee_id);
+      const shiftId = num(body.shift_id);
+      const workDate = /^\d{4}-\d{2}-\d{2}$/.test(String(body.work_date || '')) ? String(body.work_date) : null;
+      if (!employeeId || !shiftId || !workDate) return json({ error: 'الموظف والشيفت والتاريخ مطلوبون' }, 400);
+      const [shift] = await db()`select * from shifts where id = ${shiftId}`;
+      if (!shift) return json({ error: 'الشيفت غير موجود' }, 404);
+      const [row] = await db()`insert into employee_shifts (employee_id, shift_id, work_date, starts_at, ends_at, status, note, created_by)
+        values (${employeeId}, ${shiftId}, ${workDate}::date,
+                (${workDate}::date + ${shift.starts_at}::time) at time zone ${TZ},
+                ((${workDate}::date + (case when ${shift.ends_at}::time <= ${shift.starts_at}::time then 1 else 0 end) * interval '1 day') + ${shift.ends_at}::time) at time zone ${TZ},
+                'scheduled', ${body.note || null}, ${await userIdOf(auth)})
+        on conflict (employee_id, work_date) do update set
+          shift_id = excluded.shift_id, starts_at = excluded.starts_at, ends_at = excluded.ends_at,
+          status = 'scheduled', note = excluded.note
+        returning *`;
+      await audit(req, 'hr.schedule.assign', { actor: auth.id, entity: 'employee', entityId: employeeId, meta: { workDate, shiftId } });
+      return json({ assignment: row }, 201);
+    }
+
+    const hrSchedule = path.match(/^\/hr\/schedule\/(\d+)$/);
+    if (hrSchedule && method === 'DELETE') {
+      await db()`delete from employee_shifts where id = ${Number(hrSchedule[1])}`;
+      return json({ ok: true });
+    }
+
+    if (path === '/hr/schedule/bulk' && method === 'POST') {
+      const shiftId = num(body.shift_id);
+      const ids = Array.isArray(body.employee_ids) ? body.employee_ids.map((x) => num(x)).filter(Boolean) : [];
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(String(body.from || '')) ? String(body.from) : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(String(body.to || '')) ? String(body.to) : null;
+      const weekdays = Array.isArray(body.weekdays) && body.weekdays.length ? body.weekdays.map((x) => num(x)) : [0, 1, 2, 3, 4, 5, 6];
+      if (!shiftId || !ids.length || !from || !to) return json({ error: 'الشيفت والموظفون والفترة مطلوبة' }, 400);
+      const [shift] = await db()`select * from shifts where id = ${shiftId}`;
+      if (!shift) return json({ error: 'الشيفت غير موجود' }, 404);
+      let written = 0;
+      for (const employeeId of ids) {
+        const rows = await db()`insert into employee_shifts (employee_id, shift_id, work_date, starts_at, ends_at, status, created_by)
+          select ${employeeId}, ${shiftId}, d::date,
+                 (d::date + ${shift.starts_at}::time) at time zone ${TZ},
+                 ((d::date + (case when ${shift.ends_at}::time <= ${shift.starts_at}::time then 1 else 0 end) * interval '1 day') + ${shift.ends_at}::time) at time zone ${TZ},
+                 'scheduled', ${await userIdOf(auth)}
+          from generate_series(${from}::date, ${to}::date, interval '1 day') d
+          where extract(dow from d)::int = any(${weekdays}::int[])
+          on conflict (employee_id, work_date) do update set shift_id = excluded.shift_id,
+            starts_at = excluded.starts_at, ends_at = excluded.ends_at, status = 'scheduled'
+          returning id`;
+        written += rows.length;
+      }
+      await audit(req, 'hr.schedule.bulk', { actor: auth.id, entity: 'shift', entityId: shiftId, meta: { from, to, employees: ids.length, written } });
+      return json({ written }, 201);
+    }
+
+    if (path === '/hr/swaps' && method === 'GET') {
+      const rows = await db()`select sw.*, coalesce(e1.full_name, u1.name) as from_employee,
+          coalesce(e2.full_name, u2.name) as to_employee, s.name as shift_name
+        from shift_swaps sw
+        left join employees e1 on e1.id = sw.from_employee_id left join users u1 on u1.id = e1.user_id
+        left join employees e2 on e2.id = sw.to_employee_id left join users u2 on u2.id = e2.user_id
+        left join employee_shifts es on es.id = sw.employee_shift_id
+        left join shifts s on s.id = es.shift_id
+        order by sw.created_at desc limit 100`;
+      return json({ swaps: rows });
+    }
+
+    if (path === '/hr/swaps' && method === 'POST') {
+      const shiftRowId = num(body.employee_shift_id);
+      const toEmployee = num(body.to_employee_id);
+      if (!shiftRowId || !toEmployee) return json({ error: 'اختر الشيفت والموظف البديل' }, 400);
+      const [es] = await db()`select * from employee_shifts where id = ${shiftRowId}`;
+      if (!es) return json({ error: 'الشيفت غير موجود' }, 404);
+      if (Number(es.employee_id) === toEmployee) return json({ error: 'اختر موظفاً آخر للتبديل' }, 400);
+      const [pending] = await db()`select id from shift_swaps where employee_shift_id = ${shiftRowId} and status = 'pending'`;
+      if (pending) return json({ error: 'يوجد طلب تبديل معلق على هذا الشيفت' }, 400);
+      const [row] = await db()`insert into shift_swaps (employee_shift_id, from_employee_id, to_employee_id, work_date, note)
+        values (${shiftRowId}, ${es.employee_id}, ${toEmployee}, ${es.work_date}, ${body.note || null}) returning *`;
+      await audit(req, 'hr.swap.request', { actor: auth.id, entity: 'employee', entityId: es.employee_id });
+      return json({ swap: row }, 201);
+    }
+
+    const hrSwap = path.match(/^\/hr\/swaps\/(\d+)\/decide$/);
+    if (hrSwap && method === 'POST') {
+      const id = Number(hrSwap[1]);
+      const decision = body.decision === 'approved' ? 'approved' : body.decision === 'rejected' ? 'rejected' : null;
+      if (!decision) return json({ error: 'القرار غير صحيح' }, 400);
+      const [sw] = await db()`select * from shift_swaps where id = ${id}`;
+      if (!sw) return json({ error: 'الطلب غير موجود' }, 404);
+      if (sw.status !== 'pending') return json({ error: 'الطلب محسوم بالفعل' }, 400);
+      const [row] = await db()`update shift_swaps set status = ${decision}, decided_by = ${await userIdOf(auth)},
+          decided_at = now() where id = ${id} returning *`;
+      if (decision === 'approved') {
+        const [taken] = await db()`select id from employee_shifts
+          where employee_id = ${sw.to_employee_id} and work_date = ${sw.work_date}`;
+        if (taken) {
+          await db()`delete from employee_shifts where id = ${taken.id}`;
+        }
+        await db()`update employee_shifts set employee_id = ${sw.to_employee_id}, status = 'swapped',
+            note = coalesce(note, '') || ' تبديل شيفت' where id = ${sw.employee_shift_id}`;
+      }
+      await audit(req, 'hr.swap.decide', { actor: auth.id, entity: 'employee', entityId: sw.from_employee_id, meta: { decision } });
+      return json({ swap: row });
+    }
+
+    if (path === '/hr/leaves' && method === 'GET') {
+      const rows = await db()`select lr.*, coalesce(e.full_name, u.name) as employee, e.position
+        from leave_requests lr
+        left join employees e on e.id = lr.employee_id left join users u on u.id = e.user_id
+        order by lr.created_at desc limit 100`;
+      return json({ leaves: rows });
+    }
+
+    if (path === '/hr/leaves' && method === 'POST') {
+      const employeeId = num(body.employee_id);
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(String(body.from_date || '')) ? String(body.from_date) : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(String(body.to_date || '')) ? String(body.to_date) : null;
+      if (!employeeId || !from || !to) return json({ error: 'الموظف وتاريخ البداية والنهاية مطلوبة' }, 400);
+      if (to < from) return json({ error: 'تاريخ النهاية قبل البداية' }, 400);
+      const kind = ['annual', 'sick', 'unpaid', 'emergency', 'maternity', 'other'].includes(body.kind) ? body.kind : 'annual';
+      const [row] = await db()`insert into leave_requests (employee_id, kind, from_date, to_date, days, reason)
+        values (${employeeId}, ${kind}, ${from}::date, ${to}::date, (${to}::date - ${from}::date) + 1, ${body.reason || null})
+        returning *`;
+      await audit(req, 'hr.leave.request', { actor: auth.id, entity: 'employee', entityId: employeeId });
+      return json({ leave: row }, 201);
+    }
+
+    const hrLeave = path.match(/^\/hr\/leaves\/(\d+)\/decide$/);
+    if (hrLeave && method === 'POST') {
+      const id = Number(hrLeave[1]);
+      const decision = body.decision === 'approved' ? 'approved' : body.decision === 'rejected' ? 'rejected' : null;
+      if (!decision) return json({ error: 'القرار غير صحيح' }, 400);
+      const [lr] = await db()`select * from leave_requests where id = ${id}`;
+      if (!lr) return json({ error: 'الطلب غير موجود' }, 404);
+      if (lr.status !== 'pending') return json({ error: 'الطلب محسوم بالفعل' }, 400);
+      const [row] = await db()`update leave_requests set status = ${decision}, decided_by = ${await userIdOf(auth)},
+          decided_at = now(), decision_note = ${body.note || null} where id = ${id} returning *`;
+      if (decision === 'approved') {
+        // Approved leave shows up as leave days on the attendance log.
+        await db()`insert into attendance (employee_id, work_date, method, day_status, note)
+          select ${lr.employee_id}, d::date, 'manual', 'leave', ${'إجازة معتمدة'}
+          from generate_series(${lr.from_date}::date, ${lr.to_date}::date, interval '1 day') d
+          where not exists (select 1 from attendance a where a.employee_id = ${lr.employee_id} and a.work_date = d::date)`;
+      }
+      await audit(req, 'hr.leave.decide', { actor: auth.id, entity: 'employee', entityId: lr.employee_id, meta: { decision } });
+      return json({ leave: row });
+    }
+
+    if (path === '/hr/holidays' && method === 'GET') {
+      const rows = await db()`select * from holidays order by holiday_date desc limit 100`;
+      return json({ holidays: rows });
+    }
+
+    if (path === '/hr/holidays' && method === 'POST') {
+      const name = String(body.name || '').trim();
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.holiday_date || '')) ? String(body.holiday_date) : null;
+      if (!name || !date) return json({ error: 'اسم العطلة وتاريخها مطلوبان' }, 400);
+      const kind = ['public', 'religious', 'company'].includes(body.kind) ? body.kind : 'public';
+      const [row] = await db()`insert into holidays (name, holiday_date, kind, paid)
+        values (${name.slice(0, 80)}, ${date}::date, ${kind}, ${body.paid === false ? false : true})
+        on conflict (name, holiday_date) do update set kind = excluded.kind returning *`;
+      return json({ holiday: row }, 201);
+    }
+
+    const hrHoliday = path.match(/^\/hr\/holidays\/(\d+)$/);
+    if (hrHoliday && method === 'DELETE') {
+      await db()`delete from holidays where id = ${Number(hrHoliday[1])}`;
+      return json({ ok: true });
+    }
+
     if (path === '/staff' && method === 'GET') {
       const rows = await db()`select id, name, role, active, created_at from staff order by id`;
       return json({ staff: rows });

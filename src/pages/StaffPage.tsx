@@ -22,6 +22,29 @@ type Absent = { employee_id: number; employee: string | null; position: string |
 type PeriodRow = { employee_id: number; employee: string | null; position: string | null; days_present: number; late_days: number;
   late_minutes: number; absent_days: number; overtime_minutes: number; break_minutes: number; hours: string | null };
 type Doc = { id: number; title: string; kind: string | null; reference: string | null; issued_on: string | null; expires_on: string | null };
+type Shift = { id: number; name: string; starts_at: string; ends_at: string; upcoming: number };
+type Assignment = { id: number; employee_id: number; shift_id: number | null; work_date: string; status: string;
+  employee: string | null; position: string | null; shift_name: string | null; starts_at: string | null; ends_at: string | null };
+type SchedEmp = { id: number; employee: string | null; position: string | null; status: string };
+type Holiday = { id: number; name: string; holiday_date: string; kind: string };
+type Swap = { id: number; from_employee: string | null; to_employee: string | null; shift_name: string | null;
+  work_date: string; status: string; note: string | null; employee_shift_id: number };
+type Leave = { id: number; employee: string | null; kind: string; from_date: string; to_date: string; days: number;
+  status: string; reason: string | null };
+
+const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const startOfWeek = (d: Date) => {
+  const x = new Date(d);
+  x.setDate(x.getDate() - ((x.getDay() + 1) % 7));
+  return x;
+};
+const LEAVE_KIND: Record<string, string> = { annual: 'سنوية', sick: 'مرضية', unpaid: 'بدون راتب', emergency: 'طارئة', maternity: 'وضع', other: 'أخرى' };
+const REQ_STATUS: Record<string, { label: string; cls: string }> = {
+  pending: { label: 'معلق', cls: 'bg-amber-100 text-amber-700' },
+  approved: { label: 'مقبول', cls: 'bg-emerald-100 text-emerald-700' },
+  rejected: { label: 'مرفوض', cls: 'bg-rose-100 text-rose-600' },
+  cancelled: { label: 'ملغي', cls: 'bg-ink-100 text-ink-500' },
+};
 
 const EMP_STATUS: Record<string, { label: string; cls: string }> = {
   active: { label: 'على رأس العمل', cls: 'bg-emerald-100 text-emerald-700' },
@@ -55,6 +78,20 @@ export default function StaffPage() {
     full_name: '', position: '', department: '', phone: '', address: '', branch_id: '', hire_date: '',
     salary: '', salary_period: 'month', national_id: '', emergency_name: '', emergency_phone: '', status: 'active', notes: '',
   });
+  const [shifts, setShifts] = useState<Shift[]>([]);
+  const [schedEmps, setSchedEmps] = useState<SchedEmp[]>([]);
+  const [assignments, setAssignments] = useState<Assignment[]>([]);
+  const [weekStart, setWeekStart] = useState(() => isoDay(startOfWeek(new Date())));
+  const [holidays, setHolidays] = useState<Holiday[]>([]);
+  const [holidayList, setHolidayList] = useState<Holiday[]>([]);
+  const [swaps, setSwaps] = useState<Swap[]>([]);
+  const [leaves, setLeaves] = useState<Leave[]>([]);
+  const [shiftForm, setShiftForm] = useState({ name: '', starts_at: '10:00', ends_at: '18:00' });
+  const [holForm, setHolForm] = useState({ name: '', holiday_date: '', kind: 'public' });
+  const [swapForm, setSwapForm] = useState({ employee_shift_id: '', to_employee_id: '', note: '' });
+  const [leaveForm, setLeaveForm] = useState({ employee_id: '', kind: 'annual', from_date: '', to_date: '', reason: '' });
+  const [swapOpen, setSwapOpen] = useState(false);
+  const [leaveOpen, setLeaveOpen] = useState(false);
   const [docFor, setDocFor] = useState<Employee | null>(null);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [df, setDf] = useState({ title: '', kind: '', reference: '', expires_on: '' });
@@ -81,6 +118,153 @@ export default function StaffPage() {
     } catch {}
   }, []);
   useEffect(() => { loadHr(); loadAttendance(); loadPeriod(); }, [loadHr, loadAttendance, loadPeriod]);
+  const loadShifts = useCallback(async () => {
+    try {
+      const res = await api<{ shifts: Shift[] }>('/hr/shifts');
+      setShifts(res.shifts);
+    } catch {}
+  }, []);
+  const loadSchedule = useCallback(async (ws: string) => {
+    try {
+      const from = new Date(ws + 'T00:00:00');
+      const to = new Date(from);
+      to.setDate(to.getDate() + 6);
+      const res = await api<{ assignments: Assignment[]; employees: SchedEmp[]; holidays: Holiday[] }>(
+        `/hr/schedule?from=${ws}&to=${isoDay(to)}`);
+      setAssignments(res.assignments);
+      setSchedEmps(res.employees);
+      setHolidays(res.holidays);
+    } catch {}
+  }, []);
+  const loadHolidays = useCallback(async () => {
+    try {
+      const res = await api<{ holidays: Holiday[] }>('/hr/holidays');
+      setHolidayList(res.holidays);
+    } catch {}
+  }, []);
+  const loadRequests = useCallback(async () => {
+    try {
+      const [sw, lv] = await Promise.all([
+        api<{ swaps: Swap[] }>('/hr/swaps'),
+        api<{ leaves: Leave[] }>('/hr/leaves'),
+      ]);
+      setSwaps(sw.swaps);
+      setLeaves(lv.leaves);
+    } catch {}
+  }, []);
+  useEffect(() => { loadShifts(); loadSchedule(weekStart); loadRequests(); loadHolidays(); }, [loadShifts, loadSchedule, loadRequests, loadHolidays]);
+
+  const weekDays = (() => {
+    const base = new Date(weekStart + 'T00:00:00');
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(base);
+      d.setDate(d.getDate() + i);
+      return isoDay(d);
+    });
+  })();
+
+  const shiftOn = (employeeId: number, day: string) => {
+    const a = assignments.find((x) => x.employee_id === employeeId && String(x.work_date).slice(0, 10) === day);
+    return a ? String(a.shift_id || '') : '';
+  };
+
+  const setCell = async (employeeId: number, day: string, shiftId: string) => {
+    try {
+      const existing = assignments.find((x) => x.employee_id === employeeId && String(x.work_date).slice(0, 10) === day);
+      if (!shiftId) {
+        if (existing) await api(`/hr/schedule/${existing.id}`, { method: 'DELETE' });
+      } else {
+        await api('/hr/schedule', { method: 'POST', body: { employee_id: employeeId, shift_id: Number(shiftId), work_date: day } });
+      }
+      await loadSchedule(weekStart);
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const addShift = async () => {
+    if (!shiftForm.name.trim()) return push('اسم الشيفت مطلوب', 'err');
+    try {
+      await api('/hr/shifts', { method: 'POST', body: shiftForm });
+      setShiftForm({ name: '', starts_at: '10:00', ends_at: '18:00' });
+      await loadShifts();
+      push('تمت إضافة الشيفت');
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const addHoliday = async () => {
+    if (!holForm.name.trim() || !holForm.holiday_date) return push('اسم العطلة وتاريخها مطلوبان', 'err');
+    try {
+      await api('/hr/holidays', { method: 'POST', body: holForm });
+      setHolForm({ name: '', holiday_date: '', kind: 'public' });
+      await loadHolidays();
+      await loadSchedule(weekStart);
+      push('تمت إضافة العطلة');
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const delHoliday = async (id: number) => {
+    try {
+      await api(`/hr/holidays/${id}`, { method: 'DELETE' });
+      await loadHolidays();
+      await loadSchedule(weekStart);
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const requestSwap = async () => {
+    if (!swapForm.employee_shift_id || !swapForm.to_employee_id) return push('اختر الشيفت والموظف البديل', 'err');
+    try {
+      await api('/hr/swaps', { method: 'POST', body: { ...swapForm, employee_shift_id: Number(swapForm.employee_shift_id), to_employee_id: Number(swapForm.to_employee_id) } });
+      setSwapOpen(false);
+      setSwapForm({ employee_shift_id: '', to_employee_id: '', note: '' });
+      await loadRequests();
+      push('تم إرسال طلب التبديل');
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const decideSwap = async (id: number, decision: 'approved' | 'rejected') => {
+    try {
+      await api(`/hr/swaps/${id}/decide`, { method: 'POST', body: { decision } });
+      await loadRequests();
+      await loadSchedule(weekStart);
+      push(decision === 'approved' ? 'تم اعتماد التبديل' : 'تم رفض التبديل');
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const requestLeave = async () => {
+    if (!leaveForm.employee_id || !leaveForm.from_date || !leaveForm.to_date) return push('الموظف والتواريخ مطلوبة', 'err');
+    try {
+      await api('/hr/leaves', { method: 'POST', body: { ...leaveForm, employee_id: Number(leaveForm.employee_id) } });
+      setLeaveOpen(false);
+      setLeaveForm({ employee_id: '', kind: 'annual', from_date: '', to_date: '', reason: '' });
+      await loadRequests();
+      push('تم إرسال طلب الإجازة');
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
+  const decideLeave = async (id: number, decision: 'approved' | 'rejected') => {
+    try {
+      await api(`/hr/leaves/${id}/decide`, { method: 'POST', body: { decision } });
+      await loadRequests();
+      await loadAttendance(attDate);
+      push(decision === 'approved' ? 'تم اعتماد الإجازة' : 'تم رفض الإجازة');
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
 
   const saveEmployee = async () => {
     if (ef.full_name.trim().length < 2) return push('اسم الموظف مطلوب', 'err');
@@ -386,6 +570,151 @@ export default function StaffPage() {
       </Card>
 
       <Card className="p-5">
+        <SectionTitle title="الشيفتات" sub="مواعيد العمل الأسبوعية" />
+        <div className="divide-y divide-ink-50">
+          {shifts.map((sh) => (
+            <div key={sh.id} className="py-2 flex items-center gap-2 text-[12px]">
+              <span className="font-bold flex-1">{sh.name}</span>
+              <span className="num text-ink-500">{String(sh.starts_at).slice(0, 5)} — {String(sh.ends_at).slice(0, 5)}</span>
+              <span className="text-[10px] text-ink-400">{sh.upcoming} شيفت قادم</span>
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-3 gap-2 mt-3">
+          <input className="field" placeholder="اسم الشيفت" value={shiftForm.name} onChange={(e) => setShiftForm({ ...shiftForm, name: e.target.value })} />
+          <input className="field num" type="time" value={shiftForm.starts_at} onChange={(e) => setShiftForm({ ...shiftForm, starts_at: e.target.value })} />
+          <input className="field num" type="time" value={shiftForm.ends_at} onChange={(e) => setShiftForm({ ...shiftForm, ends_at: e.target.value })} />
+        </div>
+        <button className="btn-dark w-full mt-2" onClick={addShift}>إضافة شيفت</button>
+      </Card>
+
+      <Card className="p-5">
+        <SectionTitle title="العطلات" sub="الأيام المغلقة أو مدفوعة الأجر" />
+        <div className="divide-y divide-ink-50 max-h-40 overflow-auto">
+          {holidayList.length === 0 && <p className="py-3 text-center text-[12px] text-ink-400">لا عطلات مسجلة</p>}
+          {holidayList.map((h) => (
+            <div key={h.id} className="py-2 flex items-center gap-2 text-[12px]">
+              <span className="font-bold flex-1">{h.name}</span>
+              <span className="num text-ink-500">{String(h.holiday_date).slice(0, 10)}</span>
+              <button onClick={() => delHoliday(h.id)} className="text-[10px] text-rose-600 font-bold">حذف</button>
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-3 gap-2 mt-3">
+          <input className="field" placeholder="اسم العطلة" value={holForm.name} onChange={(e) => setHolForm({ ...holForm, name: e.target.value })} />
+          <input className="field num" type="date" value={holForm.holiday_date} onChange={(e) => setHolForm({ ...holForm, holiday_date: e.target.value })} />
+          <select className="field" value={holForm.kind} onChange={(e) => setHolForm({ ...holForm, kind: e.target.value })}>
+            <option value="public">رسمية</option>
+            <option value="religious">دينية</option>
+            <option value="company">خاصة بالمطعم</option>
+          </select>
+        </div>
+        <button className="btn-dark w-full mt-2" onClick={addHoliday}>إضافة عطلة</button>
+      </Card>
+
+      <Card className="p-5 lg:col-span-2">
+        <SectionTitle title="جدول الشيفتات" sub="الأسبوع من السبت إلى الجمعة"
+          action={
+            <div className="flex items-center gap-1">
+              <button className="btn-ghost !py-1 !px-2 text-[11px]"
+                onClick={() => { const d = new Date(weekStart + 'T00:00:00'); d.setDate(d.getDate() - 7); const ws = isoDay(d); setWeekStart(ws); loadSchedule(ws); }}>السابق</button>
+              <span className="num text-[11px] text-ink-500">{weekStart}</span>
+              <button className="btn-ghost !py-1 !px-2 text-[11px]"
+                onClick={() => { const d = new Date(weekStart + 'T00:00:00'); d.setDate(d.getDate() + 7); const ws = isoDay(d); setWeekStart(ws); loadSchedule(ws); }}>التالي</button>
+            </div>
+          } />
+        <div className="overflow-x-auto">
+          <table className="w-full text-[11px]">
+            <thead>
+              <tr className="text-ink-400">
+                <th className="text-right font-bold py-1.5">الموظف</th>
+                {weekDays.map((d) => {
+                  const hol = holidays.find((h) => String(h.holiday_date).slice(0, 10) === d);
+                  return (
+                    <th key={d} className={`text-center font-bold ${hol ? 'text-rose-600' : ''}`}>
+                      {d.slice(5)}{hol ? ' •' : ''}
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-ink-50">
+              {schedEmps.map((e) => (
+                <tr key={e.id}>
+                  <td className="py-1.5 font-bold whitespace-nowrap">{e.employee || '—'} <span className="text-ink-400 font-normal">{e.position || ''}</span></td>
+                  {weekDays.map((d) => (
+                    <td key={d} className="text-center py-1">
+                      <select className="field !py-0.5 !px-1 !text-[10px] !w-auto" value={shiftOn(e.id, d)}
+                        onChange={(ev) => setCell(e.id, d, ev.target.value)}>
+                        <option value="">—</option>
+                        {shifts.map((sh) => <option key={sh.id} value={sh.id}>{sh.name}</option>)}
+                      </select>
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      <Card className="p-5">
+        <SectionTitle title="طلبات التبديل" sub="تبديل الشيفتات بين الموظفين"
+          action={<button className="btn-ghost !py-1 !px-2 text-[11px]" onClick={() => setSwapOpen(true)}>طلب تبديل</button>} />
+        {swaps.length === 0 ? (
+          <p className="py-4 text-center text-[12px] text-ink-400">لا طلبات تبديل</p>
+        ) : (
+          <div className="divide-y divide-ink-50">
+            {swaps.slice(0, 8).map((s) => (
+              <div key={s.id} className="py-2 text-[12px]">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold flex-1">{s.from_employee || '—'} ← {s.to_employee || '—'}</span>
+                  <span className={`rounded-lg px-2 py-0.5 text-[10px] font-bold ${REQ_STATUS[s.status]?.cls || ''}`}>{REQ_STATUS[s.status]?.label || s.status}</span>
+                </div>
+                <div className="flex items-center gap-2 mt-1 text-[10px] text-ink-400">
+                  <span>{String(s.work_date).slice(0, 10)} · {s.shift_name || ''}</span>
+                  {s.status === 'pending' && (
+                    <>
+                      <button className="text-emerald-700 font-bold" onClick={() => decideSwap(s.id, 'approved')}>اعتماد</button>
+                      <button className="text-rose-600 font-bold" onClick={() => decideSwap(s.id, 'rejected')}>رفض</button>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      <Card className="p-5">
+        <SectionTitle title="طلبات الإجازة" sub="سنوية، مرضية، بدون راتب"
+          action={<button className="btn-ghost !py-1 !px-2 text-[11px]" onClick={() => setLeaveOpen(true)}>طلب إجازة</button>} />
+        {leaves.length === 0 ? (
+          <p className="py-4 text-center text-[12px] text-ink-400">لا طلبات إجازة</p>
+        ) : (
+          <div className="divide-y divide-ink-50">
+            {leaves.slice(0, 8).map((l) => (
+              <div key={l.id} className="py-2 text-[12px]">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold flex-1">{l.employee || '—'} <span className="text-ink-400 font-normal">{LEAVE_KIND[l.kind] || l.kind}</span></span>
+                  <span className={`rounded-lg px-2 py-0.5 text-[10px] font-bold ${REQ_STATUS[l.status]?.cls || ''}`}>{REQ_STATUS[l.status]?.label || l.status}</span>
+                </div>
+                <div className="flex items-center gap-2 mt-1 text-[10px] text-ink-400">
+                  <span className="num">{String(l.from_date).slice(0, 10)} → {String(l.to_date).slice(0, 10)} · {l.days} يوم</span>
+                  {l.status === 'pending' && (
+                    <>
+                      <button className="text-emerald-700 font-bold" onClick={() => decideLeave(l.id, 'approved')}>اعتماد</button>
+                      <button className="text-rose-600 font-bold" onClick={() => decideLeave(l.id, 'rejected')}>رفض</button>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      <Card className="p-5">
         <SectionTitle title="إعدادات المطعم" sub="الاسم والنسب المطبقة على الفواتير" />
         <Field label="اسم المطعم"><input className="field" value={s.restaurant_name || ''} onChange={(e) => setS({ ...s, restaurant_name: e.target.value })} /></Field>
         <Field label="وصف مختصر"><input className="field" value={s.tagline || ''} onChange={(e) => setS({ ...s, tagline: e.target.value })} /></Field>
@@ -407,6 +736,45 @@ export default function StaffPage() {
           </select>
         </Field>
         <button className="btn-primary w-full" onClick={add}>إضافة</button>
+      </Modal>
+
+      <Modal open={swapOpen} onClose={() => setSwapOpen(false)} title="طلب تبديل شيفت">
+        <Field label="الشيفت">
+          <select className="field" value={swapForm.employee_shift_id} onChange={(e) => setSwapForm({ ...swapForm, employee_shift_id: e.target.value })}>
+            <option value="">اختر الشيفت</option>
+            {assignments.map((a) => (
+              <option key={a.id} value={a.id}>{a.employee} · {String(a.work_date).slice(0, 10)} · {a.shift_name || ''}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="الموظف البديل">
+          <select className="field" value={swapForm.to_employee_id} onChange={(e) => setSwapForm({ ...swapForm, to_employee_id: e.target.value })}>
+            <option value="">اختر الموظف</option>
+            {schedEmps.map((e) => <option key={e.id} value={e.id}>{e.employee}</option>)}
+          </select>
+        </Field>
+        <Field label="السبب"><input className="field" value={swapForm.note} onChange={(e) => setSwapForm({ ...swapForm, note: e.target.value })} /></Field>
+        <button className="btn-primary w-full" onClick={requestSwap}>إرسال الطلب</button>
+      </Modal>
+
+      <Modal open={leaveOpen} onClose={() => setLeaveOpen(false)} title="طلب إجازة">
+        <Field label="الموظف">
+          <select className="field" value={leaveForm.employee_id} onChange={(e) => setLeaveForm({ ...leaveForm, employee_id: e.target.value })}>
+            <option value="">اختر الموظف</option>
+            {schedEmps.map((e) => <option key={e.id} value={e.id}>{e.employee}</option>)}
+          </select>
+        </Field>
+        <Field label="النوع">
+          <select className="field" value={leaveForm.kind} onChange={(e) => setLeaveForm({ ...leaveForm, kind: e.target.value })}>
+            {Object.entries(LEAVE_KIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </Field>
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="من"><input className="field" type="date" value={leaveForm.from_date} onChange={(e) => setLeaveForm({ ...leaveForm, from_date: e.target.value })} /></Field>
+          <Field label="إلى"><input className="field" type="date" value={leaveForm.to_date} onChange={(e) => setLeaveForm({ ...leaveForm, to_date: e.target.value })} /></Field>
+        </div>
+        <Field label="السبب"><input className="field" value={leaveForm.reason} onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })} /></Field>
+        <button className="btn-primary w-full" onClick={requestLeave}>إرسال الطلب</button>
       </Modal>
 
       <Modal open={empOpen} onClose={() => { setEmpOpen(false); setEmpEdit(null); }} title={empEdit ? 'تعديل موظف' : 'موظف جديد'} wide>

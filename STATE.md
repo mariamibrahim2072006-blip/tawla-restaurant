@@ -196,10 +196,28 @@ Slice B adds attendance depth, live and verified:
   record behind that login (`hr.self`); managing other people's attendance still needs
   `staff.write`.
 
-Still to build in phase 8: shift planning and assignments screens, shift swapping, leave
-requests, holidays, payroll calculation with bonuses and deductions, payslips, payroll
-reports, evaluations, productivity metrics, staff tasks and activity logs. Employment
-status is recorded but does not yet block a suspended or terminated person from logging in.
+Slice C adds shifts, scheduling, swaps, leave and holidays, live and verified:
+
+- `db/schema-v8c.sql`: `shift_swaps`, `leave_requests`, `holidays`, plus `employee_shifts`
+  note/created_by, a status check and a unique index on employee + day (one shift a day).
+- Shifts: list, create, edit and delete (a shift still used by a future assignment cannot
+  be deleted), with the upcoming assignment count.
+- Weekly schedule: a grid of active employees against the seven days of the week, Saturday
+  first, with previous/next week navigation and a shift picker per cell. Bulk fill
+  (`POST /api/hr/schedule/bulk`) writes a date range for a list of employees on chosen
+  weekdays. An evening shift that ends after midnight rolls to the next day.
+- Shift swapping: request against an assignment with a covering employee, one pending
+  request per shift, manager approves or rejects; approval moves the assignment and drops
+  a conflicting one that day.
+- Leave: kinds, date range, day count, approve/reject. Approved leave writes leave days
+  onto the attendance log so leave is not counted as absence.
+- Holidays: name, date, kind, add and delete; holidays in the displayed week are flagged in
+  the schedule header.
+
+Still to build in phase 8: payroll calculation with bonuses and deductions, payslips,
+payroll reports, evaluations, productivity metrics, staff tasks and activity logs.
+Employment status is recorded but does not yet block a suspended or terminated person from
+logging in. Approved leave does not yet mark the employee's status as on leave.
 
 ## Phase 6 — kitchen display
 
