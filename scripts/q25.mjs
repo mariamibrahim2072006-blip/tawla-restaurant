@@ -1,0 +1,10 @@
+const B='https://tawla-restaurant.vercel.app';
+const j = async (r) => { const t = await r.text(); try { return JSON.parse(t); } catch { return {raw:t.slice(0,300)}; } };
+const mgr = (await j(await fetch(B+'/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pin:'1234'})}))).token;
+const H = {'content-type':'application/json', authorization:'Bearer '+mgr};
+const msg = await j(await fetch(B+'/api/crm/tickets/1/messages',{method:'POST',headers:H,body:JSON.stringify({body:'تم التواصل مع العميل وإرسال خصم تعويضي'})}));
+console.log('message', JSON.stringify(msg).slice(0,140));
+const t = await j(await fetch(B+'/api/crm/tickets/1',{headers:H}));
+console.log('ticket status', t.ticket?.status, 'messages', t.messages?.length);
+const patch = await j(await fetch(B+'/api/crm/tickets/1',{method:'PATCH',headers:H,body:JSON.stringify({status:'resolved'})}));
+console.log('resolved', patch.ticket?.status, patch.ticket?.resolved_at);

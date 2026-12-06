@@ -1,6 +1,6 @@
 # STATE — where the build is right now
 
-Last updated: 2026-12-07 01:21 EET
+Last updated: 2026-12-07 01:41 EET
 
 ## Live
 
@@ -374,6 +374,37 @@ which is why the book shows 12 orders while the POS has more paid orders than th
 
 Next: section 16 items 10-13 (feedback, complaints, tickets, communication history), then the
 campaign items.
+
+## Phase 10 — CRM (slice E, feedback, complaints, tickets, communication log; section 16 items 10-13)
+
+Done and verified 2026-12-07 01:41:
+- `db/schema-v11b.sql`: tickets gain `category` and `resolved_at`, reviews gain `reply` and
+  `replied_at`, plus indexes; the ticket status check now allows `in_progress` (a ticket a
+  staff member has picked up but not resolved) — the old check only had open/pending/resolved/closed.
+- Storefront: a paid order shows "قيّم تجربتك" on the tracking card — 1-5 stars and a comment,
+  one review per order, and the card shows the review and any reply afterwards
+  (`POST /api/public/reviews`, verified against a real paid order).
+- التقييمات tab: average rating, star distribution, unreplied count, every review with the
+  customer and order code, and a reply box; a reply is stored and logged as a notification
+  (`GET /api/crm/reviews`, `POST /api/crm/reviews/:id/reply`).
+- الشكاوى والتذاكر tab: tickets with a category, a priority, a status filter and counts; a
+  ticket opens a thread of messages between the restaurant and the customer, a staff reply
+  moves an open ticket to قيد المعالجة, and resolving stamps the time
+  (`GET/POST /api/crm/tickets`, `GET/PATCH /api/crm/tickets/:id`, `POST /api/crm/tickets/:id/messages`).
+- The customer profile carries سجل التواصل: every notification, ticket message and review
+  reply sent to that customer, newest first.
+
+Verified on the live site 2026-12-07 01:38-01:40: a real paid order was rated 4 stars from the
+storefront card and the card then showed the review; the manager replied from the التقييمات
+tab and both reviews showed the reply; a complaint ticket with a high priority was raised,
+two messages were added and it was resolved; the customer's profile listed the whole
+communication log (5 entries). All of those test rows — two orders, their journal entries and
+stock, the reviews, the tickets, messages, notifications and the test customers — were then
+deleted, so the tables are empty again and the trial balance stayed at 93,591.37 both sides.
+
+Known gap: a ticket can be assigned through the API (`assigned_to`) but there is no screen
+control for it yet, and notifications are recorded in the app only — no email or SMS leaves
+the building.
 
 ## Phase 9 — finance and accounting (slice A: the ledger)
 

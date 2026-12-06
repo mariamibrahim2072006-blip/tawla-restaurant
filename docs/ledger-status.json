@@ -1534,7 +1534,27 @@
   },
   "s16": {
     "status": "partial",
-    "note": "Customer book, profiles, segments, LTV, frequency, average spend, retention, inactive and VIP are live; feedback, complaints, tickets, communication history and campaigns remain",
+    "note": "Customer book, profiles, segments, metrics, feedback, complaints, tickets and communication history are live; the campaign items remain",
+    "phase": 10
+  },
+  "s16-10": {
+    "status": "done",
+    "note": "Customer feedback: a customer rates a paid order from the tracking card on the storefront (1-5 stars and a comment, one review per order), and the التقييمات tab shows the average, the star distribution, the unreplied count and every review with a reply box; a reply is stored on the review and logged on the customer record (POST /api/public/reviews, GET /api/crm/reviews, POST /api/crm/reviews/:id/reply).",
+    "phase": 10
+  },
+  "s16-11": {
+    "status": "done",
+    "note": "Complaints: a complaint is a ticket with a category (شكوى، استفسار، ملاحظة، أخرى) and a priority (منخفضة إلى عاجلة), raised from the العملاء screen against a customer, filtered by status and shown with its priority chip (POST /api/crm/tickets, GET /api/crm/tickets).",
+    "phase": 10
+  },
+  "s16-12": {
+    "status": "done",
+    "note": "Support tickets: every ticket has a status (مفتوحة، قيد المعالجة، تم الحل، مغلقة), a message thread between the restaurant and the customer, and a status change that stamps the resolution time; a staff reply moves an open ticket to قيد المعالجة (GET/PATCH /api/crm/tickets/:id, POST /api/crm/tickets/:id/messages).",
+    "phase": 10
+  },
+  "s16-13": {
+    "status": "done",
+    "note": "Customer communication history: the customer profile carries a سجل التواصل that gathers every notification, ticket message and review reply sent to that customer, newest first (part of GET /api/crm/customers/:id).",
     "phase": 10
   }
 }

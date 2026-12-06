@@ -1,0 +1,14 @@
+const B='https://tawla-restaurant.vercel.app';
+const j = async (r) => { const t = await r.text(); try { return JSON.parse(t); } catch { return {raw:t.slice(0,300)}; } };
+const mgr = (await j(await fetch(B+'/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pin:'1234'})}))).token;
+const H = {'content-type':'application/json', authorization:'Bearer '+mgr};
+const ord = await j(await fetch(B+'/api/public/orders',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({type:'takeaway',customer_name:'عميل تجربة السجل',customer_phone:'01077774444',items:[{item_id:1,qty:1}]})}));
+await j(await fetch(B+`/api/orders/${ord.order.id}/pay`,{method:'POST',headers:H,body:JSON.stringify({method:'cash'})}));
+const rev = await j(await fetch(B+'/api/public/reviews',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:ord.order.code,phone:'01077774444',rating:4,comment:'جيد جداً'})}));
+const list = await j(await fetch(B+'/api/crm/reviews',{headers:H}));
+const custId = list.reviews.find(r=>r.code===ord.order.code)?.customer_id;
+await j(await fetch(B+`/api/crm/reviews/${rev.review.id}/reply`,{method:'POST',headers:H,body:JSON.stringify({reply:'شكراً لك'})}));
+const tk = await j(await fetch(B+'/api/crm/tickets',{method:'POST',headers:H,body:JSON.stringify({subject:'استفسار عن الفاتورة',category:'inquiry',priority:'normal',customer_id:custId,body:'العميل يسأل عن تفاصيل الفاتورة'})}));
+await j(await fetch(B+`/api/crm/tickets/${tk.ticket.id}/messages`,{method:'POST',headers:H,body:JSON.stringify({body:'تم إرسال تفاصيل الفاتورة على واتساب'})}));
+const prof = await j(await fetch(B+`/api/crm/customers/${custId}`,{headers:H}));
+console.log('customerId', custId, 'comms', prof.communications?.length, JSON.stringify(prof.communications?.map(c=>c.kind)));

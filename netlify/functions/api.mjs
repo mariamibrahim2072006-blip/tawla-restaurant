@@ -747,6 +747,28 @@ export default async function handler(req) {
     return json({ order: { id: fresh.id, code: fresh.code, total: fresh.total, status: fresh.status } }, 201);
   }
 
+  // A customer rates a paid order from the tracking card. One review per order.
+  if (path === '/public/reviews' && method === 'POST') {
+    const code = String(body.code || '').trim().toUpperCase();
+    const phone = String(body.phone || '').trim();
+    const rating = Number(body.rating);
+    if (!(rating >= 1 && rating <= 5)) return json({ error: 'التقييم من 1 إلى 5' }, 400);
+    const [order] = await db()`select o.id, o.status,
+        (select id from branches order by id limit 1) as branch_id,
+        (select id from customers where phone = o.customer_phone and deleted_at is null limit 1) as customer_id
+      from orders o where o.code = ${code} and o.customer_phone = ${phone} limit 1`;
+    if (!order) return json({ error: 'لم نجد طلباً بهذا الرقم والهاتف' }, 404);
+    if (order.status !== 'paid') return json({ error: 'يمكن تقييم الطلب بعد إتمامه' }, 400);
+    const [existing] = await db()`select id from reviews where order_id = ${order.id} limit 1`;
+    if (existing) return json({ error: 'تم تقييم هذا الطلب بالفعل' }, 409);
+    const [row] = await db()`insert into reviews (branch_id, order_id, customer_id, rating, comment, published)
+      values (${order.branch_id}, ${order.id}, ${order.customer_id}, ${rating},
+              ${body.comment ? String(body.comment).slice(0, 500) : null}, true)
+      returning id, rating, comment, created_at`;
+    await audit(req, 'public.review', { entity: 'review', entityId: row.id, meta: { code } });
+    return json({ review: row }, 201);
+  }
+
   if (path.startsWith('/public/orders/') && method === 'GET') {
     const code = path.split('/').pop();
     const phone = new URL(req.url).searchParams.get('phone') || '';
@@ -756,8 +778,9 @@ export default async function handler(req) {
     const [delivery] = await db()`select d.status, d.estimated_at, d.delivered_at, dr.name as driver_name
       from deliveries d left join drivers dr on dr.id = d.driver_id
       where d.order_id = ${order.id} order by d.id desc limit 1`;
+    const [review] = await db()`select rating, comment, reply from reviews where order_id = ${order.id} order by id desc limit 1`;
     return json({ order: { code: order.code, status: order.status, total: order.total, created_at: order.created_at, items,
-      delivery: delivery || null } });
+      delivery: delivery || null, review: review || null } });
   }
 
   if (path === '/auth/login' && method === 'POST') {
@@ -2221,6 +2244,116 @@ async function myDriverId(auth) {
         return rows.map((r) => ({ ...r, segment: segmentOf(r), days_since: daysSince(r.last_order) }));
       };
 
+      if (path === '/crm/reviews' && method === 'GET') {
+        const rows = await db()`select r.id, r.rating, r.comment, r.reply, r.replied_at, r.created_at, r.published,
+            o.code, c.id as customer_id, c.name as customer_name, c.phone
+          from reviews r
+          left join orders o on o.id = r.order_id
+          left join customers c on c.id = r.customer_id
+          order by r.created_at desc limit 200`;
+        const average = rows.length ? Math.round((rows.reduce((a, r) => a + Number(r.rating), 0) / rows.length) * 100) / 100 : 0;
+        const distribution = [5, 4, 3, 2, 1].map((n) => ({ rating: n, count: rows.filter((r) => Number(r.rating) === n).length }));
+        const replied = rows.filter((r) => r.reply).length;
+        return json({ reviews: rows, count: rows.length, average, distribution, replied,
+          unreplied: rows.length - replied });
+      }
+
+      const reviewReply = path.match(/^\/crm\/reviews\/(\d+)\/reply$/);
+      if (reviewReply && method === 'POST') {
+        const id = Number(reviewReply[1]);
+        const reply = String(body.reply || '').trim();
+        if (reply.length < 2) return json({ error: 'الرد مطلوب' }, 400);
+        const [row] = await db()`update reviews set reply = ${reply.slice(0, 500)}, replied_at = now()
+          where id = ${id} returning id, reply, replied_at, customer_id`;
+        if (!row) return json({ error: 'التقييم غير موجود' }, 404);
+        if (row.customer_id) {
+          await db()`insert into notifications (customer_id, kind, title, body, channel)
+            values (${row.customer_id}, 'review_reply', 'رد على تقييمك', ${reply.slice(0, 300)}, 'in_app')`;
+        }
+        await audit(req, 'crm.review.reply', { actor: auth.id, entity: 'review', entityId: id });
+        return json({ review: row });
+      }
+
+      if (path === '/crm/tickets' && method === 'GET') {
+        const status = String(url.searchParams.get('status') || '').trim();
+        const rows = await db()`select t.id, t.subject, t.status, t.priority, t.category, t.created_at, t.updated_at, t.resolved_at,
+            c.id as customer_id, c.name as customer_name, c.phone,
+            (select count(*)::int from ticket_messages m where m.ticket_id = t.id) as messages,
+            (select max(m.created_at) from ticket_messages m where m.ticket_id = t.id) as last_message_at
+          from support_tickets t left join customers c on c.id = t.customer_id
+          order by (t.status in ('open', 'in_progress')) desc, t.created_at desc limit 200`;
+        const list = status && status !== 'all' ? rows.filter((r) => r.status === status) : rows;
+        const counts = {
+          open: rows.filter((r) => r.status === 'open').length,
+          in_progress: rows.filter((r) => r.status === 'in_progress').length,
+          resolved: rows.filter((r) => r.status === 'resolved').length,
+          closed: rows.filter((r) => r.status === 'closed').length,
+        };
+        return json({ tickets: list, count: list.length, counts });
+      }
+
+      if (path === '/crm/tickets' && method === 'POST') {
+        const subject = String(body.subject || '').trim();
+        if (subject.length < 3) return json({ error: 'موضوع التذكرة مطلوب' }, 400);
+        const category = ['complaint', 'inquiry', 'feedback', 'other'].includes(body.category) ? body.category : 'complaint';
+        const priority = ['low', 'normal', 'high', 'urgent'].includes(body.priority) ? body.priority : 'normal';
+        const [row] = await db()`insert into support_tickets (customer_id, order_id, subject, status, priority, category, assigned_to)
+          values (${body.customer_id ? Number(body.customer_id) : null}, ${body.order_id ? Number(body.order_id) : null},
+                  ${subject.slice(0, 160)}, 'open', ${priority}, ${category}, ${body.assigned_to ? Number(body.assigned_to) : null})
+          returning *`;
+        if (body.body) {
+          await db()`insert into ticket_messages (ticket_id, author_kind, author_id, body)
+            values (${row.id}, 'staff', ${auth.id}, ${String(body.body).slice(0, 1000)})`;
+        }
+        await audit(req, 'crm.ticket.create', { actor: auth.id, entity: 'support_ticket', entityId: row.id });
+        return json({ ticket: row }, 201);
+      }
+
+      const ticketMatch = path.match(/^\/crm\/tickets\/(\d+)$/);
+      if (ticketMatch && method === 'GET') {
+        const id = Number(ticketMatch[1]);
+        const [ticket] = await db()`select t.*, c.name as customer_name, c.phone, c.id as customer_id
+          from support_tickets t left join customers c on c.id = t.customer_id where t.id = ${id}`;
+        if (!ticket) return json({ error: 'التذكرة غير موجودة' }, 404);
+        const messages = await db()`select id, author_kind, author_id, body, created_at from ticket_messages
+          where ticket_id = ${id} order by created_at`;
+        return json({ ticket, messages });
+      }
+
+      if (ticketMatch && method === 'PATCH') {
+        const id = Number(ticketMatch[1]);
+        const status = ['open', 'in_progress', 'resolved', 'closed'].includes(body.status) ? body.status : null;
+        const priority = ['low', 'normal', 'high', 'urgent'].includes(body.priority) ? body.priority : null;
+        const [row] = await db()`update support_tickets set
+            status = coalesce(${status}, status),
+            priority = coalesce(${priority}, priority),
+            category = coalesce(${body.category || null}, category),
+            assigned_to = coalesce(${body.assigned_to ? Number(body.assigned_to) : null}, assigned_to),
+            resolved_at = case when ${status} in ('resolved', 'closed') then now() else resolved_at end,
+            updated_at = now()
+          where id = ${id} returning *`;
+        if (!row) return json({ error: 'التذكرة غير موجودة' }, 404);
+        await audit(req, 'crm.ticket.update', { actor: auth.id, entity: 'support_ticket', entityId: id, meta: { status } });
+        return json({ ticket: row });
+      }
+
+      const ticketMessage = path.match(/^\/crm\/tickets\/(\d+)\/messages$/);
+      if (ticketMessage && method === 'POST') {
+        const id = Number(ticketMessage[1]);
+        const text = String(body.body || '').trim();
+        if (text.length < 1) return json({ error: 'الرسالة فارغة' }, 400);
+        const [ticket] = await db()`select id, customer_id, status from support_tickets where id = ${id}`;
+        if (!ticket) return json({ error: 'التذكرة غير موجودة' }, 404);
+        const [row] = await db()`insert into ticket_messages (ticket_id, author_kind, author_id, body)
+          values (${id}, 'staff', ${auth.id}, ${text.slice(0, 1000)}) returning id, body, created_at`;
+        await db()`update support_tickets set updated_at = now(), status = case when status = 'open' then 'in_progress' else status end where id = ${id}`;
+        if (ticket.customer_id) {
+          await db()`insert into notifications (customer_id, kind, title, body, channel)
+            values (${ticket.customer_id}, 'ticket_reply', 'رد على تذكرتك', ${text.slice(0, 300)}, 'in_app')`;
+        }
+        return json({ message: row }, 201);
+      }
+
       if (path === '/crm/customers' && method === 'GET') {
         const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
         const segment = String(url.searchParams.get('segment') || '').trim();
@@ -2295,9 +2428,18 @@ async function myDriverId(auth) {
         const tickets = await db()`select id, subject, status, priority, created_at from support_tickets
           where customer_id = ${id} order by created_at desc limit 20`;
         const [loyalty] = await db()`select points, tier, joined_at from loyalty_accounts where customer_id = ${id}`;
+        const communications = await db()`select 'notification' as kind, n.created_at, n.title as title, n.body as body
+          from notifications n where n.customer_id = ${id}
+          union all
+          select 'ticket' as kind, m.created_at, 'رسالة تذكرة' as title, m.body as body
+          from ticket_messages m join support_tickets t on t.id = m.ticket_id where t.customer_id = ${id}
+          union all
+          select 'review_reply' as kind, r.replied_at as created_at, 'رد على تقييم' as title, r.reply as body
+          from reviews r where r.customer_id = ${id} and r.replied_at is not null
+          order by created_at desc limit 50`;
         const merged = { ...c, ...agg };
         return json({ customer: { ...merged, segment: segmentOf(merged), days_since: daysSince(agg.last_order) },
-          orders, reviews, tickets, loyalty: loyalty || null, rules: RULES });
+          orders, reviews, tickets, loyalty: loyalty || null, communications, rules: RULES });
       }
 
       if (customerMatch && method === 'PATCH') {

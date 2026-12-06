@@ -38,6 +38,10 @@ export default function Storefront() {
   const [trackPhone, setTrackPhone] = useState('');
   const [track, setTrack] = useState<any>(null);
   const [trackErr, setTrackErr] = useState<string | null>(null);
+  const [stars, setStars] = useState(5);
+  const [rateComment, setRateComment] = useState('');
+  const [rateMsg, setRateMsg] = useState<string | null>(null);
+  const [rateBusy, setRateBusy] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -110,6 +114,28 @@ export default function Storefront() {
       setTrack((body as any).order);
     } catch (e: any) {
       setTrackErr(e.message);
+    }
+  };
+
+  const sendReview = async () => {
+    if (!track) return;
+    setRateBusy(true);
+    setRateMsg(null);
+    try {
+      const r = await fetch(`${apiBase}/public/reviews`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code: track.code, phone: trackPhone.trim(), rating: stars, comment: rateComment }),
+      });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error((body as any).error || 'تعذر إرسال التقييم');
+      setTrack({ ...track, review: (body as any).review });
+      setRateMsg('شكراً لتقييمك');
+      setRateComment('');
+    } catch (e: any) {
+      setRateMsg(e.message);
+    } finally {
+      setRateBusy(false);
     }
   };
 
@@ -250,6 +276,30 @@ export default function Storefront() {
                   {track.delivery.delivered_at && (
                     <div className="mt-1 text-[12px] text-emerald-700 font-semibold">تم التسليم {new Date(track.delivery.delivered_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</div>
                   )}
+                </div>
+              )}
+              {track.status === 'paid' && !track.review && (
+                <div className="mt-3 rounded-lg bg-surface border border-ink-100 p-3">
+                  <div className="text-[12px] font-bold text-ink-600 mb-1">قيّم تجربتك</div>
+                  <div className="flex items-center gap-1 mb-2">
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <button key={n} type="button" onClick={() => setStars(n)} aria-label={`${n} نجوم`}
+                        className={`text-2xl leading-none ${n <= stars ? 'text-amber-500' : 'text-ink-200'}`}>★</button>
+                    ))}
+                  </div>
+                  <textarea value={rateComment} onChange={(e) => setRateComment(e.target.value)} rows={2}
+                    placeholder="اكتب ملاحظتك (اختياري)" className="field w-full text-[13px]" />
+                  <div className="mt-2 flex items-center gap-2">
+                    <button onClick={sendReview} disabled={rateBusy} className="btn-dark text-[12px]">{rateBusy ? 'جاري الإرسال…' : 'إرسال التقييم'}</button>
+                    {rateMsg && <span className="text-[12px] text-ink-500">{rateMsg}</span>}
+                  </div>
+                </div>
+              )}
+              {track.review && (
+                <div className="mt-3 rounded-lg bg-ink-50 border border-ink-100 p-3 text-[12px]">
+                  <div className="text-amber-500 font-bold">{'★'.repeat(Number(track.review.rating))}<span className="text-ink-200">{'★'.repeat(5 - Number(track.review.rating))}</span></div>
+                  {track.review.comment && <div className="text-ink-600 mt-1">{track.review.comment}</div>}
+                  {track.review.reply && <div className="text-ink-500 mt-1">رد المطعم: {track.review.reply}</div>}
                 </div>
               )}
             </div>
