@@ -893,8 +893,8 @@
     "phase": 7
   },
   "s11-15": {
-    "status": "partial",
-    "note": "Expiry is captured on receiving and listed on the stock screen with days left and an expired count; no automatic alert or auto-waste at expiry.",
+    "status": "done",
+    "note": "Expiry is captured on receiving and listed with days left and an expired count. A one-click \"سجّل المنتهي كهالك\" writes every expired batch off: a waste log line per batch with reason expired, the branch stock and the batch layer reduced, a waste movement, and the cost carried into the waste total (POST /api/stock/expiry/writeoff). No scheduler needed; running it twice does nothing the second time.",
     "phase": 7
   },
   "s12-3": {

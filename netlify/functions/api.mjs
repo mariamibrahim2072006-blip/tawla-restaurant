@@ -1375,6 +1375,30 @@ export default async function handler(req) {
       return json({ layers, totals });
     }
 
+    // Write off everything past its expiry date (s11-15).
+    if (path === '/stock/expiry/writeoff' && method === 'POST') {
+      const rows = await db()`select b.id, b.ingredient_id, coalesce(b.remaining, 0) as remaining, b.unit_cost
+        from inventory_batches b
+        where b.expires_on is not null and b.expires_on < (now() at time zone ${TZ})::date
+          and coalesce(b.remaining, 0) > 0`;
+      if (!rows.length) return json({ batches: 0, cost: 0 });
+      const userId = await userIdOf(auth);
+      const [main] = await db()`select id from branches order by id limit 1`;
+      let cost = 0;
+      for (const b of rows) {
+        const qty = Number(b.remaining);
+        const lineCost = Math.round(qty * Number(b.unit_cost) * 100) / 100;
+        cost += lineCost;
+        await db()`insert into waste_logs (branch_id, ingredient_id, qty, reason, cost, note, logged_by)
+          values (${Number(main.id)}, ${b.ingredient_id}, ${qty}, 'expired', ${lineCost}, ${'دفعة ' + b.id + ' منتهية الصلاحية'}, ${userId})`;
+        await branchMove(b.ingredient_id, -qty);
+        await db()`insert into stock_movements (ingredient_id, delta, reason) values (${b.ingredient_id}, ${-qty}, 'waste')`;
+        await db()`update inventory_batches set remaining = 0 where id = ${b.id}`;
+      }
+      await audit(req, 'stock.expiry.writeoff', { actor: auth.id, entity: 'inventory_batches', meta: { batches: rows.length, cost } });
+      return json({ batches: rows.length, cost: Math.round(cost * 100) / 100 });
+    }
+
     // What each branch holds (s11-10, branch isolation).
     if (path === '/stock/branches' && method === 'GET') {
       const branches = await db()`select b.id, b.name, b.code,

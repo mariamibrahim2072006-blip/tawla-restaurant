@@ -79,6 +79,20 @@ export default function Stock() {
       setBranches(res.branches);
     } catch {}
   };
+  const writeOffExpired = async () => {
+    try {
+      const res = await api<{ batches: number; cost: number }>('/stock/expiry/writeoff', { method: 'POST', body: {} });
+      push(res.batches ? `تم تسجيل ${res.batches} دفعة منتهية كهالك (${money(res.cost, currency)})` : 'لا توجد دفعات منتهية', 'ok');
+      await loadExpiry();
+      await loadValuation();
+      await loadBranchStock();
+      await loadMovements();
+      refresh();
+    } catch (e: any) {
+      push(e.message, 'err');
+    }
+  };
+
   const loadBranchStock = async () => {
     try {
       const res = await api<{ branches: BranchBalance[] }>('/stock/branches');
@@ -223,9 +237,16 @@ export default function Stock() {
         <Card className="overflow-hidden">
           <div className="px-4 py-3 border-b border-ink-100 bg-ink-50/50 flex items-center justify-between">
             <h3 className="font-extrabold text-[15px]">الصلاحية (٣٠ يوماً)</h3>
-            <span className={`text-[11px] font-bold ${expired ? 'text-rose-600' : 'text-ink-400'}`}>
-              {expired ? `${expired} دفعة منتهية` : `${batches.length} دفعة قريبة`}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className={`text-[11px] font-bold ${expired ? 'text-rose-600' : 'text-ink-400'}`}>
+                {expired ? `${expired} دفعة منتهية` : `${batches.length} دفعة قريبة`}
+              </span>
+              {expired > 0 && (
+                <button className="btn-primary !py-1 !px-2.5 text-[11px]" onClick={writeOffExpired}>
+                  سجّل المنتهي كهالك
+                </button>
+              )}
+            </div>
           </div>
           <div className="divide-y divide-ink-50">
             {batches.slice(0, 6).map((b) => (

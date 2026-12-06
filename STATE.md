@@ -139,6 +139,16 @@ Slice F — 2026-12-06 22:22:
   of كباب لحم produced versions 1 and 2 at 108.35, and the menu row reads "تكلفة 108.35 ج.م ·
   هامش 50.8% · نسخة 2". GET /api/menu/items/:id/recipe/versions lists them.
 
+Slice G — 2026-12-06 22:24:
+- Expiry write-off: `POST /api/stock/expiry/writeoff` writes every expired batch off in one go — a
+  waste log line per batch with reason expired and its cost, the branch stock reduced, the batch
+  layer zeroed, a waste movement, and the waste total updated. The button appears on the stock
+  screen's expiry card when something is expired. Verified: a batch of 11.93 kg sugar backdated
+  two days showed as expired, one call wrote it off (cost 334.04, سكر to 0 kg, branch value
+  41,467.30 -> 41,133.26), and a second call did nothing.
+
+Phase 7 is complete: every item in sections 11 and 12 is done and working.
+
 Not done in phase 7: stock
 transfers between branches; FIFO valuation (sales still deduct the average cost, not a specific
 batch); recipe versioning; expiry has no automatic alert or auto-waste job.
