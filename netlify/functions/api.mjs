@@ -25,10 +25,24 @@ const ROLE_PERMISSIONS = {
     'orders.read', 'orders.write', 'orders.cancel', 'menu.read', 'menu.write',
     'tables.read', 'tables.write', 'stock.read', 'stock.write', 'stock.movements',
     'reports.read', 'staff.read', 'staff.write', 'settings.read', 'settings.write',
+    'finance.read', 'finance.write',
   ],
   cashier: [
     'orders.read', 'orders.write', 'orders.cancel', 'menu.read',
     'tables.read', 'tables.write', 'stock.read', 'settings.read',
+  ],
+  waiter: [
+    'orders.read', 'orders.write', 'menu.read', 'tables.read', 'tables.write',
+    'stock.read', 'settings.read',
+  ],
+  kitchen: [
+    'orders.read', 'menu.read', 'stock.read', 'settings.read',
+  ],
+  accountant: [
+    'orders.read', 'reports.read', 'finance.read', 'settings.read',
+  ],
+  driver: [
+    'orders.read', 'settings.read',
   ],
 };
 

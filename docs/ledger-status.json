@@ -615,7 +615,7 @@
   },
   "s24-3": {
     "status": "partial",
-    "note": "role-based gate on every API route for manager vs cashier; the 7 seeded roles are not all mapped yet"
+    "note": "all seven seeded roles now have permission sets (owner/manager, cashier, waiter, kitchen, accountant, driver); screens for waiter/kitchen/driver arrive in Phases 5-6"
   },
   "s24-4": {
     "status": "partial",
@@ -642,7 +642,7 @@
   },
   "s24-15": {
     "status": "partial",
-    "note": "failed logins recorded in audit_logs and login_attempts; per-staff lockout still to come"
+    "note": "IP throttle after 10 failures in 10 minutes, plus audit rows; per-account lockout needs password login, which PIN-only auth cannot attribute, so it lands with password sign-in"
   },
   "s24-14": {
     "status": "partial",
@@ -655,5 +655,9 @@
   "s33.1-11": {
     "status": "partial",
     "note": "IP throttle after 10 failures in 10 minutes"
+  },
+  "sec1-11": {
+    "status": "partial",
+    "note": "IP throttle only; account lockout lands with password login"
   }
 }

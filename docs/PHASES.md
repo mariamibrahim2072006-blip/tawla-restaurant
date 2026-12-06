@@ -213,7 +213,7 @@ Section status: ⬜ not started — Phase 2
 
 - [ ] `s24-1` JWT authentication with secure refresh handling. — 🟡 partially working — signed HMAC bearer token with expiry; no refresh rotation
 - [x] `s24-2` Secure password hashing. — ✅ done and working — scrypt hashes with per-PIN salt; plain-text PINs migrated in place, none left
-- [ ] `s24-3` Role-Based Access Control. — 🟡 partially working — role-based gate on every API route for manager vs cashier; the 7 seeded roles are not all mapped yet
+- [ ] `s24-3` Role-Based Access Control. — 🟡 partially working — all seven seeded roles now have permission sets (owner/manager, cashier, waiter, kitchen, accountant, driver); screens for waiter/kitchen/driver arrive in Phases 5-6
 - [ ] `s24-4` Fine-grained permissions. — 🟡 partially working — permission keys per route (orders/menu/stock/tables/reports/staff/settings); fine-grained per-record scoping comes with Phase 4-5
 - [x] `s24-5` Protected API endpoints. — ✅ done and working — token required on every route except /api/health and /api/auth/login
 - [x] `s24-6` Protected frontend routes. — ✅ done and working — navigation and page rendering filtered by the permissions the API returns
@@ -225,7 +225,7 @@ Section status: ⬜ not started — Phase 2
 - [ ] `s24-12` Rate limiting. — ⬜ not started
 - [ ] `s24-13` Secure file uploads. — ⬜ not started
 - [ ] `s24-14` Audit trails. — 🟡 partially working — audit_logs written for logins, failed logins and every authorization denial; data-change auditing in Phase 6
-- [ ] `s24-15` Login attempt monitoring. — 🟡 partially working — failed logins recorded in audit_logs and login_attempts; per-staff lockout still to come
+- [ ] `s24-15` Login attempt monitoring. — 🟡 partially working — IP throttle after 10 failures in 10 minutes, plus audit rows; per-account lockout needs password login, which PIN-only auth cannot attribute, so it lands with password sign-in
 - [ ] `s24-16` Session management. — 🟡 partially working — signed token with 30-day expiry; sessions table exists, logout-everywhere and rotation in Phase 2
 - [x] `s24-17` Secure environment variables. — ✅ done and working — secrets in Vercel env vars, never in the repo
 - [ ] `s24-18` Data isolation between branches. — 🟡 partially working — branch_id on the data model; single branch in use, so isolation is not yet exercised
@@ -245,7 +245,7 @@ Section status: 🟡 partially working — PIN login with a signed token and ser
 - [ ] `sec1-8` Email verification. — 🟡 partially working
 - [ ] `sec1-9` Login session management. — 🟡 partially working
 - [ ] `sec1-10` Secure refresh token rotation. — 🟡 partially working
-- [ ] `sec1-11` Automatic session expiration. — 🟡 partially working
+- [ ] `sec1-11` Automatic session expiration. — 🟡 partially working — IP throttle only; account lockout lands with password login
 - [ ] `sec1-12` Logout from all devices. — 🟡 partially working
 - [ ] `sec1-13` Account lockout after repeated failed login attempts. — 🟡 partially working
 - [ ] `sec1-14` Suspicious login detection. — 🟡 partially working
