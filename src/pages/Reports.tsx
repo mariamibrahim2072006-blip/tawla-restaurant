@@ -4,6 +4,7 @@ import { useStore } from '../store';
 import { api } from '../lib/api';
 import { money, EGP, todayISO, AR_DAYS } from '../lib/format';
 import Icon from '../components/Icon';
+import ReportsAnalytics from './ReportsAnalytics';
 
 type Summary = {
   totals: { orders: number; revenue: string; discounts: string; service: string; tax: string; avg_ticket: string; cash: string; card: string; wallet: string };
@@ -25,6 +26,7 @@ const fmtDay = (iso: string) => {
 export default function Reports() {
   const { currency } = useStore();
   const { push } = useToast();
+  const [view, setView] = useState<'day' | 'analytics'>('day');
   const [date, setDate] = useState(todayISO());
   const [s, setS] = useState<Summary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -47,9 +49,22 @@ export default function Reports() {
   const maxDay = Math.max(1, ...(s?.days || []).map((d) => Number(d.revenue)));
   const payTotal = Number(totals?.cash || 0) + Number(totals?.card || 0) + Number(totals?.wallet || 0);
 
+  if (view === 'analytics') {
+    return (
+      <div className="space-y-4">
+        <div className="flex gap-1 rounded-2xl bg-ink-50 p-1 w-fit">
+          <button onClick={() => setView('day')} className="px-3 py-2 rounded-xl text-[12px] font-bold text-ink-400 hover:text-ink-700">يوم محدد</button>
+          <button onClick={() => setView('analytics')} className="px-3 py-2 rounded-xl text-[12px] font-bold bg-surface text-ink-900 shadow-card">تحليلات الفترة</button>
+        </div>
+        <ReportsAnalytics />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-2">
+        <button onClick={() => setView('analytics')} className="btn-ghost text-xs">تحليلات الفترة</button>
         <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="field w-auto num" />
         <button onClick={() => setDate(todayISO())} className="btn-ghost">اليوم</button>
         <div className="flex-1" />

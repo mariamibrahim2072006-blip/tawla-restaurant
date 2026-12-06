@@ -1,6 +1,6 @@
 # STATE — where the build is right now
 
-Last updated: 2026-12-07 00:06 EET
+Last updated: 2026-12-07 00:12 EET
 
 ## Live
 
@@ -298,6 +298,31 @@ Verified end to end in the browser: a closing for 6/12 computed expected 2,933.6
 5,413.64 cash in minus 2,480 cash out, saved as closed; a refund of 10 on ORD-1105 posted
 a reversing entry and showed as 551.79 net in payments. Both test rows were deleted
 afterwards so her data stays clean — the endpoints are what is being verified, not the rows.
+
+### Slice C — reporting and analytics, section 19 (verified 2026-12-07 00:12)
+
+- `GET /api/reports/analytics?from=&to=` returns the whole period in one call: totals with
+  net sales, cost of goods from the journal, gross profit and food cost percentage; the
+  cancellation rate; day/week/month/year buckets; sales by branch and by category; per item
+  quantity, revenue, recipe cost, profit and margin; worst sellers; best margins; items that
+  sold nothing; average completion and preparation minutes; table turnover; sales, attendance
+  and shifts per employee; reservation and delivery counts.
+- Product cost comes from the recipe at today's ingredient prices, because `menu_items.cost`
+  is zero on every seeded item — the recipe is the truth here.
+- Food cost is measured against net sales (subtotal minus discounts), not against a total
+  that carries VAT, which is why it reads 35.14% rather than 27.5%.
+- `GET /api/reports/export?type=daily|products|payments|staff|expenses` returns CSV with a
+  BOM so Excel opens Arabic correctly.
+- Reports screen gained a period analytics view with 7/30/90 day presets, the trend chart,
+  the split tables, profitability, operations, staff and the export buttons.
+
+Live numbers checked: revenue 30,414.68 over 99 paid orders, net sales 23,821.00, cost of
+food 8,369.58 (35.14%), gross profit 22,045.10, average ticket 307.22, cancellation 3 of 102
+(2.94%), average completion 30.1 minutes, table turnover 0.75 orders per table per day.
+
+Known gaps: delivery performance and reservation conversion report real zeros because those
+modules are not built yet; preparation time is measured on only 2 orders because the kitchen
+board started stamping its times recently; Excel, PDF and print exports are not built.
 
 Known gaps in this slice:
 - Opening inventory was never posted, so account 1200 shows a credit balance of 429.58

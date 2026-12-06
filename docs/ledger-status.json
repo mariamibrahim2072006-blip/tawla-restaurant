@@ -1291,5 +1291,120 @@
     "status": "done",
     "note": "Payment method distribution on the sales report: cash, card and wallet split of the period, on the reports screen and in the finance payments tab (GET /api/reports/summary, GET /api/finance/payments).",
     "phase": 9
+  },
+  "s19-2": {
+    "status": "done",
+    "note": "Weekly sales: revenue and order count bucketed by week for the chosen range (trend.weeks in GET /api/reports/analytics), on the analytics screen.",
+    "phase": 9
+  },
+  "s19-3": {
+    "status": "done",
+    "note": "Monthly sales: the same figures bucketed by month (trend.months).",
+    "phase": 9
+  },
+  "s19-4": {
+    "status": "done",
+    "note": "Yearly sales: the same figures bucketed by year (trend.years).",
+    "phase": 9
+  },
+  "s19-5": {
+    "status": "done",
+    "note": "Sales by branch: orders and revenue per branch for the range (by_branch), on the analytics screen.",
+    "phase": 9
+  },
+  "s19-6": {
+    "status": "done",
+    "note": "Sales by category: quantity and revenue per menu category, joined through order items to the menu (by_category).",
+    "phase": 9
+  },
+  "s19-7": {
+    "status": "done",
+    "note": "Sales by product: quantity, revenue, cost, profit and margin per item sold in the range (products).",
+    "phase": 9
+  },
+  "s19-10": {
+    "status": "done",
+    "note": "Order completion time: average minutes from order creation to payment for paid orders in the range (operations.avg_completion_minutes).",
+    "phase": 9
+  },
+  "s19-11": {
+    "status": "done",
+    "note": "Average preparation time: average minutes between the preparing and ready moves in the order status history, with the number of orders it was measured on shown next to it so a thin sample is not read as a fact (operations.avg_prep_minutes, prep_measured).",
+    "phase": 9
+  },
+  "s19-12": {
+    "status": "done",
+    "note": "Cancellation rate: cancelled orders over paid plus cancelled orders in the range, as a percentage (cancellation).",
+    "phase": 9
+  },
+  "s19-14": {
+    "status": "done",
+    "note": "Table turnover: paid dine-in orders per table per active day, with the orders, revenue and average seated minutes for every table (tables).",
+    "phase": 9
+  },
+  "s19-17": {
+    "status": "done",
+    "note": "Worst sellers: the items with the fewest units sold in the range, next to their revenue and margin (worst), plus every active item that sold nothing at all (unsold).",
+    "phase": 9
+  },
+  "s19-18": {
+    "status": "done",
+    "note": "Most profitable products: items ranked by profit, revenue minus recipe cost (best_margin).",
+    "phase": 9
+  },
+  "s19-19": {
+    "status": "done",
+    "note": "Food cost percentage: cost of goods sold from the journal against net sales (subtotal minus discounts, so VAT is not counted as sales) — 35.14% on the current data (totals.food_cost_pct).",
+    "phase": 9
+  },
+  "s19-20": {
+    "status": "done",
+    "note": "Product profitability: per item revenue, recipe cost, profit and margin percentage (products).",
+    "phase": 9
+  },
+  "s19-21": {
+    "status": "done",
+    "note": "Attendance report for the range: days present, days absent, late minutes and hours worked per employee (attendance).",
+    "phase": 9
+  },
+  "s19-22": {
+    "status": "done",
+    "note": "Productivity in the report: orders handled and revenue per employee for the range, alongside attendance, so hours and output sit on one screen (staff, attendance).",
+    "phase": 9
+  },
+  "s19-23": {
+    "status": "done",
+    "note": "Sales per employee: orders, revenue and average ticket per staff member for the range (staff).",
+    "phase": 9
+  },
+  "s19-24": {
+    "status": "done",
+    "note": "Shift performance: assignments and completed shifts per shift definition in the range (shifts).",
+    "phase": 9
+  },
+  "s19-27": {
+    "status": "done",
+    "note": "Cash flow report: money in and out of the cash and bank accounts by day and source (GET /api/finance/cash-flow).",
+    "phase": 9
+  },
+  "s19-28": {
+    "status": "done",
+    "note": "Inventory valuation: current stock value at cost, shown on the sales report and used as the basis of the opening-balance entry (stock.value in GET /api/reports/summary).",
+    "phase": 9
+  },
+  "s19-31": {
+    "status": "done",
+    "note": "Custom date ranges: from and to date pickers on the analytics screen with 7, 30 and 90 day presets, driving every figure on it (from/to on GET /api/reports/analytics).",
+    "phase": 9
+  },
+  "s19-34": {
+    "status": "done",
+    "note": "CSV export of the period: daily sales, products, payments, staff and expenses, downloaded from the analytics screen with the right Arabic headers and a BOM so Excel opens them correctly (GET /api/reports/export?type=).",
+    "phase": 9
+  },
+  "s19": {
+    "status": "partial",
+    "note": "Sales in every time bucket and split, profitability, food cost, operations times, table turnover, staff and shift performance, P&L, expenses, cash flow and CSV export work; delivery performance and reservation conversion wait on those modules; Excel, PDF and print are not built",
+    "phase": 9
   }
 }

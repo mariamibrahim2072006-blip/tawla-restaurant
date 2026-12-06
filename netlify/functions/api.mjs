@@ -56,7 +56,7 @@ function permissionsOf(role) {
 /** Which permission a route needs. Unknown routes fall back to a safe default. */
 function permissionFor(path, method) {
   if (path === '/bootstrap') return 'orders.read';
-  if (path === '/reports/summary') return 'reports.read';
+  if (path.startsWith('/reports')) return 'reports.read';
   if (path === '/staff' || path.startsWith('/staff/')) {
     return method === 'GET' ? 'staff.read' : 'staff.write';
   }
@@ -1877,6 +1877,255 @@ export default async function handler(req) {
       const [openCount] = await db()`select count(*)::int as n from orders where status in ('open','preparing','ready','served')`;
       const [stockValue] = await db()`select coalesce(sum(qty * cost_per_unit), 0) as value, count(*) filter (where qty <= low_threshold)::int as low from ingredients`;
       return json({ totals, top, hourly, byType, days, open_orders: openCount.n, stock: stockValue, date: day });
+    }
+
+    // ---------- Analytics and exports (section 19) ----------
+    if (path === '/reports/analytics' && method === 'GET') {
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('from') || '') ? url.searchParams.get('from') : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('to') || '') ? url.searchParams.get('to') : null;
+      const [range] = await db()`select coalesce(${from}::date, (now() at time zone ${TZ})::date - 29) as d1,
+          coalesce(${to}::date, (now() at time zone ${TZ})::date) as d2`;
+      const d1 = range.d1;
+      const d2 = range.d2;
+
+      const [totals] = await db()`select count(*)::int as orders,
+          coalesce(sum(o.total), 0) as revenue,
+          coalesce(avg(o.total), 0) as avg_ticket,
+          coalesce(sum(o.discount), 0) as discounts,
+          coalesce(sum(o.service), 0) as service,
+          coalesce(sum(o.tax), 0) as tax,
+          coalesce(sum(case when o.payment_method = 'cash' then o.total else 0 end), 0) as cash,
+          coalesce(sum(case when o.payment_method = 'card' then o.total else 0 end), 0) as card,
+          coalesce(sum(case when o.payment_method = 'wallet' then o.total else 0 end), 0) as wallet,
+          count(*) filter (where o.type = 'dine_in')::int as dine_in,
+          count(*) filter (where o.type = 'takeaway')::int as takeaway,
+          count(*) filter (where o.type = 'delivery')::int as delivery,
+          coalesce(sum(o.subtotal - o.discount), 0) as net_sales
+        from orders o where o.status = 'paid' and o.deleted_at is null
+          and (o.paid_at at time zone ${TZ})::date between ${d1}::date and ${d2}::date`;
+
+      const [cogsRow] = await db()`select coalesce(sum(jl.debit) - coalesce(sum(jl.credit), 0), 0) as cogs
+        from journal_lines jl join journal_entries je on je.id = jl.entry_id
+        where jl.account_code = '5000' and je.entry_date between ${d1}::date and ${d2}::date`;
+
+      const [cancelRow] = await db()`select
+          count(*) filter (where o.status = 'cancelled')::int as cancelled,
+          count(*) filter (where o.status in ('paid', 'cancelled'))::int as attempted
+        from orders o where o.deleted_at is null
+          and (o.created_at at time zone ${TZ})::date between ${d1}::date and ${d2}::date`;
+
+      const days = await db()`select (o.paid_at at time zone ${TZ})::date as day, count(*)::int as orders,
+          coalesce(sum(o.total), 0) as revenue
+        from orders o where o.status = 'paid' and o.deleted_at is null
+          and (o.paid_at at time zone ${TZ})::date between ${d1}::date and ${d2}::date
+        group by 1 order by 1`;
+      const weeks = await db()`select to_char(date_trunc('week', (o.paid_at at time zone ${TZ})::date), 'YYYY-MM-DD') as bucket,
+          count(*)::int as orders, coalesce(sum(o.total), 0) as revenue
+        from orders o where o.status = 'paid' and o.deleted_at is null
+          and (o.paid_at at time zone ${TZ})::date between ${d1}::date and ${d2}::date
+        group by 1 order by 1`;
+      const months = await db()`select to_char(date_trunc('month', (o.paid_at at time zone ${TZ})::date), 'YYYY-MM') as bucket,
+          count(*)::int as orders, coalesce(sum(o.total), 0) as revenue
+        from orders o where o.status = 'paid' and o.deleted_at is null
+          and (o.paid_at at time zone ${TZ})::date between ${d1}::date and ${d2}::date
+        group by 1 order by 1`;
+      const years = await db()`select to_char(date_trunc('year', (o.paid_at at time zone ${TZ})::date), 'YYYY') as bucket,
+          count(*)::int as orders, coalesce(sum(o.total), 0) as revenue
+        from orders o where o.status = 'paid' and o.deleted_at is null
+          and (o.paid_at at time zone ${TZ})::date between ${d1}::date and ${d2}::date
+        group by 1 order by 1`;
+
+      const byBranch = await db()`select coalesce(b.name, 'الفرع الرئيسي') as name, count(*)::int as orders,
+          coalesce(sum(o.total), 0) as revenue
+        from orders o left join branches b on b.id = o.branch_id
+        where o.status = 'paid' and o.deleted_at is null
+          and (o.paid_at at time zone ${TZ})::date between ${d1}::date and ${d2}::date
+        group by 1 order by revenue desc`;
+      const byCategory = await db()`select coalesce(c.name, 'غير مصنّف') as name, sum(oi.qty)::int as qty,
+          coalesce(sum(oi.qty * oi.price), 0) as revenue
+        from order_items oi join orders o on o.id = oi.order_id
+        left join menu_items mi on mi.id = oi.item_id left join categories c on c.id = mi.category_id
+        where o.status = 'paid' and o.deleted_at is null
+          and (o.paid_at at time zone ${TZ})::date between ${d1}::date and ${d2}::date
+        group by 1 order by revenue desc`;
+
+      // Cost per menu item: the stored cost, else the recipe at today's ingredient prices.
+      // The recipe is the truth for cost; the stored menu cost is only a fallback, and it
+      // is zero on every seeded item.
+      const products = await db()`with cost as (
+          select mi.id, coalesce(nullif((select sum(r.qty * i.cost_per_unit) from recipes r
+            join ingredients i on i.id = r.ingredient_id where r.item_id = mi.id), 0), mi.cost, 0) as unit_cost
+          from menu_items mi)
+        select oi.name, oi.item_id, sum(oi.qty)::int as qty, coalesce(sum(oi.qty * oi.price), 0) as revenue,
+          coalesce(sum(oi.qty * coalesce(cost.unit_cost, 0)), 0) as cost,
+          bool_or(mi.active) as active
+        from order_items oi join orders o on o.id = oi.order_id
+        left join cost on cost.id = oi.item_id left join menu_items mi on mi.id = oi.item_id
+        where o.status = 'paid' and o.deleted_at is null
+          and (o.paid_at at time zone ${TZ})::date between ${d1}::date and ${d2}::date
+        group by oi.name, oi.item_id order by revenue desc`;
+      const productRows = products.map((p) => {
+        const revenue = Number(p.revenue);
+        const cost = Number(p.cost);
+        const profit = Math.round((revenue - cost) * 100) / 100;
+        return { ...p, revenue, cost: Math.round(cost * 100) / 100, profit,
+          margin: revenue ? Math.round((profit / revenue) * 10000) / 100 : 0 };
+      });
+      const unsold = await db()`select mi.id, mi.name from menu_items mi
+        where mi.deleted_at is null and mi.active
+          and not exists (select 1 from order_items oi join orders o on o.id = oi.order_id
+            where oi.item_id = mi.id and o.status = 'paid'
+              and (o.paid_at at time zone ${TZ})::date between ${d1}::date and ${d2}::date)
+        order by mi.name limit 20`;
+
+      // Preparation and completion time. Kitchen timestamps are sparse, so fall back to
+      // the status history the kitchen board writes on every move.
+      const [ops] = await db()`select
+          coalesce(avg(extract(epoch from (o.paid_at - o.created_at)) / 60), 0) as avg_completion_minutes,
+          count(*) filter (where o.paid_at is not null)::int as paid_count
+        from orders o where o.status = 'paid' and o.deleted_at is null
+          and (o.paid_at at time zone ${TZ})::date between ${d1}::date and ${d2}::date`;
+      const [prep] = await db()`with s as (
+          select o.id, min(h.created_at) filter (where h.to_status = 'preparing') as started,
+                 min(h.created_at) filter (where h.to_status = 'ready') as ready
+          from orders o join order_status_history h on h.order_id = o.id
+          where o.deleted_at is null and (o.created_at at time zone ${TZ})::date between ${d1}::date and ${d2}::date
+          group by o.id)
+        select coalesce(avg(extract(epoch from (ready - started)) / 60) filter (where ready is not null and started is not null), 0) as avg_prep_minutes,
+          count(*) filter (where ready is not null and started is not null)::int as measured
+        from s`;
+
+      const tables = await db()`select t.label, count(o.id)::int as orders, coalesce(sum(o.total), 0) as revenue,
+          coalesce(avg(extract(epoch from (o.paid_at - o.created_at)) / 60), 0) as avg_minutes
+        from orders o join dining_tables t on t.id = o.table_id
+        where o.status = 'paid' and o.deleted_at is null and o.type = 'dine_in'
+          and (o.paid_at at time zone ${TZ})::date between ${d1}::date and ${d2}::date
+        group by t.label order by orders desc`;
+      const [tableDays] = await db()`select count(distinct (o.paid_at at time zone ${TZ})::date)::int as days
+        from orders o where o.status = 'paid' and o.deleted_at is null and o.type = 'dine_in'
+          and (o.paid_at at time zone ${TZ})::date between ${d1}::date and ${d2}::date`;
+
+      const staff = await db()`select coalesce(s.name, 'بدون موظف') as name, count(*)::int as orders,
+          coalesce(sum(o.total), 0) as revenue, coalesce(avg(o.total), 0) as avg_ticket
+        from orders o left join staff s on s.id = o.staff_id
+        where o.status = 'paid' and o.deleted_at is null
+          and (o.paid_at at time zone ${TZ})::date between ${d1}::date and ${d2}::date
+        group by 1 order by revenue desc`;
+      const attendance = await db()`select coalesce(e.full_name, u.name, 'موظف') as name,
+          count(*) filter (where a.day_status in ('present', 'late'))::int as days_present,
+          count(*) filter (where a.day_status = 'absent')::int as days_absent,
+          coalesce(sum(a.minutes_late), 0)::int as late_minutes,
+          coalesce(sum(case when a.check_out is null then 0
+            else extract(epoch from (a.check_out - a.check_in)) / 3600.0 - coalesce(a.break_minutes, 0) / 60.0 end), 0) as hours
+        from attendance a join employees e on e.id = a.employee_id
+        left join users u on u.id = e.user_id
+        where a.work_date between ${d1}::date and ${d2}::date
+        group by 1 order by hours desc`;
+      const shifts = await db()`select coalesce(s.name, 'وردية') as shift_name, count(*)::int as assignments,
+          count(*) filter (where es.status = 'done')::int as completed
+        from employee_shifts es left join shifts s on s.id = es.shift_id
+        where es.work_date between ${d1}::date and ${d2}::date
+        group by 1 order by assignments desc`;
+      const [reservations] = await db()`select count(*)::int as total,
+          count(*) filter (where status in ('seated', 'completed'))::int as seated,
+          count(*) filter (where status = 'cancelled')::int as cancelled
+        from reservations where (reserved_at at time zone ${TZ})::date between ${d1}::date and ${d2}::date`;
+      const [deliveries] = await db()`select count(*)::int as total,
+          count(*) filter (where delivered_at is not null)::int as delivered,
+          coalesce(avg(extract(epoch from (delivered_at - coalesce(picked_up_at, assigned_at, created_at))) / 60)
+            filter (where delivered_at is not null), 0) as avg_minutes
+        from deliveries where (created_at at time zone ${TZ})::date between ${d1}::date and ${d2}::date`;
+
+      const revenue = Math.round(Number(totals.revenue) * 100) / 100;
+      const cogs = Math.round(Number(cogsRow.cogs) * 100) / 100;
+      const cancelRate = Number(cancelRow.attempted)
+        ? Math.round((Number(cancelRow.cancelled) / Number(cancelRow.attempted)) * 10000) / 100 : 0;
+      return json({
+        from: d1, to: d2,
+        totals: { ...totals, revenue, cogs,
+          gross_profit: Math.round((revenue - cogs) * 100) / 100,
+          // Food cost is measured against net sales, not against a total that carries VAT.
+          food_cost_pct: Number(totals.net_sales) ? Math.round((cogs / Number(totals.net_sales)) * 10000) / 100 : 0,
+          avg_ticket: Math.round(Number(totals.avg_ticket) * 100) / 100 },
+        cancellation: { ...cancelRow, rate: cancelRate },
+        trend: { days, weeks, months, years },
+        by_branch: byBranch, by_category: byCategory,
+        products: productRows.slice(0, 15),
+        worst: [...productRows].filter((p) => p.qty > 0).sort((a, b) => a.qty - b.qty).slice(0, 10),
+        best_margin: [...productRows].sort((a, b) => b.profit - a.profit).slice(0, 10),
+        unsold,
+        operations: { avg_completion_minutes: Math.round(Number(ops.avg_completion_minutes) * 10) / 10,
+          avg_prep_minutes: Math.round(Number(prep.avg_prep_minutes) * 10) / 10, prep_measured: Number(prep.measured) },
+        tables: { rows: tables, days: Number(tableDays.days),
+          turnover: tableDays.days && tables.length
+            ? Math.round((tables.reduce((s, t) => s + Number(t.orders), 0) / (tableDays.days * tables.length)) * 100) / 100 : 0 },
+        staff, attendance, shifts,
+        reservations: { ...reservations,
+          conversion: Number(reservations.total)
+            ? Math.round((Number(reservations.seated) / Number(reservations.total)) * 10000) / 100 : 0 },
+        deliveries: { ...deliveries, avg_minutes: Math.round(Number(deliveries.avg_minutes) * 10) / 10 },
+      });
+    }
+
+    if (path === '/reports/export' && method === 'GET') {
+      const kind = url.searchParams.get('type') || 'daily';
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('from') || '') ? url.searchParams.get('from') : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('to') || '') ? url.searchParams.get('to') : null;
+      const [range] = await db()`select coalesce(${from}::date, (now() at time zone ${TZ})::date - 29) as d1,
+          coalesce(${to}::date, (now() at time zone ${TZ})::date) as d2`;
+      let head = [];
+      let rows = [];
+      if (kind === 'daily') {
+        head = ['day', 'orders', 'revenue'];
+        rows = await db()`select (paid_at at time zone ${TZ})::date::text as day, count(*)::text as orders,
+            round(sum(total), 2)::text as revenue
+          from orders where status = 'paid' and deleted_at is null
+            and (paid_at at time zone ${TZ})::date between ${range.d1}::date and ${range.d2}::date
+          group by 1 order by 1`;
+      } else if (kind === 'products') {
+        head = ['item', 'qty', 'revenue'];
+        rows = await db()`select oi.name as item, sum(oi.qty)::text as qty, round(sum(oi.qty * oi.price), 2)::text as revenue
+          from order_items oi join orders o on o.id = oi.order_id
+          where o.status = 'paid' and o.deleted_at is null
+            and (o.paid_at at time zone ${TZ})::date between ${range.d1}::date and ${range.d2}::date
+          group by 1 order by 3 desc`;
+      } else if (kind === 'payments') {
+        head = ['created_at', 'order_code', 'method', 'amount', 'status'];
+        rows = await db()`select to_char(p.created_at at time zone ${TZ}, 'YYYY-MM-DD HH24:MI') as created_at,
+            coalesce(o.code, p.order_id::text) as order_code, p.method, p.amount::text as amount, p.status
+          from payments p left join orders o on o.id = p.order_id
+          where (p.created_at at time zone ${TZ})::date between ${range.d1}::date and ${range.d2}::date
+          order by p.created_at`;
+      } else if (kind === 'staff') {
+        head = ['name', 'orders', 'revenue'];
+        rows = await db()`select coalesce(s.name, 'بدون موظف') as name, count(*)::text as orders,
+            round(sum(o.total), 2)::text as revenue
+          from orders o left join staff s on s.id = o.staff_id
+          where o.status = 'paid' and o.deleted_at is null
+            and (o.paid_at at time zone ${TZ})::date between ${range.d1}::date and ${range.d2}::date
+          group by 1 order by 3 desc`;
+      } else if (kind === 'expenses') {
+        head = ['date', 'category', 'amount', 'note'];
+        rows = await db()`select (spent_at at time zone ${TZ})::date::text as day, category, amount::text as amount,
+            coalesce(note, '') as note
+          from expenses where (spent_at at time zone ${TZ})::date between ${range.d1}::date and ${range.d2}::date
+          order by spent_at`;
+      } else {
+        return json({ error: 'نوع التصدير غير معروف' }, 400);
+      }
+      const esc = (v) => {
+        const s = v == null ? '' : String(v);
+        return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const csv = [head.join(','), ...rows.map((r) => head.map((h) => esc(r[h])).join(','))].join('\n');
+      return new Response('\uFEFF' + csv, {
+        status: 200,
+        headers: {
+          'content-type': 'text/csv; charset=utf-8',
+          'content-disposition': `attachment; filename="tawla-${kind}-${String(range.d1).slice(0, 10)}.csv"`,
+          'cache-control': 'no-store',
+        },
+      });
     }
 
     // ---------- staff ----------
