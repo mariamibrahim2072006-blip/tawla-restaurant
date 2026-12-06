@@ -7,7 +7,7 @@ import { money } from '../lib/format';
 import type { MenuItem } from '../types';
 
 type RecipeLine = { ingredient_id: number; qty: string; ingredient: string; unit: string; cost_per_unit: string; line_cost: number };
-type RecipeItem = { id: number; name: string; price: string; cost: number; margin: number; margin_pct: number | null; lines: RecipeLine[] };
+type RecipeItem = { id: number; name: string; price: string; cost: number; margin: number; margin_pct: number | null; version?: number; lines: RecipeLine[] };
 
 export default function MenuPage() {
   const { data, refresh, currency } = useStore();
@@ -152,6 +152,7 @@ export default function MenuPage() {
                             {' '}· هامش {recipes[it.id].margin_pct}%
                           </span>
                         )}
+                        {recipes[it.id].version ? <span className="text-ink-300">{` · نسخة ${recipes[it.id].version}`}</span> : null}
                       </div>
                     )}
                   </div>

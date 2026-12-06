@@ -130,6 +130,15 @@ Slice E — done and verified on the live site 2026-12-06 22:20:
 - The expiry card now lists only batches that have an expiry date, and only what is left of them,
   so opening layers no longer show up there as "بدون تاريخ".
 
+Slice F — 2026-12-06 22:22:
+- Automatic consumption re-verified after the branch change: ORD-1103 (2x كباب لحم) took 0.5 kg
+  of beef from the main branch (42.5 -> 42.0 kg), left the second branch untouched, wrote the
+  sale movements, and paid at 561.79 into the day's reports (19 orders, 7,016.03).
+- Recipe versioning: saving a dish recipe writes a snapshot to recipe_versions (lines with their
+  cost, total cost, who saved it) and the menu row shows the current version. Verified: two saves
+  of كباب لحم produced versions 1 and 2 at 108.35, and the menu row reads "تكلفة 108.35 ج.م ·
+  هامش 50.8% · نسخة 2". GET /api/menu/items/:id/recipe/versions lists them.
+
 Not done in phase 7: stock
 transfers between branches; FIFO valuation (sales still deduct the average cost, not a specific
 batch); recipe versioning; expiry has no automatic alert or auto-waste job.

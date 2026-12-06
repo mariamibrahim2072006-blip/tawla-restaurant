@@ -976,5 +976,15 @@
     "status": "done",
     "note": "Maximum level per ingredient; the stock row flags فوق الحد الأقصى when the quantity passes it.",
     "phase": 7
+  },
+  "s11-27": {
+    "status": "done",
+    "note": "Every order deducts each recipe ingredient from the branch stock and the batch layers the moment the order is created, and writes a sale movement; cancelling the order puts it back. Verified after the per-branch change: 2x كباب لحم took 0.5 kg of beef from the main branch (42.5 to 42.0 kg) and wrote the sale movements.",
+    "phase": 7
+  },
+  "s11-28": {
+    "status": "done",
+    "note": "Recipe versioning: every save of a dish recipe writes a snapshot (lines with their cost, total cost, who saved it) to recipe_versions, and the menu row shows the current version next to the cost (GET /api/menu/items/:id/recipe/versions).",
+    "phase": 7
   }
 }

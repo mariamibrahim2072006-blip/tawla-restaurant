@@ -1158,6 +1158,8 @@ export default async function handler(req) {
         if (!byItem.has(k)) byItem.set(k, []);
         byItem.get(k).push({ ...l, line_cost: Math.round(Number(l.qty) * Number(l.cost_per_unit) * 100) / 100 });
       }
+      const versions = await db()`select item_id, max(version)::int as version from recipe_versions group by item_id`;
+      const versionOf = new Map(versions.map((v) => [Number(v.item_id), Number(v.version)]));
       const out = items.map((it) => {
         const mine = byItem.get(Number(it.id)) || [];
         const cost = Math.round(mine.reduce((sum, l) => sum + Number(l.line_cost), 0) * 100) / 100;
@@ -1168,9 +1170,18 @@ export default async function handler(req) {
           cost,
           margin: Math.round((price - cost) * 100) / 100,
           margin_pct: price > 0 ? Math.round(((price - cost) / price) * 1000) / 10 : null,
+          version: versionOf.get(Number(it.id)) || 0,
         };
       });
       return json({ items: out });
+    }
+
+    const recipeHistory = path.match(/^\/menu\/items\/(\d+)\/recipe\/versions$/);
+    if (recipeHistory && method === 'GET') {
+      const id = Number(recipeHistory[1]);
+      const rows = await db()`select id, version, cost, lines, created_at from recipe_versions
+        where item_id = ${id} order by version desc limit 20`;
+      return json({ versions: rows });
     }
 
     const recipeMatch = path.match(/^\/menu\/items\/(\d+)\/recipe$/);
@@ -1185,8 +1196,23 @@ export default async function handler(req) {
       for (const l of lines) {
         await db()`insert into recipes (item_id, ingredient_id, qty) values (${id}, ${num(l.ingredient_id)}, ${num(l.qty)})`;
       }
-      await audit(req, 'menu.recipe.update', { actor: auth.id, entity: 'menu_item', entityId: id, meta: { lines: lines.length } });
-      return json({ ok: true, lines: lines.length });
+      // Versioning (s11-28): every save keeps a snapshot of the lines and their cost.
+      const snapshot = [];
+      let cost = 0;
+      for (const l of lines) {
+        const [ing] = await db()`select name, unit, cost_per_unit from ingredients where id = ${num(l.ingredient_id)}`;
+        const qty = num(l.qty);
+        const lineCost = Math.round(qty * Number(ing?.cost_per_unit || 0) * 100) / 100;
+        cost += lineCost;
+        snapshot.push({ ingredient_id: num(l.ingredient_id), name: ing?.name || null, unit: ing?.unit || null, qty, unit_cost: Number(ing?.cost_per_unit || 0), line_cost: lineCost });
+      }
+      const [{ next }] = await db()`select coalesce(max(version), 0) + 1 as next from recipe_versions where item_id = ${id}`;
+      const userId = await userIdOf(auth);
+      await db()`insert into recipe_versions (item_id, version, lines, cost, created_by)
+        values (${id}, ${Number(next)}, ${JSON.stringify(snapshot)}::jsonb, ${Math.round(cost * 100) / 100}, ${userId})
+        on conflict (item_id, version) do nothing`;
+      await audit(req, 'menu.recipe.update', { actor: auth.id, entity: 'menu_item', entityId: id, meta: { lines: lines.length, version: Number(next) } });
+      return json({ ok: true, lines: lines.length, version: Number(next), cost: Math.round(cost * 100) / 100 });
     }
 
     // Batches from goods receiving, with expiry.
