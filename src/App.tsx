@@ -19,6 +19,7 @@ import Finance from './pages/Finance';
 import Reports from './pages/Reports';
 import Insights from './pages/Insights';
 import Branches from './pages/Branches';
+import Platform from './pages/Platform';
 import StaffPage from './pages/StaffPage';
 
 export default function App() {
@@ -64,6 +65,7 @@ export default function App() {
       {safePage === 'reports' && <Reports />}
       {safePage === 'insights' && <Insights />}
       {safePage === 'branches' && <Branches />}
+      {safePage === 'platform' && <Platform />}
       {safePage === 'staff' && <StaffPage />}
     </Layout>
   );
