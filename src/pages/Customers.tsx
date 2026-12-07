@@ -5,7 +5,7 @@ import { api } from '../lib/api';
 import { money, arDate } from '../lib/format';
 import Icon from '../components/Icon';
 
-type Tab = 'book' | 'segments' | 'reviews' | 'tickets';
+type Tab = 'book' | 'segments' | 'reviews' | 'tickets' | 'campaigns';
 
 type Customer = {
   id: number; name: string; phone: string; email?: string | null; birthday?: string | null;
@@ -42,6 +42,16 @@ type Ticket = {
 type Tickets = { tickets: Ticket[]; count: number; counts: Record<string, number> };
 type TicketDetail = { ticket: Ticket; messages: { id: number; author_kind: string; body: string; created_at: string }[] };
 
+type Audience = { key: string; label: string; count: number; opted_in: number; sample: { name: string; phone: string }[] };
+type Campaign = {
+  id: number; name: string; channel: string; audience: string; audience_key?: string; message: string;
+  recipients: number; scheduled_at?: string | null; sent_at?: string | null; status: string; created_at: string;
+};
+type CampaignDetail = {
+  campaign: Campaign;
+  sends: { id: number; channel: string; destination?: string; status: string; created_at: string; customer_name?: string }[];
+};
+
 type Profile = {
   customer: Customer;
   orders: { id: number; code: string; created_at: string; total: string; type: string; status: string }[];
@@ -76,6 +86,12 @@ const PRIORITY: Record<string, string> = {
 const PRIORITY_LABEL: Record<string, string> = { low: 'منخفضة', normal: 'عادية', high: 'عالية', urgent: 'عاجلة' };
 const CATEGORY: Record<string, string> = { complaint: 'شكوى', inquiry: 'استفسار', feedback: 'ملاحظة', other: 'أخرى' };
 const COMM_KIND: Record<string, string> = { notification: 'إشعار', ticket: 'رسالة تذكرة', review_reply: 'رد تقييم' };
+const CHANNEL: Record<string, string> = { sms: 'SMS', email: 'بريد', push: 'إشعار', whatsapp: 'واتساب', in_app: 'عرض على الموقع' };
+const CAMPAIGN_STATUS: Record<string, string> = {
+  draft: 'مسودة', queued: 'مجهزة (لم تُرسل)', sent: 'مرسلة', cancelled: 'ملغاة',
+};
+const CAMPAIGN_LABEL = CAMPAIGN_STATUS;
+const SEND_STATUS: Record<string, string> = { queued: 'مجهزة', sent: 'مرسلة', failed: 'فشلت' };
 
 export default function Customers() {
   const { currency, data } = useStore();
@@ -87,7 +103,7 @@ export default function Customers() {
   const [segment, setSegment] = useState('all');
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [edit, setEdit] = useState<{ email: string; birthday: string; notes: string; tags: string } | null>(null);
+  const [edit, setEdit] = useState<{ email: string; birthday: string; notes: string; tags: string; marketing: boolean } | null>(null);
   const [addForm, setAddForm] = useState(false);
   const [draft, setDraft] = useState({ name: '', phone: '', email: '' });
   const [busy, setBusy] = useState(false);
@@ -99,6 +115,12 @@ export default function Customers() {
   const [replyDraft, setReplyDraft] = useState<Record<number, string>>({});
   const [ticketForm, setTicketForm] = useState(false);
   const [ticketDraft, setTicketDraft] = useState({ subject: '', body: '', category: 'complaint', priority: 'normal', customer_id: '' });
+  const [audiences, setAudiences] = useState<Audience[]>([]);
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [campaignDetail, setCampaignDetail] = useState<CampaignDetail | null>(null);
+  const [campaignForm, setCampaignForm] = useState(false);
+  const [cDraft, setCDraft] = useState({ name: '', channel: 'sms', audience: 'all', message: '', scheduled_at: '' });
+  const [queueNote, setQueueNote] = useState<string | null>(null);
 
   const canWrite = (data?.me?.permissions || []).includes('customers.write') || (data?.me?.permissions || []).includes('*');
 
@@ -126,7 +148,46 @@ export default function Customers() {
   const loadTickets = async () => {
     try { setTk(await api<Tickets>(`/crm/tickets?status=${ticketStatus}`)); } catch (e: any) { push(e.message, 'err'); }
   };
-  useEffect(() => { if (tab === 'reviews') loadReviews(); if (tab === 'tickets') loadTickets(); }, [tab, ticketStatus]);
+  const loadCampaigns = async () => {
+    try {
+      const [a, c] = await Promise.all([
+        api<{ audiences: Audience[] }>('/crm/audiences'),
+        api<{ campaigns: Campaign[] }>('/crm/campaigns'),
+      ]);
+      setAudiences(a.audiences);
+      setCampaigns(c.campaigns);
+    } catch (e: any) { push(e.message, 'err'); }
+  };
+  useEffect(() => {
+    if (tab === 'reviews') loadReviews();
+    if (tab === 'tickets') loadTickets();
+    if (tab === 'campaigns') loadCampaigns();
+  }, [tab, ticketStatus]);
+
+  const openCampaign = async (id: number) => {
+    try { setCampaignDetail(await api<CampaignDetail>(`/crm/campaigns/${id}`)); } catch (e: any) { push(e.message, 'err'); }
+  };
+
+  const saveCampaign = async () => {
+    setBusy(true);
+    try {
+      await api('/crm/campaigns', { method: 'POST', body: { ...cDraft, scheduled_at: cDraft.scheduled_at || null } });
+      push('تم حفظ الحملة كمسودة');
+      setCampaignForm(false);
+      setCDraft({ name: '', channel: 'sms', audience: 'all', message: '', scheduled_at: '' });
+      loadCampaigns();
+    } catch (e: any) { push(e.message, 'err'); } finally { setBusy(false); }
+  };
+
+  const queueCampaign = async (id: number) => {
+    setBusy(true);
+    try {
+      const res = await api<{ queued: number; note: string }>(`/crm/campaigns/${id}/queue`, { method: 'POST' });
+      setQueueNote(`${res.queued} رسالة مجهزة. ${res.note}`);
+      await openCampaign(id);
+      loadCampaigns();
+    } catch (e: any) { push(e.message, 'err'); } finally { setBusy(false); }
+  };
 
   const replyToReview = async (id: number) => {
     const reply = (replyDraft[id] || '').trim();
@@ -187,6 +248,7 @@ export default function Customers() {
         birthday: (res.customer.birthday || '').slice(0, 10),
         notes: res.customer.notes || '',
         tags: (res.customer.tags || []).join('، '),
+        marketing: !!res.customer.accepts_marketing,
       });
     } catch (e: any) { push(e.message, 'err'); }
   };
@@ -202,6 +264,7 @@ export default function Customers() {
           birthday: edit.birthday || null,
           notes: edit.notes || null,
           tags: edit.tags ? edit.tags.split(/[،,]/).map((t) => t.trim()).filter(Boolean) : [],
+          accepts_marketing: !!edit.marketing,
         },
       });
       push('تم حفظ بيانات العميل');
@@ -225,7 +288,7 @@ export default function Customers() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex gap-1 rounded-2xl bg-ink-50 p-1">
-          {([['book', 'العملاء'], ['segments', 'الشرائح'], ['reviews', 'التقييمات'], ['tickets', 'الشكاوى والتذاكر']] as [Tab, string][]).map(([k, label]) => (
+          {([['book', 'العملاء'], ['segments', 'الشرائح'], ['reviews', 'التقييمات'], ['tickets', 'الشكاوى والتذاكر'], ['campaigns', 'الحملات']] as [Tab, string][]).map(([k, label]) => (
             <button key={k} onClick={() => setTab(k)}
               className={`px-3 py-2 rounded-xl text-[12px] font-bold transition ${tab === k ? 'bg-surface text-ink-900 shadow-card' : 'text-ink-400 hover:text-ink-700'}`}>
               {label}
@@ -234,6 +297,7 @@ export default function Customers() {
         </div>
         <div className="flex-1" />
         {canWrite && tab === 'tickets' && <button onClick={() => setTicketForm(true)} className="btn-primary"><Icon name="plus" className="w-4 h-4" /> تذكرة جديدة</button>}
+        {canWrite && tab === 'campaigns' && <button onClick={() => setCampaignForm(true)} className="btn-primary"><Icon name="plus" className="w-4 h-4" /> حملة جديدة</button>}
         {canWrite && (tab === 'book' || tab === 'segments') && <button onClick={() => setAddForm(true)} className="btn-primary"><Icon name="plus" className="w-4 h-4" /> عميل جديد</button>}
       </div>
 
@@ -411,6 +475,48 @@ export default function Customers() {
         </>
       )}
 
+
+      {tab === 'campaigns' && (
+        <>
+          <Card className="p-4">
+            <SectionTitle title="الجمهور" sub="كل مجموعة محسوبة من دفتر العملاء وطلباتهم" />
+            <div className="mt-3 grid grid-cols-2 lg:grid-cols-4 gap-2">
+              {audiences.map((a) => (
+                <button key={a.key} onClick={() => { setCDraft({ ...cDraft, audience: a.key }); setCampaignForm(true); }}
+                  className="rounded-2xl border border-ink-100 p-3 text-right hover:border-ember-300">
+                  <div className="text-[12px] font-bold text-ink-700">{a.label}</div>
+                  <div className="text-xl font-extrabold num">{a.count}</div>
+                  <div className="text-[10px] text-ink-500">{a.opted_in} يقبلون التسويق</div>
+                </button>
+              ))}
+            </div>
+          </Card>
+
+          <Card className="p-0 overflow-hidden">
+            <div className="p-4 border-b border-ink-100">
+              <SectionTitle title="الحملات" sub={`${campaigns.length} حملة`} />
+              <div className="mt-2 rounded-xl bg-amber-50 text-amber-800 text-[12px] p-2.5">
+                عرض الموقع يُنشر فعلاً ويراه العميل عند فتح الموقع. البريد والرسائل تُجهَّز وتُسجَّل لكل عميل لكن لا مزود متصل، فلا يُدَّعى إرسالها.
+              </div>
+            </div>
+            {campaigns.length === 0 ? <Empty text="لا حملات بعد" icon="orders" /> : (
+              <div className="divide-y divide-ink-100">
+                {campaigns.map((c) => (
+                  <div key={c.id} className="p-4 flex items-center gap-3 cursor-pointer hover:bg-ink-50" onClick={() => { setQueueNote(null); openCampaign(c.id); }}>
+                    <div className="flex-1">
+                      <div className="font-semibold text-[13px]">{c.name}</div>
+                      <div className="text-[11px] text-ink-400">{c.audience} · {CHANNEL[c.channel] || c.channel} · {arDate(c.created_at)}</div>
+                    </div>
+                    <span className="num text-[12px] text-ink-500">{c.recipients} مستلم</span>
+                    <span className={`chip ${CAMPAIGN_STATUS[c.status] || 'bg-ink-100 text-ink-600'}`}>{CAMPAIGN_LABEL[c.status] || c.status}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </>
+      )}
+
       <Modal open={!!profile} onClose={() => setProfile(null)} title={profile ? `ملف العميل · ${profile.customer.name}` : 'ملف العميل'}>
         {profile && (
           <div className="space-y-4">
@@ -447,6 +553,10 @@ export default function Customers() {
                 </div>
                 <Field label="وسوم (مفصولة بفاصلة)"><input value={edit.tags} onChange={(e) => setEdit({ ...edit, tags: e.target.value })} className="field" placeholder="عربي، نباتي، تيك أواي" /></Field>
                 <Field label="ملاحظات"><input value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} className="field" /></Field>
+                <label className="flex items-center gap-2 text-[12px] font-semibold text-ink-600">
+                  <input type="checkbox" checked={!!edit.marketing} onChange={(e) => setEdit({ ...edit, marketing: e.target.checked })} />
+                  يقبل استلام العروض والحملات
+                </label>
                 <button className="btn-primary w-full" onClick={saveProfile} disabled={busy}>حفظ البيانات</button>
               </div>
             )}
@@ -541,6 +651,74 @@ export default function Customers() {
             )}
           </div>
         )}
+      </Modal>
+
+      <Modal open={!!campaignDetail} onClose={() => setCampaignDetail(null)} title={campaignDetail ? `حملة · ${campaignDetail.campaign.name}` : 'حملة'}>
+        {campaignDetail && (
+          <div className="space-y-3">
+            <div className="rounded-2xl bg-ink-50 p-3 text-[13px] whitespace-pre-wrap">{campaignDetail.campaign.message}</div>
+            <div className="text-[11px] text-ink-400">{'{name}'} يُستبدل باسم كل عميل عند تجهيز الرسائل.</div>
+            <div className="flex items-center gap-2 flex-wrap text-[12px] text-ink-500">
+              <span className="chip bg-ink-100 text-ink-600">{campaignDetail.campaign.audience}</span>
+              <span className="chip bg-ink-100 text-ink-600">{CHANNEL[campaignDetail.campaign.channel] || campaignDetail.campaign.channel}</span>
+              <span>{campaignDetail.campaign.recipients} مستلم</span>
+              <span className={`chip ${CAMPAIGN_STATUS[campaignDetail.campaign.status] || 'bg-ink-100 text-ink-600'}`}>{CAMPAIGN_LABEL[campaignDetail.campaign.status] || campaignDetail.campaign.status}</span>
+            </div>
+            {queueNote && <div className="rounded-xl bg-amber-50 text-amber-800 text-[12px] p-2.5">{queueNote}</div>}
+            {canWrite && campaignDetail.campaign.status !== 'queued' && (
+              <button className="btn-primary w-full" onClick={() => queueCampaign(campaignDetail.campaign.id)} disabled={busy}>
+                تجهيز الرسائل وتسجيلها لكل عميل
+              </button>
+            )}
+            <div>
+              <div className="text-[12px] font-bold text-ink-600 mb-2">سجل المستلمين</div>
+              {campaignDetail.sends.length === 0 ? <div className="text-[12px] text-ink-400">لم تُجهَّز بعد</div> : (
+                <div className="rounded-2xl border border-ink-100 divide-y divide-ink-50 max-h-52 overflow-auto">
+                  {campaignDetail.sends.map((s) => (
+                    <div key={s.id} className="flex items-center justify-between px-3 py-2 text-[12px]">
+                      <span>{s.customer_name || 'عميل'}</span>
+                      <span className="num text-ink-400" dir="ltr">{s.destination || '—'}</span>
+                      <span className="chip bg-ink-100 text-ink-600">{SEND_STATUS[s.status] || s.status}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={campaignForm} onClose={() => setCampaignForm(false)} title="حملة جديدة">
+        <div className="space-y-3">
+          <Field label="اسم الحملة"><input value={cDraft.name} onChange={(e) => setCDraft({ ...cDraft, name: e.target.value })} className="field" /></Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="القناة">
+              <select value={cDraft.channel} onChange={(e) => setCDraft({ ...cDraft, channel: e.target.value })} className="field">
+                <option value="sms">رسائل SMS</option>
+                <option value="email">بريد إلكتروني</option>
+                <option value="push">إشعارات</option>
+                <option value="whatsapp">واتساب</option>
+                <option value="in_app">عرض على الموقع</option>
+              </select>
+            </Field>
+            <Field label="الجمهور">
+              <select value={cDraft.audience} onChange={(e) => setCDraft({ ...cDraft, audience: e.target.value })} className="field">
+                {audiences.map((a) => <option key={a.key} value={a.key}>{a.label} ({a.opted_in})</option>)}
+              </select>
+            </Field>
+          </div>
+          <Field label="النص (استخدم {name} لاسم العميل)">
+            <textarea value={cDraft.message} onChange={(e) => setCDraft({ ...cDraft, message: e.target.value })} className="field" rows={4}
+              placeholder="أهلاً {name}، عندنا عرض الليلة…" />
+          </Field>
+          <Field label="موعد التجهيز (اختياري)">
+            <input type="datetime-local" value={cDraft.scheduled_at} onChange={(e) => setCDraft({ ...cDraft, scheduled_at: e.target.value })} className="field num" />
+          </Field>
+          <div className="flex gap-2">
+            <button onClick={saveCampaign} disabled={busy} className="btn-primary flex-1">حفظ كمسودة</button>
+            <button onClick={() => setCampaignForm(false)} className="btn-ghost">إلغاء</button>
+          </div>
+        </div>
       </Modal>
 
       <Modal open={ticketForm} onClose={() => setTicketForm(false)} title="تذكرة أو شكوى جديدة">

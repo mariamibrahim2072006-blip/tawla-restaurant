@@ -1,0 +1,10 @@
+const B='https://tawla-restaurant.vercel.app';
+const j = async (r) => { const t = await r.text(); try { return JSON.parse(t); } catch { return {raw:t.slice(0,300)}; } };
+const mgr = (await j(await fetch(B+'/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pin:'1234'})}))).token;
+const H = {'content-type':'application/json', authorization:'Bearer '+mgr};
+const c = await j(await fetch(B+'/api/crm/campaigns',{method:'POST',headers:H,body:JSON.stringify({name:'عرض الليلة على المشويات',channel:'in_app',audience:'all',message:'خصم ١٠٪ على المشويات الليلة — اطلب من الموقع'})}));
+const q = await j(await fetch(B+`/api/crm/campaigns/${c.campaign.id}/queue`,{method:'POST',headers:H}));
+console.log('queue', JSON.stringify(q));
+const offers = await j(await fetch(B+'/api/public/offers'));
+console.log('public offers', JSON.stringify(offers));
+console.log('campaignId', c.campaign.id);

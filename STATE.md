@@ -564,3 +564,42 @@ python3 scripts/gen-ledger.py    # regenerate docs/PHASES.md
 - Cashier checkout requires a table for dine-in orders (by design); takeaway skips it.
 - Reports date picker uses a single day; range presets are fixed (today / 7 / 14).
 - Per-staff lockout and logout-everywhere are still open (throttle is per IP today).
+
+## Phase 10 — CRM (slice F, campaigns; section 16 items 14-21)
+
+Campaigns live in the الحملات tab of the customers screen, backed by `campaigns` and
+`campaign_sends` (`db/schema-v11c.sql`).
+
+- `GET /api/crm/audiences` — nine audiences computed live from the customer table:
+  كل العملاء، VIP، متكرر، جديد، على وشك الفقد، غير نشط، عيد ميلاد هذا الشهر، لهم بريد
+  إلكتروني، سلة متروكة (unpaid open orders older than two hours). Each returns a count and
+  an opted-in count.
+- `GET/POST /api/crm/campaigns`, `GET/PATCH /api/crm/campaigns/:id` — a campaign carries a
+  channel (بريد إلكتروني، رسائل SMS، إشعار، عرض على الموقع), an audience key, a message with
+  `{name}`, an optional `scheduled_at` and a note.
+- `POST /api/crm/campaigns/:id/queue` — resolves the audience, writes one `campaign_sends`
+  row and one notification per recipient with `{name}` replaced, and records the recipient
+  count. For `in_app` the campaign becomes `sent` and publishes immediately; for the other
+  three channels it stays `queued` and returns `provider_connected: false`.
+- `GET /api/public/offers` — the storefront reads live `in_app` campaigns and shows them as
+  offer cards above the menu.
+- The customer profile edit form has a marketing opt-in checkbox; email, SMS and push
+  audiences only include opted-in customers.
+
+What is real and what is not:
+
+- The promotional channel is real: an `in_app` campaign publishes to her own site at once.
+  Verified end to end (create → queue 11 recipients → `GET /api/public/offers` → the offer
+  card rendered on `/site` in a clean browser).
+- Email, SMS and push are prepared, personalised, queued and logged, and the per-recipient
+  log is honest about it, but **no provider is connected** (no SMTP, no SMS gateway, no
+  web-push keys), so those messages do not leave the system. The screen carries an amber
+  notice saying exactly that.
+- Birthday, abandoned-cart and reactivation campaigns have real audiences but no scheduler,
+  so they are queued by hand rather than fired automatically on the day.
+- Personalisation is the customer name in the message and segment targeting; there is no
+  per-customer discount code or price rule yet.
+
+Test data created while verifying (campaigns, `campaign_sends`, campaign notifications,
+marketing opt-ins) was removed afterwards with `scripts/cleanup-campaigns.mjs`; the ledger is
+untouched by campaigns, and the trial balance stayed 93,591.37 debit = 93,591.37 credit.

@@ -1,0 +1,11 @@
+import { neon } from '@neondatabase/serverless';
+import fs from 'node:fs';
+const sql = neon(fs.readFileSync('/downloads/.secrets/neon','utf8').trim());
+const note = await sql("select body from notifications where kind = 'campaign' limit 1", []);
+console.log('sample personalized body:', note[0]?.body);
+await sql("delete from campaign_sends", []);
+await sql("delete from notifications where kind = 'campaign'", []);
+await sql("delete from campaigns", []);
+await sql("update customers set accepts_marketing = false where id in (1, 2)", []);
+const left = await sql("select (select count(*) from campaigns)::int c, (select count(*) from campaign_sends)::int s, (select count(*) from notifications)::int n, (select count(*) from customers where accepts_marketing)::int optin", []);
+console.log('remaining', JSON.stringify(left[0]));

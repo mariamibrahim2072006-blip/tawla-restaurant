@@ -1,0 +1,13 @@
+const B='https://tawla-restaurant.vercel.app';
+const j = async (r) => { const t = await r.text(); try { return JSON.parse(t); } catch { return {raw:t.slice(0,300)}; } };
+const mgr = (await j(await fetch(B+'/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pin:'1234'})}))).token;
+const H = {'content-type':'application/json', authorization:'Bearer '+mgr};
+const aud = await j(await fetch(B+'/api/crm/audiences',{headers:H}));
+console.log('audiences', JSON.stringify(aud.audiences.map(a=>({k:a.key,n:a.count}))));
+const c = await j(await fetch(B+'/api/crm/campaigns',{method:'POST',headers:H,body:JSON.stringify({name:'عرض تجربة',channel:'sms',audience:'new',message:'أهلاً {name}، عندنا عرض الليلة على المشويات'})}));
+console.log('campaign', c.campaign?.id, c.campaign?.status);
+const q = await j(await fetch(B+`/api/crm/campaigns/${c.campaign.id}/queue`,{method:'POST',headers:H}));
+console.log('queue', JSON.stringify(q));
+const d = await j(await fetch(B+`/api/crm/campaigns/${c.campaign.id}`,{headers:H}));
+console.log('sends', d.sends?.length, JSON.stringify(d.sends?.slice(0,2)));
+console.log('campaignId', c.campaign.id);

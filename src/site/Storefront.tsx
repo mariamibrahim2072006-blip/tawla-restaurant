@@ -38,6 +38,7 @@ export default function Storefront() {
   const [trackPhone, setTrackPhone] = useState('');
   const [track, setTrack] = useState<any>(null);
   const [trackErr, setTrackErr] = useState<string | null>(null);
+  const [offers, setOffers] = useState<{ name: string; message: string }[]>([]);
   const [stars, setStars] = useState(5);
   const [rateComment, setRateComment] = useState('');
   const [rateMsg, setRateMsg] = useState<string | null>(null);
@@ -46,10 +47,15 @@ export default function Storefront() {
   useEffect(() => {
     (async () => {
       try {
-        const [s, m] = await Promise.all([get<Settings>('/public/settings'), get<{ categories: Category[]; items: Item[] }>('/public/menu')]);
+        const [s, m, o] = await Promise.all([
+          get<Settings>('/public/settings'),
+          get<{ categories: Category[]; items: Item[] }>('/public/menu'),
+          get<{ offers: { name: string; message: string }[] }>('/public/offers').catch(() => ({ offers: [] })),
+        ]);
         setSettings(s);
         setCategories(m.categories);
         setItems(m.items);
+        setOffers(o.offers || []);
       } catch (e: any) {
         setError(e.message);
       }
@@ -187,6 +193,17 @@ export default function Storefront() {
           <div className="flex-1" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث عن صنف…" className="field max-w-[220px]" />
         </div>
+
+        {offers.length > 0 && (
+          <div className="mb-5 grid gap-2 sm:grid-cols-2">
+            {offers.map((o, i) => (
+              <div key={i} className="rounded-2xl border border-ember-200 bg-ember-50 p-4">
+                <div className="text-[13px] font-extrabold text-ember-700">{o.name}</div>
+                <div className="text-[13px] text-ink-700 mt-1 whitespace-pre-wrap">{o.message.replace(/\{name\}/g, '')}</div>
+              </div>
+            ))}
+          </div>
+        )}
 
         {error && !placed && <div className="mb-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-semibold px-4 py-3">{error}</div>}
 

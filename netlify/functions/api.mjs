@@ -690,6 +690,16 @@ export default async function handler(req) {
     return json({ categories, items });
   }
 
+  // Offers a campaign puts on the storefront. This is the one channel that really delivers
+  // without a provider: the customer sees it the next time they open the site.
+  if (path === '/public/offers' && method === 'GET') {
+    const rows = await db()`select name, message from campaigns
+      where channel = 'in_app' and status in ('queued', 'sent')
+        and (scheduled_at is null or scheduled_at <= now())
+      order by created_at desc limit 3`;
+    return json({ offers: rows });
+  }
+
   if (path === '/public/orders' && method === 'POST') {
     const ip = clientIp(req);
     const [{ recent }] = await db()`select count(*)::int as recent from audit_logs
@@ -2352,6 +2362,150 @@ async function myDriverId(auth) {
             values (${ticket.customer_id}, 'ticket_reply', 'رد على تذكرتك', ${text.slice(0, 300)}, 'in_app')`;
         }
         return json({ message: row }, 201);
+      }
+
+      // ---- Campaigns (section 16 items 14-21) ----
+      // The app builds the audience, writes the message and keeps a per-recipient send log.
+      // Nothing leaves the building: no email or SMS provider is connected, so a queued
+      // campaign is prepared and recorded, never claimed as delivered.
+      const AUDIENCES = {
+        all: { label: 'كل العملاء', test: () => true },
+        vip: { label: 'VIP', test: (r) => r.segment === 'vip' },
+        loyal: { label: 'متكرر', test: (r) => r.segment === 'loyal' },
+        new: { label: 'جديد', test: (r) => r.segment === 'new' },
+        at_risk: { label: 'على وشك الفقد', test: (r) => r.segment === 'at_risk' },
+        inactive: { label: 'غير نشط', test: (r) => r.segment === 'inactive' },
+        birthday: {
+          label: 'عيد ميلاد هذا الشهر',
+          test: (r) => !!r.birthday && new Date(r.birthday).getMonth() === new Date().getMonth(),
+        },
+        has_email: { label: 'لهم بريد إلكتروني', test: (r) => !!r.email },
+        abandoned: {
+          label: 'سلة متروكة',
+          test: (r) => Number(r.abandoned_orders || 0) > 0,
+        },
+      };
+      const audienceList = (rows) => Object.entries(AUDIENCES).map(([key, a]) => {
+        const list = rows.filter(a.test);
+        const optedIn = list.filter((r) => r.accepts_marketing);
+        return { key, label: a.label, count: list.length, opted_in: optedIn.length,
+          sample: optedIn.slice(0, 3).map((r) => ({ name: r.name, phone: r.phone })) };
+      });
+
+      if (path === '/crm/audiences' && method === 'GET') {
+        const rows = await db()`select c.id, c.name, c.phone, c.email, c.birthday, c.accepts_marketing,
+            coalesce(a.orders, 0)::int as orders, coalesce(a.spent, 0) as spent, a.last_order,
+            (select count(*)::int from orders o2 where o2.customer_phone = c.phone
+              and o2.status = 'open' and o2.created_at < now() - interval '2 hours') as abandoned_orders
+          from customers c
+          left join (
+            select customer_phone as phone, count(*)::int as orders, sum(total) as spent, max(created_at) as last_order
+            from orders where status = 'paid' and customer_phone is not null group by 1
+          ) a on a.phone = c.phone
+          where c.deleted_at is null`;
+        const withSegment = rows.map((r) => ({ ...r, segment: segmentOf(r) }));
+        return json({ audiences: audienceList(withSegment), total: withSegment.length });
+      }
+
+      if (path === '/crm/campaigns' && method === 'GET') {
+        const rows = await db()`select id, name, channel, audience, audience_key, message, recipients,
+            scheduled_at, sent_at, status, created_at
+          from campaigns order by created_at desc limit 100`;
+        return json({ campaigns: rows, count: rows.length,
+          counts: {
+            draft: rows.filter((r) => r.status === 'draft').length,
+            queued: rows.filter((r) => r.status === 'queued').length,
+            sent: rows.filter((r) => r.status === 'sent').length,
+            cancelled: rows.filter((r) => r.status === 'cancelled').length,
+          } });
+      }
+
+      if (path === '/crm/campaigns' && method === 'POST') {
+        const name = String(body.name || '').trim();
+        const message = String(body.message || '').trim();
+        const channel = ['email', 'sms', 'push', 'whatsapp', 'in_app'].includes(body.channel) ? body.channel : 'sms';
+        const audienceKey = AUDIENCES[body.audience] ? body.audience : 'all';
+        if (name.length < 2) return json({ error: 'اسم الحملة مطلوب' }, 400);
+        if (message.length < 5) return json({ error: 'نص الرسالة مطلوب' }, 400);
+        const [row] = await db()`insert into campaigns (org_id, name, channel, audience, audience_key, message, scheduled_at, status, created_by)
+          values ((select id from orgs order by id limit 1), ${name.slice(0, 120)}, ${channel},
+                  ${AUDIENCES[audienceKey].label}, ${audienceKey}, ${message.slice(0, 1000)},
+                  ${body.scheduled_at || null}::timestamptz, 'draft', ${auth.id})
+          returning id, name, channel, audience, audience_key, message, scheduled_at, status, created_at`;
+        await audit(req, 'crm.campaign.create', { actor: auth.id, entity: 'campaign', entityId: row.id });
+        return json({ campaign: row }, 201);
+      }
+
+      const campaignMatch = path.match(/^\/crm\/campaigns\/(\d+)$/);
+      if (campaignMatch && method === 'GET') {
+        const id = Number(campaignMatch[1]);
+        const [campaign] = await db()`select * from campaigns where id = ${id}`;
+        if (!campaign) return json({ error: 'الحملة غير موجودة' }, 404);
+        const sends = await db()`select s.id, s.channel, s.destination, s.status, s.created_at, c.name as customer_name
+          from campaign_sends s left join customers c on c.id = s.customer_id
+          where s.campaign_id = ${id} order by s.id desc limit 200`;
+        return json({ campaign, sends });
+      }
+
+      if (campaignMatch && method === 'PATCH') {
+        const id = Number(campaignMatch[1]);
+        const status = ['draft', 'cancelled'].includes(body.status) ? body.status : null;
+        const [row] = await db()`update campaigns set
+            name = coalesce(${body.name ? String(body.name).slice(0, 120) : null}, name),
+            message = coalesce(${body.message ? String(body.message).slice(0, 1000) : null}, message),
+            scheduled_at = coalesce(${body.scheduled_at || null}::timestamptz, scheduled_at),
+            status = coalesce(${status}, status)
+          where id = ${id} returning id, name, message, scheduled_at, status`;
+        if (!row) return json({ error: 'الحملة غير موجودة' }, 404);
+        return json({ campaign: row });
+      }
+
+      // Queueing writes one row per recipient with the personal message, and an in-app
+      // notification. It does not send: there is no provider connected.
+      const campaignQueue = path.match(/^\/crm\/campaigns\/(\d+)\/queue$/);
+      if (campaignQueue && method === 'POST') {
+        const id = Number(campaignQueue[1]);
+        const [campaign] = await db()`select * from campaigns where id = ${id}`;
+        if (!campaign) return json({ error: 'الحملة غير موجودة' }, 404);
+        if (campaign.status === 'queued') return json({ error: 'الحملة مصفوفة بالفعل' }, 409);
+        const rows = await db()`select c.id, c.name, c.phone, c.email, c.birthday,
+            coalesce(a.orders, 0)::int as orders, coalesce(a.spent, 0) as spent, a.last_order,
+            (select count(*)::int from orders o2 where o2.customer_phone = c.phone
+              and o2.status = 'open' and o2.created_at < now() - interval '2 hours') as abandoned_orders
+          from customers c
+          left join (
+            select customer_phone as phone, count(*)::int as orders, sum(total) as spent, max(created_at) as last_order
+            from orders where status = 'paid' and customer_phone is not null group by 1
+          ) a on a.phone = c.phone
+          where c.deleted_at is null`;
+        const audienceKey = campaign.audience_key || 'all';
+        const def = AUDIENCES[audienceKey] || AUDIENCES.all;
+        // A banner on the restaurant's own site is not a message to a phone or inbox, so it
+        // does not need a marketing opt-in; email, SMS, push and WhatsApp do.
+        const needsOptIn = campaign.channel !== 'in_app';
+        const targets = rows
+          .map((r) => ({ ...r, segment: segmentOf(r) }))
+          .filter(def.test)
+          .filter((r) => (needsOptIn ? r.accepts_marketing : true));
+        let queued = 0;
+        for (const t of targets) {
+          const text = String(campaign.message || '').replace(/\{name\}/g, t.name || '');
+          const destination = campaign.channel === 'email' ? t.email : t.phone;
+          if (campaign.channel === 'email' && !t.email) continue;
+          await db()`insert into campaign_sends (campaign_id, customer_id, channel, destination, status)
+            values (${id}, ${t.id}, ${campaign.channel}, ${destination}, 'queued')`;
+          await db()`insert into notifications (customer_id, kind, title, body, channel)
+            values (${t.id}, 'campaign', ${campaign.name}, ${text.slice(0, 300)}, ${campaign.channel})`;
+          queued += 1;
+        }
+        const onSite = campaign.channel === 'in_app';
+        await db()`update campaigns set status = ${onSite ? 'sent' : 'queued'}, recipients = ${queued},
+            sent_at = ${onSite ? new Date().toISOString() : null}::timestamptz where id = ${id}`;
+        await audit(req, 'crm.campaign.queue', { actor: auth.id, entity: 'campaign', entityId: id, meta: { queued, onSite } });
+        return json({ queued, audience_size: targets.length, provider_connected: onSite, on_site: onSite,
+          note: onSite
+            ? 'تم نشر العرض على الموقع؛ العميل يراه عند فتح الموقع.'
+            : 'تم تجهيز الرسائل وتسجيلها لكل عميل. لا يوجد مزود رسائل متصل، فلم يُرسل شيء بعد.' });
       }
 
       if (path === '/crm/customers' && method === 'GET') {
