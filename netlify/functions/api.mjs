@@ -5348,22 +5348,6 @@ async function answerAnalyticsQuestion(question, daily, fc) {
     };
   }
 
-  if (has('الأكثر مبيعاً', 'أكثر مبيعا', 'best seller', 'مبيع', 'dish', 'صنف', 'طبق', 'أكل')) {
-    used.push('order_items', 'menu_items');
-    const rows = await db()`select mi.name, sum(oi.qty)::int as qty, coalesce(sum(oi.qty * oi.price), 0) as revenue
-      from order_items oi join orders o on o.id = oi.order_id join menu_items mi on mi.id = oi.item_id
-      where o.status = 'paid' and o.paid_at > now() - interval '30 days'
-      group by 1 order by qty desc limit 5`;
-    if (!rows.length) return { intent: 'best_sellers', answer: 'لا توجد مبيعات مدفوعة في آخر ٣٠ يوماً بعد.', data: { rows: [] }, used };
-    return {
-      intent: 'best_sellers',
-      answer: `الأكثر مبيعاً في آخر ٣٠ يوماً: ${rows.map((r) => `${r.name} (${r.qty})`).join('، ')}. `
-        + `الأول وحده جاب ${fmt(rows[0].revenue)} ج.م.`,
-      data: { rows },
-      used,
-    };
-  }
-
   if (has('ذروة', 'مزدحم', 'وقت', 'peak', 'busy', 'ساعات')) {
     used.push('orders paid_at hours');
     const hours = await db()`select extract(hour from (o.paid_at at time zone ${TZ}))::int as hour, count(*)::int as orders
@@ -5456,6 +5440,22 @@ async function answerAnalyticsQuestion(question, daily, fc) {
       answer: `عندك ${s.customers} عميل مسجّل، منهم ${s.repeat} طلبوا أكثر من مرة (${s.customers ? Math.round((s.repeat / s.customers) * 100) : 0}%). `
         + 'العملاء المتكررون هم أساس الربح؛ استهدفهم بعروض في الحملات.',
       data: s,
+      used,
+    };
+  }
+
+  if (has('الأكثر مبيعاً', 'أكثر مبيعا', 'best seller', 'best-selling', 'الأكثر طلباً', 'أكثر طلبا')) {
+    used.push('order_items', 'menu_items');
+    const rows = await db()`select mi.name, sum(oi.qty)::int as qty, coalesce(sum(oi.qty * oi.price), 0) as revenue
+      from order_items oi join orders o on o.id = oi.order_id join menu_items mi on mi.id = oi.item_id
+      where o.status = 'paid' and o.paid_at > now() - interval '30 days'
+      group by 1 order by qty desc limit 5`;
+    if (!rows.length) return { intent: 'best_sellers', answer: 'لا توجد مبيعات مدفوعة في آخر ٣٠ يوماً بعد.', data: { rows: [] }, used };
+    return {
+      intent: 'best_sellers',
+      answer: `الأكثر مبيعاً في آخر ٣٠ يوماً: ${rows.map((r) => `${r.name} (${r.qty})`).join('، ')}. `
+        + `الأول وحده جاب ${fmt(rows[0].revenue)} ج.م.`,
+      data: { rows },
       used,
     };
   }
