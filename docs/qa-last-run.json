@@ -1,14 +1,14 @@
 {
   "base": "https://tawla-restaurant.vercel.app",
-  "started_at": "2026-12-07T02:23:44.236Z",
-  "finished_at": "2026-12-07T02:24:21.814Z",
+  "started_at": "2026-12-07T02:28:37.125Z",
+  "finished_at": "2026-12-07T02:29:18.190Z",
   "items": [
     {
       "id": "s29-10",
       "title": "Login and session handling",
       "pass": true,
       "blocked": false,
-      "ms": 1391,
+      "ms": 1546,
       "error": null,
       "assertions": [
         {
@@ -53,7 +53,7 @@
       "title": "Permissions per role (server-side)",
       "pass": true,
       "blocked": false,
-      "ms": 989,
+      "ms": 923,
       "error": null,
       "assertions": [
         {
@@ -103,7 +103,7 @@
       "title": "Product browsing (public site)",
       "pass": true,
       "blocked": false,
-      "ms": 392,
+      "ms": 493,
       "error": null,
       "assertions": [
         {
@@ -143,7 +143,7 @@
       "title": "Checkout validation (public order)",
       "pass": true,
       "blocked": false,
-      "ms": 644,
+      "ms": 654,
       "error": null,
       "assertions": [
         {
@@ -183,18 +183,18 @@
       "title": "Order creation from the site",
       "pass": true,
       "blocked": false,
-      "ms": 515,
+      "ms": 544,
       "error": null,
       "assertions": [
         {
           "name": "order accepted",
           "ok": true,
-          "detail": "201 {\"order\":{\"id\":172,\"code\":\"ORD-1172\",\"total\":\"561.79\",\"status\":\"open\"}}"
+          "detail": "201 {\"order\":{\"id\":186,\"code\":\"ORD-1186\",\"total\":\"561.79\",\"status\":\"open\"}}"
         },
         {
           "name": "order has a code",
           "ok": true,
-          "detail": "ORD-1172"
+          "detail": "ORD-1186"
         },
         {
           "name": "order is open",
@@ -223,7 +223,7 @@
       "title": "Calculations (totals, tax, service)",
       "pass": true,
       "blocked": false,
-      "ms": 182,
+      "ms": 180,
       "error": null,
       "assertions": [
         {
@@ -258,7 +258,7 @@
       "title": "Inventory deduction by recipe",
       "pass": true,
       "blocked": false,
-      "ms": 487,
+      "ms": 546,
       "error": null,
       "assertions": [
         {
@@ -284,7 +284,7 @@
         {
           "name": "cancel restores the stock",
           "ok": true,
-          "detail": "[[1,39],[8,7.22],[9,6.2]]"
+          "detail": "[[1,38.5],[8,7.02],[9,6.1]]"
         }
       ]
     },
@@ -293,7 +293,7 @@
       "title": "Customer registration and dedupe",
       "pass": true,
       "blocked": false,
-      "ms": 461,
+      "ms": 396,
       "error": null,
       "assertions": [
         {
@@ -318,13 +318,13 @@
       "title": "POS order workflow",
       "pass": true,
       "blocked": false,
-      "ms": 608,
+      "ms": 525,
       "error": null,
       "assertions": [
         {
           "name": "order created at the POS",
           "ok": true,
-          "detail": "201 {\"order\":{\"id\":174,\"code\":\"ORD-1174\",\"type\":\"dine_in\",\"table_id\":1,\"status\":\"open\",\"subtotal\":\"590.00\",\"discount\":\"0.00\""
+          "detail": "201 {\"order\":{\"id\":188,\"code\":\"ORD-1188\",\"type\":\"dine_in\",\"table_id\":1,\"status\":\"open\",\"subtotal\":\"590.00\",\"discount\":\"0.00\""
         },
         {
           "name": "order is open",
@@ -348,7 +348,7 @@
       "title": "Kitchen preparation",
       "pass": true,
       "blocked": false,
-      "ms": 703,
+      "ms": 756,
       "error": null,
       "assertions": [
         {
@@ -393,7 +393,7 @@
       "title": "Admin order processing and payment",
       "pass": true,
       "blocked": false,
-      "ms": 953,
+      "ms": 1121,
       "error": null,
       "assertions": [
         {
@@ -404,7 +404,7 @@
         {
           "name": "order paid",
           "ok": true,
-          "detail": "200 {\"order\":{\"id\":174,\"code\":\"ORD-1174\",\"type\":\"dine_in\",\"table_id\":1,\"status\":\"paid\",\"subtotal\":\"590.00\",\"discount\":\"0.00\""
+          "detail": "200 {\"order\":{\"id\":188,\"code\":\"ORD-1188\",\"type\":\"dine_in\",\"table_id\":1,\"status\":\"paid\",\"subtotal\":\"590.00\",\"discount\":\"0.00\""
         },
         {
           "name": "paid_at recorded",
@@ -458,7 +458,7 @@
       "title": "Payment workflows (duplicate, refund)",
       "pass": true,
       "blocked": false,
-      "ms": 868,
+      "ms": 862,
       "error": null,
       "assertions": [
         {
@@ -474,7 +474,7 @@
         {
           "name": "refund accepted",
           "ok": true,
-          "detail": "201 {\"refund\":{\"id\":17,\"payment_id\":145,\"order_id\":174,\"amount\":\"10.00\",\"reason\":\"QA\",\"status\":\"done\",\"created_by\":1,\"create"
+          "detail": "201 {\"refund\":{\"id\":21,\"payment_id\":153,\"order_id\":188,\"amount\":\"10.00\",\"reason\":\"QA\",\"status\":\"done\",\"created_by\":1,\"create"
         },
         {
           "name": "refund recorded",
@@ -498,7 +498,7 @@
       "title": "POS payment totals and discount clamp",
       "pass": true,
       "blocked": false,
-      "ms": 589,
+      "ms": 527,
       "error": null,
       "assertions": [
         {
@@ -528,7 +528,7 @@
       "title": "Duplicate payment under concurrency",
       "pass": true,
       "blocked": false,
-      "ms": 721,
+      "ms": 668,
       "error": null,
       "assertions": [
         {
@@ -553,13 +553,13 @@
       "title": "Delivery dispatch",
       "pass": true,
       "blocked": false,
-      "ms": 1237,
+      "ms": 1173,
       "error": null,
       "assertions": [
         {
           "name": "delivery created",
           "ok": true,
-          "detail": "201 {\"delivery\":{\"id\":13,\"order_id\":177,\"driver_id\":null,\"zone_id\":1,\"address_id\":null,\"status\":\"pending\",\"fee\":\"20.00\",\"ass"
+          "detail": "201 {\"delivery\":{\"id\":15,\"order_id\":191,\"driver_id\":null,\"zone_id\":1,\"address_id\":null,\"status\":\"pending\",\"fee\":\"20.00\",\"ass"
         },
         {
           "name": "delivery appears on the board",
@@ -598,7 +598,7 @@
       "title": "Multiple branches",
       "pass": true,
       "blocked": false,
-      "ms": 836,
+      "ms": 831,
       "error": null,
       "assertions": [
         {
@@ -619,7 +619,7 @@
         {
           "name": "branch-2 manager can order",
           "ok": true,
-          "detail": "201 {\"order\":{\"id\":178,\"code\":\"ORD-1178\",\"type\":\"takeaway\",\"table_id\":null,\"status\":\"open\",\"subtotal\":\"220.00\",\"discount\":\"0"
+          "detail": "201 {\"order\":{\"id\":192,\"code\":\"ORD-1192\",\"type\":\"takeaway\",\"table_id\":null,\"status\":\"open\",\"subtotal\":\"220.00\",\"discount\":\"0"
         },
         {
           "name": "order lands on the manager's branch",
@@ -643,7 +643,7 @@
       "title": "API surface sweep (no server errors)",
       "pass": true,
       "blocked": false,
-      "ms": 7960,
+      "ms": 7696,
       "error": null,
       "assertions": [
         {
@@ -663,7 +663,7 @@
       "title": "Error states",
       "pass": true,
       "blocked": false,
-      "ms": 500,
+      "ms": 571,
       "error": null,
       "assertions": [
         {
@@ -703,7 +703,7 @@
       "title": "Database integrity",
       "pass": true,
       "blocked": false,
-      "ms": 591,
+      "ms": 592,
       "error": null,
       "assertions": [
         {
@@ -743,7 +743,7 @@
       "title": "Security checks (token, headers, rate limit)",
       "pass": true,
       "blocked": false,
-      "ms": 1030,
+      "ms": 967,
       "error": null,
       "assertions": [
         {
@@ -783,7 +783,7 @@
       "title": "Mobile responsiveness (static + live markup)",
       "pass": true,
       "blocked": false,
-      "ms": 22,
+      "ms": 122,
       "error": null,
       "assertions": [
         {
@@ -799,7 +799,7 @@
         {
           "name": "pages use responsive utilities",
           "ok": true,
-          "detail": "20/26 files"
+          "detail": "21/27 files"
         },
         {
           "name": "viewport meta present on the POS",
@@ -813,7 +813,7 @@
       "title": "Desktop layouts (live pages render)",
       "pass": true,
       "blocked": false,
-      "ms": 32,
+      "ms": 147,
       "error": null,
       "assertions": [
         {
@@ -839,42 +839,152 @@
         {
           "name": "pages show a loading state",
           "ok": true,
-          "detail": "10/20"
+          "detail": "11/21"
         },
         {
           "name": "pages show an empty state",
           "ok": true,
-          "detail": "17/20"
+          "detail": "18/21"
         }
       ]
     },
     {
       "id": "s29-17",
       "title": "Reservations",
-      "pass": false,
-      "blocked": true,
-      "ms": 0,
+      "pass": true,
+      "blocked": false,
+      "ms": 2580,
       "error": null,
       "assertions": [
         {
-          "name": "no reservations module yet (spec section 7 is not built)",
-          "ok": false,
-          "detail": "blocked"
+          "name": "the site refuses booking while the flag is off",
+          "ok": true,
+          "detail": "503"
+        },
+        {
+          "name": "availability loads with time slots",
+          "ok": true,
+          "detail": "200"
+        },
+        {
+          "name": "there is a bookable slot",
+          "ok": true,
+          "detail": "12:00"
+        },
+        {
+          "name": "a time outside opening hours is refused",
+          "ok": true,
+          "detail": "400"
+        },
+        {
+          "name": "a party size of zero is refused",
+          "ok": true,
+          "detail": "400"
+        },
+        {
+          "name": "a guest can book from the site",
+          "ok": true,
+          "detail": "201 {\"reservation\":{\"id\":11,\"code\":\"RES-11\",\"status\":\"pending\",\"date\":\"Thu Dec 10\",\"time\":\"12:00\",\"party_size\":2,\"table_label\":\"طاولة 1\"}}"
+        },
+        {
+          "name": "booking has a code",
+          "ok": true,
+          "detail": "RES-11"
+        },
+        {
+          "name": "a table was assigned automatically",
+          "ok": true,
+          "detail": "طاولة 1"
+        },
+        {
+          "name": "the guest can look the booking up by code and phone",
+          "ok": true,
+          "detail": "200"
+        },
+        {
+          "name": "a different phone cannot read the booking",
+          "ok": true,
+          "detail": "404"
+        },
+        {
+          "name": "the floor confirms the booking",
+          "ok": true,
+          "detail": "200"
+        },
+        {
+          "name": "the guest is seated and the table is taken",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "the table is marked occupied",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "the booking completes",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "the table is free again",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "every step is in the event trail",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "a completed booking cannot go backwards",
+          "ok": true,
+          "detail": "400"
+        },
+        {
+          "name": "a walk-in can join the waiting list",
+          "ok": true,
+          "detail": "201"
+        },
+        {
+          "name": "a waiting guest can be seated",
+          "ok": true,
+          "detail": "200 {\"reservation\":{\"id\":12,\"branch_id\":1,\"customer_id\":null,\"name\":\"QA انتظار\",\"phone\":\"01220517125\",\"p"
+        },
+        {
+          "name": "the day list and its summary load",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "the floor plan loads with tables and zones",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "a cook cannot create a booking",
+          "ok": true,
+          "detail": ""
         }
       ]
     },
     {
       "id": "s29-26",
       "title": "Concurrent reservations",
-      "pass": false,
-      "blocked": true,
-      "ms": 0,
+      "pass": true,
+      "blocked": false,
+      "ms": 417,
       "error": null,
       "assertions": [
         {
-          "name": "no reservations module yet (spec section 7 is not built)",
-          "ok": false,
-          "detail": "blocked"
+          "name": "exactly one of two simultaneous bookings takes the table",
+          "ok": true,
+          "detail": "201 / 409"
+        },
+        {
+          "name": "the table holds one booking for that window",
+          "ok": true,
+          "detail": "1"
         }
       ]
     },
@@ -898,7 +1008,7 @@
       "title": "Business rules across modules",
       "pass": true,
       "blocked": false,
-      "ms": 266,
+      "ms": 279,
       "error": null,
       "assertions": [
         {
@@ -921,10 +1031,10 @@
   ],
   "totals": {
     "items": 27,
-    "passed": 24,
+    "passed": 26,
     "failed": 0,
-    "blocked": 3,
-    "assertions": 129,
-    "failed_assertions": 3
+    "blocked": 1,
+    "assertions": 151,
+    "failed_assertions": 1
   }
 }

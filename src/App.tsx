@@ -7,6 +7,7 @@ import Cashier from './pages/Cashier';
 import Kitchen from './pages/Kitchen';
 import Orders from './pages/Orders';
 import Tables from './pages/Tables';
+import Reservations from './pages/Reservations';
 import MenuPage from './pages/MenuPage';
 import Promotions from './pages/Promotions';
 import SiteContent from './pages/SiteContent';
@@ -53,6 +54,7 @@ export default function App() {
       {safePage === 'kitchen' && <Kitchen />}
       {safePage === 'orders' && <Orders />}
       {safePage === 'tables' && <Tables onOpenTable={goCashier} />}
+      {safePage === 'reservations' && <Reservations />}
       {safePage === 'menu' && <MenuPage />}
       {safePage === 'promotions' && <Promotions />}
       {safePage === 'content' && <SiteContent />}

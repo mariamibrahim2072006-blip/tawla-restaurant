@@ -114,6 +114,7 @@ function permissionFor(path, method) {
   if (path.startsWith('/menu')) return method === 'GET' ? 'menu.read' : 'menu.write';
   if (path === '/stock/movements') return 'stock.movements';
   if (path.startsWith('/stock')) return method === 'GET' ? 'stock.read' : 'stock.write';
+  if (path.startsWith('/reservations')) return method === 'GET' ? 'tables.read' : 'tables.write';
   if (path.startsWith('/tables')) return method === 'GET' ? 'tables.read' : 'tables.write';
   if (path === '/delivery/mine') return 'orders.read';
   if (/^\/delivery\/\d+\/status$/.test(path)) return 'orders.read';
@@ -661,6 +662,121 @@ async function loadOrder(id) {
   return { ...o, items, table_label: t ? `${t.zone} · ${t.label}` : null };
 }
 
+// ---------------------------------------------------------------- reservations (section 7)
+// One booking engine for the site, the phone and the floor. Overlap is refused by the
+// database (reservations_no_double_booking), so two people pressing book at the same
+// second cannot both get the same table.
+const RES_DEFAULT_MIN = 90;
+const RES_TRANSITIONS = {
+  pending: ['confirmed', 'cancelled', 'seated'],
+  confirmed: ['seated', 'cancelled', 'no_show'],
+  seated: ['completed', 'cancelled'],
+  waiting: ['seated', 'cancelled'],
+  completed: [],
+  cancelled: [],
+  no_show: [],
+};
+
+function resSlots(opens = '12:00', closes = '23:30') {
+  const [oh, om] = String(opens).split(':').map(Number);
+  const [ch, cm] = String(closes).split(':').map(Number);
+  const out = [];
+  for (let m = oh * 60 + (om || 0); m <= ch * 60 + (cm || 0) - 30; m += 30) {
+    out.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
+  }
+  return out;
+}
+
+/** Opening hours for a weekday from branch_hours, with a sensible default. */
+async function hoursFor(branchId, dateStr) {
+  try {
+    const dow = new Date(`${dateStr}T12:00:00Z`).getUTCDay();
+    const [row] = await db()`select opens, closes, closed from branch_hours
+      where branch_id = ${branchId} and dow = ${dow} limit 1`;
+    if (row) return { opens: row.opens, closes: row.closes, closed: !!row.closed };
+  } catch {}
+  return { opens: '12:00', closes: '23:30', closed: false };
+}
+
+const resStart = (dateStr, timeStr) => db()`select (${`${dateStr} ${timeStr}`}::timestamp at time zone ${TZ}) as t`;
+
+/** Tables that can host this party in this window, smallest first. */
+async function freeTables(branchId, partySize, startIso, endIso, zonePref) {
+  const rows = await db()`select t.id, t.label, t.zone, t.seats
+    from dining_tables t
+    where t.seats >= ${partySize}
+      and (t.branch_id = ${branchId} or t.branch_id is null)
+      and (${zonePref || null}::text is null or t.zone = ${zonePref || null})
+      and not exists (
+        select 1 from reservations r
+        where r.table_id = t.id
+          and r.status in ('pending', 'confirmed', 'seated')
+          and tstzrange(r.reserved_at, r.ends_at) && tstzrange(${startIso}::timestamptz, ${endIso}::timestamptz)
+      )
+    order by t.seats asc, t.id asc`;
+  return rows;
+}
+
+async function logReservationEvent(id, from, to, actorId, note = null) {
+  try {
+    let uid = null;
+    if (actorId) {
+      const [u] = await db()`select id from users where id = ${actorId} limit 1`;
+      uid = u ? Number(u.id) : null;
+    }
+    await db()`insert into reservation_events (reservation_id, from_status, to_status, actor_user_id, note)
+      values (${id}, ${from ?? null}, ${to}, ${uid}, ${note})`;
+  } catch (e) { console.error('reservation event', e.message); }
+}
+
+/**
+ * Creates a booking. Returns { reservation } or { error, status, waitlist }.
+ * Tries every table that fits, because the database may refuse one under a race.
+ */
+async function createReservation(o) {
+  const startRow = await resStart(o.date, o.time);
+  const start = startRow[0].t;
+  const duration = Math.max(30, Math.min(240, Number(o.duration) || RES_DEFAULT_MIN));
+  const startIso = new Date(start).toISOString();
+  const endIso = new Date(new Date(start).getTime() + duration * 60000).toISOString();
+
+  let candidates;
+  if (o.tableId) {
+    const [t] = await db()`select id from dining_tables where id = ${Number(o.tableId)}`;
+    candidates = t ? [t] : [];
+  } else {
+    candidates = await freeTables(o.branchId, o.partySize, startIso, endIso, o.zonePref);
+  }
+  if (!candidates.length) {
+    return { error: 'لا توجد طاولة متاحة في هذا الوقت', status: 409, waitlist: true };
+  }
+  for (const t of candidates) {
+    try {
+      const [row] = await db()`insert into reservations
+          (branch_id, name, phone, party_size, reserved_at, ends_at, duration_min, table_id, status, notes, source, vip, deposit, zone_pref, customer_id)
+        values (${o.branchId}, ${o.name}, ${o.phone}, ${o.partySize}, ${startIso}::timestamptz, ${endIso}::timestamptz,
+                ${duration}, ${t.id}, ${o.status || 'pending'}, ${o.notes || null}, ${o.source || 'phone'},
+                ${!!o.vip}, ${Number(o.deposit) || 0}, ${o.zonePref || null},
+                ${o.customerId || null}::int)
+        returning *`;
+      const [withCode] = await db()`update reservations set code = ${`RES-${row.id}`} where id = ${row.id} returning *`;
+      await logReservationEvent(row.id, null, row.status, o.actorId, o.source === 'web' ? 'حجز من الموقع' : null);
+      return { reservation: withCode };
+    } catch (e) {
+      // 23P01: the exclusion constraint refused this table for this window.
+      if (e.code === '23P01' || /conflicting key/.test(String(e.message))) continue;
+      throw e;
+    }
+  }
+  return { error: 'لا توجد طاولة متاحة في هذا الوقت', status: 409, waitlist: true };
+}
+
+async function reservationView(id) {
+  const [r] = await db()`select r.*, t.label as table_label, t.zone as table_zone, t.seats as table_seats
+    from reservations r left join dining_tables t on t.id = r.table_id where r.id = ${id}`;
+  return r || null;
+}
+
 // ---------------------------------------------------------------- kitchen (KDS)
 // The stations from the spec (9.17-9.22). A menu category is mapped to one of
 // them; an item with no mapping falls back to the hot kitchen.
@@ -1039,6 +1155,101 @@ Sitemap: ${base}/sitemap.xml
     const [review] = await db()`select rating, comment, reply from reviews where order_id = ${order.id} order by id desc limit 1`;
     return json({ order: { code: order.code, status: order.status, total: order.total, created_at: order.created_at, items,
       delivery: delivery || null, review: review || null } });
+  }
+
+  // ---------- reservations from the site (section 7) ----------
+  if (path === '/public/reservations/availability' && method === 'GET') {
+    const [flag] = await db()`select enabled from feature_flags where key = 'storefront.reservations'`;
+    if (flag && flag.enabled === false) {
+      return json({ error: 'الحجز من الموقع متوقف حالياً، كلّمنا على الهاتف', code: 'disabled' }, 503);
+    }
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('date') || '')
+      ? url.searchParams.get('date') : (await db()`select (now() at time zone ${TZ})::date as d`)[0].d;
+    const dateStr = String(date).slice(0, 10);
+    const party = Math.max(1, Math.min(30, num(url.searchParams.get('party_size'), 2)));
+    const [branch] = await db()`select id from branches where active = true and deleted_at is null order by id limit 1`;
+    const branchId = branch ? Number(branch.id) : 1;
+    const hours = await hoursFor(branchId, dateStr);
+    if (hours.closed) return json({ date: dateStr, closed: true, slots: [], party_size: party });
+    const tables = await db()`select id, seats, zone from dining_tables
+      where seats >= ${party} and (branch_id = ${branchId} or branch_id is null) order by seats, id`;
+    const booked = await db()`select table_id, reserved_at, ends_at from reservations
+      where branch_id = ${branchId} and status in ('pending', 'confirmed', 'seated')
+        and (reserved_at at time zone ${TZ})::date = ${dateStr}::date`;
+    const [{ now }] = await db()`select now() as now`;
+    const slots = resSlots(hours.opens, hours.closes).map((time) => {
+      const start = new Date(`${dateStr}T${time}:00`).getTime();
+      const end = start + RES_DEFAULT_MIN * 60000;
+      const free = tables.filter((t) => !booked.some((b) => Number(b.table_id) === Number(t.id)
+        && new Date(b.reserved_at).getTime() < end && new Date(b.ends_at).getTime() > start)).length;
+      const past = new Date(`${dateStr}T${time}:00+02:00`).getTime() < new Date(now).getTime();
+      return { time, free, available: free > 0 && !past };
+    });
+    return json({ date: dateStr, party_size: party, opens: hours.opens, closes: hours.closes, slots });
+  }
+
+  if (path === '/public/reservations' && method === 'POST') {
+    const [flag] = await db()`select enabled from feature_flags where key = 'storefront.reservations'`;
+    if (flag && flag.enabled === false) {
+      return json({ error: 'الحجز من الموقع متوقف حالياً، كلّمنا على الهاتف', code: 'disabled' }, 503);
+    }
+    const ip = clientIp(req);
+    const [{ recent }] = await db()`select count(*)::int as recent from audit_logs
+      where action = 'public.reservation' and ip = ${ip} and created_at > now() - interval '10 minutes'`;
+    if (recent >= 5) return json({ error: 'محاولات حجز كثيرة من نفس الجهاز، حاول بعد قليل' }, 429);
+
+    const name = String(body.name || '').trim();
+    const phone = String(body.phone || '').trim();
+    const date = String(body.date || '');
+    const time = String(body.time || '');
+    const party = num(body.party_size, 0);
+    if (name.length < 2) return json({ error: 'الاسم مطلوب' }, 400);
+    if (!/^[0-9+\s-]{8,20}$/.test(phone)) return json({ error: 'رقم الهاتف غير صحيح' }, 400);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: 'التاريخ غير صحيح' }, 400);
+    if (!/^\d{2}:\d{2}$/.test(time)) return json({ error: 'الوقت غير صحيح' }, 400);
+    if (party < 1 || party > 30) return json({ error: 'عدد الضيوف غير صحيح' }, 400);
+    const [{ now }] = await db()`select now() as now`;
+    if (new Date(`${date}T${time}:00+02:00`).getTime() < new Date(now).getTime() - 60000) {
+      return json({ error: 'لا يمكن الحجز في وقت مضى' }, 400);
+    }
+    const [branch] = await db()`select id from branches where active = true and deleted_at is null order by id limit 1`;
+    const branchId = branch ? Number(branch.id) : 1;
+    const hours = await hoursFor(branchId, date);
+    if (hours.closed) return json({ error: 'المطعم مغلق في هذا اليوم' }, 400);
+    if (!resSlots(hours.opens, hours.closes).includes(time)) {
+      return json({ error: `الحجز متاح من ${hours.opens} إلى ${hours.closes}` }, 400);
+    }
+    const [cust] = await db()`select id from customers where phone = ${phone} limit 1`;
+    const made = await createReservation({
+      branchId, name: name.slice(0, 80), phone, partySize: party, date, time,
+      notes: body.notes ? String(body.notes).slice(0, 300) : null,
+      source: 'web', status: 'pending', customerId: cust ? cust.id : null,
+    });
+    if (made.error) {
+      await audit(req, 'public.reservation.refused', { actorKind: 'customer', entity: 'reservation', meta: { date, time, party } });
+      return json({ error: made.error, code: made.waitlist ? 'waitlist' : undefined, waitlist: !!made.waitlist }, made.status || 409);
+    }
+    await audit(req, 'public.reservation', { actorKind: 'customer', entity: 'reservation', entityId: made.reservation.id, meta: { date, time, party } });
+    return json({ reservation: {
+      id: made.reservation.id, code: made.reservation.code, status: made.reservation.status,
+      date: String(made.reservation.reserved_at).slice(0, 10), time, party_size: party,
+      table_label: (await reservationView(made.reservation.id))?.table_label || null,
+    } }, 201);
+  }
+
+  const publicResMatch = path.match(/^\/public\/reservations\/([A-Za-z0-9-]+)$/);
+  if (publicResMatch && method === 'GET') {
+    const code = publicResMatch[1].toUpperCase();
+    const phone = String(url.searchParams.get('phone') || '').trim();
+    const [r] = await db()`select r.*, t.label as table_label from reservations r
+      left join dining_tables t on t.id = r.table_id where upper(r.code) = ${code}`;
+    if (!r || !phone || String(r.phone).replace(/\s/g, '') !== phone.replace(/\s/g, '')) {
+      return json({ error: 'لا يوجد حجز بهذا الكود وهذا الرقم' }, 404);
+    }
+    return json({ reservation: {
+      code: r.code, status: r.status, name: r.name, party_size: r.party_size,
+      reserved_at: r.reserved_at, duration_min: r.duration_min, table_label: r.table_label, notes: r.notes,
+    } });
   }
 
   if (path === '/auth/login' && method === 'POST') {
@@ -2243,6 +2454,164 @@ Sitemap: ${base}/sitemap.xml
       await db()`update supplier_invoices set status = ${status} where id = ${id}`;
       await audit(req, 'supplier.payment', { actor: auth.id, entity: 'supplier_invoice', entityId: id, meta: { amount, status } });
       return json({ payment: pay, status, paid: newPaid });
+    }
+
+    // ---------- reservations (section 7) ----------
+    if (path === '/reservations' && method === 'GET') {
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('date') || '')
+        ? url.searchParams.get('date') : (await db()`select (now() at time zone ${TZ})::date as d`)[0].d;
+      const dayStr = String(day).slice(0, 10);
+      const status = String(url.searchParams.get('status') || '');
+      const rows = await db()`select r.*, t.label as table_label, t.zone as table_zone
+        from reservations r left join dining_tables t on t.id = r.table_id
+        where (r.reserved_at at time zone ${TZ})::date = ${dayStr}::date
+          and (${status || null}::text is null or r.status = ${status || null})
+        order by r.reserved_at asc, r.id asc`;
+      const [summary] = await db()`select
+          count(*)::int as total,
+          count(*) filter (where status in ('pending','confirmed'))::int as upcoming,
+          count(*) filter (where status = 'seated')::int as seated,
+          count(*) filter (where status = 'completed')::int as completed,
+          count(*) filter (where status = 'no_show')::int as no_show,
+          count(*) filter (where status = 'cancelled')::int as cancelled,
+          count(*) filter (where status = 'waiting')::int as waiting,
+          coalesce(sum(party_size) filter (where status in ('pending','confirmed','seated')), 0)::int as guests
+        from reservations
+        where (reserved_at at time zone ${TZ})::date = ${dayStr}::date`;
+      return json({ date: dayStr, reservations: rows, summary });
+    }
+
+    if (path === '/reservations/floor' && method === 'GET') {
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('date') || '')
+        ? url.searchParams.get('date') : (await db()`select (now() at time zone ${TZ})::date as d`)[0].d;
+      const dayStr = String(day).slice(0, 10);
+      const tables = await db()`select id, label, zone, seats, status from dining_tables order by zone, id`;
+      const booked = await db()`select r.id, r.code, r.table_id, r.name, r.phone, r.party_size, r.reserved_at,
+          r.ends_at, r.status, r.vip, r.notes
+        from reservations r
+        where (r.reserved_at at time zone ${TZ})::date = ${dayStr}::date
+          and r.status in ('pending','confirmed','seated')
+        order by r.reserved_at`;
+      return json({
+        date: dayStr,
+        zones: [...new Set(tables.map((t) => t.zone || 'الصالة'))],
+        tables: tables.map((t) => ({ ...t, reservations: booked.filter((b) => Number(b.table_id) === Number(t.id)) })),
+      });
+    }
+
+    if (path === '/reservations/waitlist' && method === 'GET') {
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('date') || '')
+        ? url.searchParams.get('date') : (await db()`select (now() at time zone ${TZ})::date as d`)[0].d;
+      const rows = await db()`select r.*, t.label as table_label from reservations r
+        left join dining_tables t on t.id = r.table_id
+        where r.status = 'waiting' and (r.reserved_at at time zone ${TZ})::date = ${String(day).slice(0, 10)}::date
+        order by r.created_at`;
+      return json({ date: String(day).slice(0, 10), waiting: rows });
+    }
+
+    if (path === '/reservations/waitlist' && method === 'POST') {
+      const name = String(body.name || '').trim();
+      const phone = String(body.phone || '').trim();
+      const party = num(body.party_size, 0);
+      if (name.length < 2) return json({ error: 'الاسم مطلوب' }, 400);
+      if (!/^[0-9+\s-]{8,20}$/.test(phone)) return json({ error: 'رقم الهاتف غير صحيح' }, 400);
+      if (party < 1 || party > 30) return json({ error: 'عدد الضيوف غير صحيح' }, 400);
+      const branch = await myBranchId(auth);
+      const [row] = await db()`insert into reservations
+          (branch_id, name, phone, party_size, reserved_at, ends_at, duration_min, status, notes, source)
+        values (${branch}, ${name.slice(0, 80)}, ${phone}, ${party}, now(), now() + interval '90 minutes',
+                ${RES_DEFAULT_MIN}, 'waiting', ${body.notes ? String(body.notes).slice(0, 300) : null}, 'walk_in')
+        returning *`;
+      const [withCode] = await db()`update reservations set code = ${`RES-${row.id}`} where id = ${row.id} returning *`;
+      await logReservationEvent(row.id, null, 'waiting', auth.id, 'قائمة انتظار');
+      return json({ reservation: withCode }, 201);
+    }
+
+    if (path === '/reservations' && method === 'POST') {
+      const name = String(body.name || '').trim();
+      const phone = String(body.phone || '').trim();
+      const party = num(body.party_size, 0);
+      const date = String(body.date || '');
+      const time = String(body.time || '');
+      if (name.length < 2) return json({ error: 'الاسم مطلوب' }, 400);
+      if (!/^[0-9+\s-]{8,20}$/.test(phone)) return json({ error: 'رقم الهاتف غير صحيح' }, 400);
+      if (party < 1 || party > 40) return json({ error: 'عدد الضيوف غير صحيح' }, 400);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) {
+        return json({ error: 'التاريخ أو الوقت غير صحيح' }, 400);
+      }
+      const branch = await myBranchId(auth);
+      const hours = await hoursFor(branch, date);
+      if (hours.closed) return json({ error: 'المطعم مغلق في هذا اليوم' }, 400);
+      const made = await createReservation({
+        branchId: branch, name: name.slice(0, 80), phone, partySize: party, date, time,
+        duration: num(body.duration_min, RES_DEFAULT_MIN),
+        notes: body.notes ? String(body.notes).slice(0, 300) : null,
+        tableId: num(body.table_id) || null, vip: !!body.vip, zonePref: body.zone_pref || null,
+        deposit: num(body.deposit, 0), source: ['web', 'phone', 'walk_in', 'app'].includes(body.source) ? body.source : 'phone',
+        status: body.status === 'confirmed' ? 'confirmed' : 'pending', actorId: auth.id,
+      });
+      if (made.error) return json({ error: made.error, waitlist: !!made.waitlist }, made.status || 409);
+      await audit(req, 'reservation.create', { actor: auth.id, entity: 'reservation', entityId: made.reservation.id,
+        meta: { date, time, party, table: made.reservation.table_id } });
+      return json({ reservation: await reservationView(made.reservation.id) }, 201);
+    }
+
+    const resMatch = path.match(/^\/reservations\/(\d+)$/);
+    if (resMatch && method === 'PATCH') {
+      const id = Number(resMatch[1]);
+      const [r] = await db()`select * from reservations where id = ${id}`;
+      if (!r) return json({ error: 'الحجز غير موجود' }, 404);
+      const next = body.status ? String(body.status) : null;
+      if (next && !(RES_TRANSITIONS[r.status] || []).includes(next)) {
+        return json({ error: `لا يمكن الانتقال من ${r.status} إلى ${next}` }, 400);
+      }
+      // Seating a guest from the waiting list has no table yet: give them the smallest
+      // free one that fits, and only refuse when the floor is full.
+      let seatTable = num(body.table_id) || r.table_id || null;
+      if (next === 'seated' && !seatTable) {
+        const [t] = await db()`select id from dining_tables
+          where status = 'free' and seats >= ${r.party_size} order by seats, id limit 1`;
+        seatTable = t ? Number(t.id) : null;
+        if (!seatTable) return json({ error: 'لا توجد طاولة متاحة للجلوس الآن' }, 409);
+      }
+      try {
+        if (next === 'seated') {
+          const tableId = seatTable;
+          // Seating takes the table for the rest of the booking window, so the floor
+          // plan and the overlap rule both see it.
+          await db()`update reservations set status = 'seated', seated_at = now(),
+              table_id = ${tableId}, ends_at = greatest(ends_at, now() + interval '30 minutes'), updated_at = now()
+            where id = ${id}`;
+          await db()`update dining_tables set status = 'occupied' where id = ${tableId}`;
+        } else if (next === 'completed' || next === 'cancelled' || next === 'no_show') {
+          await db()`update reservations set status = ${next}, updated_at = now(),
+              cancelled_reason = ${next === 'cancelled' ? (body.reason ? String(body.reason).slice(0, 200) : null) : r.cancelled_reason}
+            where id = ${id}`;
+          if (r.table_id) {
+            await db()`update dining_tables set status = 'free' where id = ${r.table_id}
+              and not exists (select 1 from reservations x where x.table_id = ${r.table_id}
+                and x.status = 'seated' and x.id <> ${id})`;
+          }
+        } else {
+          await db()`update reservations set status = coalesce(${next}, status),
+              table_id = coalesce(${num(body.table_id) || null}::int, table_id),
+              notes = coalesce(${body.notes ? String(body.notes).slice(0, 300) : null}, notes),
+              vip = coalesce(${body.vip != null ? !!body.vip : null}::boolean, vip),
+              deposit = coalesce(${body.deposit != null ? num(body.deposit, 0) : null}::numeric, deposit),
+              deposit_paid = coalesce(${body.deposit_paid != null ? !!body.deposit_paid : null}::boolean, deposit_paid),
+              updated_at = now()
+            where id = ${id}`;
+        }
+      } catch (e) {
+        if (e.code === '23P01' || /conflicting key/.test(String(e.message))) {
+          return json({ error: 'الطاولة محجوزة في هذا الوقت', code: 'conflict' }, 409);
+        }
+        throw e;
+      }
+      if (next && next !== r.status) await logReservationEvent(id, r.status, next, auth.id, body.note || null);
+      await audit(req, 'reservation.update', { actor: auth.id, entity: 'reservation', entityId: id,
+        meta: { from: r.status, to: next } });
+      return json({ reservation: await reservationView(id) });
     }
 
     // ---------- kitchen display (KDS) ----------

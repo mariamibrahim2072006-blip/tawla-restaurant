@@ -42,6 +42,19 @@ export default function Storefront() {
   const [trackCode, setTrackCode] = useState('');
   const [trackPhone, setTrackPhone] = useState('');
   const [track, setTrack] = useState<any>(null);
+  // Reservation form (section 7). The whole block disappears when the restaurant
+  // switches storefront.reservations off, so the site never offers what does not exist.
+  const [resDay, setResDay] = useState(() => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' }));
+  const [resParty, setResParty] = useState('2');
+  const [resTime, setResTime] = useState('');
+  const [resSlots, setResSlots] = useState<{ time: string; free: number; available: boolean }[]>([]);
+  const [resOff, setResOff] = useState(false);
+  const [resName, setResName] = useState('');
+  const [resPhone, setResPhone] = useState('');
+  const [resNotes, setResNotes] = useState('');
+  const [resBusy, setResBusy] = useState(false);
+  const [resError, setResError] = useState<string | null>(null);
+  const [resDone, setResDone] = useState<{ code: string; time: string; table_label: string | null } | null>(null);
   const [trackErr, setTrackErr] = useState<string | null>(null);
   const [offers, setOffers] = useState<{ name: string; message: string }[]>([]);
   const [banners, setBanners] = useState<{ id: number; title: string; subtitle: string | null; image_url: string | null; link_url: string | null; position: string }[]>([]);
@@ -174,6 +187,43 @@ export default function Storefront() {
       setRateMsg(e.message);
     } finally {
       setRateBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const r = await fetch(`${apiBase}/public/reservations/availability?date=${resDay}&party_size=${resParty}`);
+        const body = await r.json().catch(() => ({}));
+        if (!alive) return;
+        if (r.status === 503) { setResOff(true); return; }
+        setResOff(false);
+        setResSlots(Array.isArray(body.slots) ? body.slots : []);
+        const first = (body.slots || []).find((x: any) => x.available);
+        setResTime((prev: string) => (prev && (body.slots || []).some((x: any) => x.time === prev && x.available) ? prev : first ? first.time : ''));
+      } catch { if (alive) setResOff(true); }
+    })();
+    return () => { alive = false; };
+  }, [resDay, resParty]);
+
+  const bookTable = async () => {
+    setResBusy(true);
+    setResError(null);
+    try {
+      const r = await fetch(`${apiBase}/public/reservations`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: resName, phone: resPhone, date: resDay, time: resTime, party_size: Number(resParty), notes: resNotes }),
+      });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(body.error || 'تعذر إتمام الحجز');
+      setResDone({ code: body.reservation.code, time: body.reservation.time, table_label: body.reservation.table_label });
+      setResName(''); setResPhone(''); setResNotes('');
+    } catch (e: any) {
+      setResError(e.message);
+    } finally {
+      setResBusy(false);
     }
   };
 
@@ -361,6 +411,47 @@ export default function Storefront() {
             </div>
           )}
         </section>
+        {!resOff && (
+          <section className="mt-12 card p-5">
+            <h2 className="text-xl">احجز طاولتك</h2>
+            <p className="text-[12px] text-ink-500 mt-1">اختر اليوم وعدد الضيوف، وحدد الوقت المتاح. الحجز يصل مباشرة إلى الصالة.</p>
+            {resDone ? (
+              <div className="mt-4 rounded-xl bg-emerald-50 border border-emerald-100 p-4">
+                <div className="font-extrabold">تم تسجيل حجزك <span className="num">{resDone.code}</span></div>
+                <div className="text-[13px] text-ink-600 mt-1">
+                  {resDay} · {resDone.time} · {resParty} أفراد{resDone.table_label ? ` · ${resDone.table_label}` : ''}
+                </div>
+                <div className="text-[12px] text-ink-500 mt-1">احتفظ بالكود لتأكيد الحجز أو تعديله على الهاتف.</div>
+                <button className="btn-ghost mt-3" onClick={() => setResDone(null)}>حجز آخر</button>
+              </div>
+            ) : (
+              <>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <input type="date" className="field max-w-[170px] num" value={resDay} onChange={(e) => setResDay(e.target.value)} />
+                  <select className="field max-w-[150px]" value={resParty} onChange={(e) => setResParty(e.target.value)}>
+                    {[1, 2, 3, 4, 5, 6, 7, 8, 10, 12].map((n) => <option key={n} value={n}>{n} أفراد</option>)}
+                  </select>
+                  <input className="field max-w-[180px]" value={resName} onChange={(e) => setResName(e.target.value)} placeholder="الاسم" />
+                  <input className="field max-w-[180px] num" value={resPhone} onChange={(e) => setResPhone(e.target.value)} placeholder="رقم الهاتف" dir="ltr" />
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {resSlots.length === 0 && <span className="text-[13px] text-ink-400">لا توجد أوقات متاحة في هذا اليوم، جرّب يوماً آخر أو كلّمنا هاتفياً.</span>}
+                  {resSlots.filter((sl) => sl.available).map((sl) => (
+                    <button key={sl.time} onClick={() => setResTime(sl.time)}
+                      className={`chip num border ${resTime === sl.time ? 'bg-ember-500 text-white border-ember-500' : 'bg-ink-50 border-ink-100 text-ink-600'}`}>
+                      {sl.time}
+                    </button>
+                  ))}
+                </div>
+                <input className="field mt-3" value={resNotes} onChange={(e) => setResNotes(e.target.value)} placeholder="ملاحظات (اختياري)" />
+                {resError && <div className="mt-3 text-[13px] text-rose-600 font-semibold">{resError}</div>}
+                <button onClick={bookTable} disabled={resBusy || !resTime || !resName || !resPhone} className="btn-primary mt-3 disabled:opacity-50">
+                  {resBusy ? 'جاري الحجز…' : 'تأكيد الحجز'}
+                </button>
+              </>
+            )}
+          </section>
+        )}
       </main>
 
       {(cartOpen || checkout) && (

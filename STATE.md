@@ -852,3 +852,39 @@ tampering, refund permissions, audit fields, IDOR on deliveries, payment concurr
 What is still missing is stated in `SECURITY.md` without softening: MFA/OTP/password reset,
 session revocation, login notifications, tenant isolation, SAST/DAST, and any third-party
 security review.
+
+## Section 7 — reservations, built after Phase 12 (7 December 2026, 4:30 AM EET)
+
+The flag `storefront.reservations` was switched off first, because it was advertising a
+module that did not exist. The storefront had no reservation UI at all, so nothing was
+being offered - but the console claimed otherwise.
+
+Then section 7 was built properly: 17 done, 6 partial, 0 not started.
+
+- Database (`db/schema-v13.sql`): the reservations table gained a public code, an end
+  time, VIP, deposit, zone preference, reminder time, seated time and cancel reason; a
+  `reservation_events` trail; and `reservations_no_double_booking`, a GiST exclusion
+  constraint on (table, time range) for pending/confirmed/seated bookings. Double
+  booking is now impossible from any code path, not just from the booking screen.
+- API: `GET /api/public/reservations/availability` (real half-hour slots from branch
+  hours and live bookings), `POST /api/public/reservations` (guest booking, rate
+  limited, flag-gated, 409 with a waiting-list offer when the floor is full),
+  `GET /api/public/reservations/:code?phone=` (guest lookup), and the desk side:
+  list with a day summary, floor plan, waiting list, create, and one PATCH that moves a
+  booking through confirmed/seated/completed/cancelled/no-show with a transition guard.
+- UI: a new الحجوزات screen in the POS (stats, date, booking list with actions, floor
+  plan by zone, waiting list, new-booking dialog that shows free tables per slot), and a
+  "احجز طاولتك" section on the site that disappears entirely when the flag is off.
+- Verified in a clean browser: the site shows 23 real time slots for the chosen day and
+  a slot can be selected; the POS الحجوزات screen renders the floor with its zones.
+- Tests: s29-17 and s29-26 now pass. The suite books from the site, refuses a time
+  outside hours and a zero party, looks the booking up by code and phone, refuses a
+  wrong phone, confirms, seats (table goes occupied), completes (table goes free),
+  refuses a backwards transition, seats a walk-in from the waiting list, and fires two
+  simultaneous bookings at one table to prove exactly one wins. Section 29 is now
+  26 passed, 0 failed, 1 blocked (offline POS).
+- Partial and labelled as such: table preferences are not in the site form, parties
+  larger than one table are refused rather than joined, private events have no package,
+  deposits are recorded but not charged (no gateway), and reminders have a timestamp but
+  no sender.
+- The flag is back on, now that the feature behind it exists.

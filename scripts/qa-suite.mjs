@@ -13,7 +13,7 @@ const sql = neon(DB_URL);
 const STARTED = new Date();
 const MANAGER_PIN = '1234';
 
-const created = { orders: [], staff: [], names: [], drivers: [], phones: [] };
+const created = { orders: [], staff: [], names: [], drivers: [], phones: [], reservations: [] };
 const results = [];
 let current = null;
 
@@ -498,8 +498,90 @@ let cancelledOrderId = null;
     ok('pages show an empty state', withEmpty.length >= pages.length - 5, `${withEmpty.length}/${pages.length}`);
   });
 
-  blocked('s29-17', 'Reservations', 'no reservations module yet (spec section 7 is not built)');
-  blocked('s29-26', 'Concurrent reservations', 'no reservations module yet (spec section 7 is not built)');
+  const resDay = (() => {
+    const d = new Date(Date.now() + 3 * 86400000);
+    return d.toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+  })();
+
+  await check('s29-17', 'Reservations', async () => {
+    const phone = `0122${String(STARTED.getTime()).slice(-7)}`;
+    created.phones.push(phone);
+    // The flag is the switch that decides whether the site offers booking at all.
+    await api('PUT', '/platform/flags/storefront.reservations', { token: M, body: { enabled: false } });
+    const off = await api('GET', `/public/reservations/availability?date=${resDay}&party_size=2`);
+    ok('the site refuses booking while the flag is off', off.status === 503, `${off.status}`);
+    await api('PUT', '/platform/flags/storefront.reservations', { token: M, body: { enabled: true } });
+
+    const avail = await api('GET', `/public/reservations/availability?date=${resDay}&party_size=2`);
+    ok('availability loads with time slots', avail.status === 200 && (avail.body.slots || []).length > 0, `${avail.status}`);
+    const slot = (avail.body.slots || []).find((x) => x.available);
+    ok('there is a bookable slot', !!slot, slot ? slot.time : 'none');
+
+    const bad = await api('POST', '/public/reservations', { body: { name: 'QA', phone, date: resDay, time: '03:00', party_size: 2 } });
+    ok('a time outside opening hours is refused', bad.status === 400, `${bad.status}`);
+    const badParty = await api('POST', '/public/reservations', { body: { name: 'QA', phone, date: resDay, time: slot?.time, party_size: 0 } });
+    ok('a party size of zero is refused', badParty.status === 400, `${badParty.status}`);
+
+    const booking = await api('POST', '/public/reservations', { body: { name: 'QA ضيف', phone, date: resDay, time: slot?.time, party_size: 2, notes: 'QA' } });
+    ok('a guest can book from the site', booking.status === 201, `${booking.status} ${JSON.stringify(booking.body).slice(0, 140)}`);
+    if (booking.status !== 201) return;
+    const res = booking.body.reservation;
+    created.reservations.push(res.id);
+    ok('booking has a code', /^RES-\d+$/.test(res.code || ''), res.code);
+    ok('a table was assigned automatically', !!res.table_label, res.table_label);
+
+    const look = await api('GET', `/public/reservations/${res.code}?phone=${encodeURIComponent(phone)}`);
+    ok('the guest can look the booking up by code and phone', look.status === 200 && look.body.reservation.code === res.code, `${look.status}`);
+    const wrongPhone = await api('GET', `/public/reservations/${res.code}?phone=01000000000`);
+    ok('a different phone cannot read the booking', wrongPhone.status === 404, `${wrongPhone.status}`);
+
+    const confirm = await api('PATCH', `/reservations/${res.id}`, { token: T.cashier, body: { status: 'confirmed' } });
+    ok('the floor confirms the booking', confirm.status === 200 && confirm.body.reservation.status === 'confirmed', `${confirm.status}`);
+    const seat = await api('PATCH', `/reservations/${res.id}`, { token: T.cashier, body: { status: 'seated' } });
+    ok('the guest is seated and the table is taken', seat.status === 200 && seat.body.reservation.status === 'seated');
+    ok('the table is marked occupied', (await sql`select status from dining_tables where id = ${seat.body.reservation.table_id}`)[0].status === 'occupied');
+    const done = await api('PATCH', `/reservations/${res.id}`, { token: T.cashier, body: { status: 'completed' } });
+    ok('the booking completes', done.status === 200 && done.body.reservation.status === 'completed');
+    ok('the table is free again', (await sql`select status from dining_tables where id = ${seat.body.reservation.table_id}`)[0].status === 'free');
+    ok('every step is in the event trail', (await sql`select count(*)::int n from reservation_events where reservation_id = ${res.id}`)[0].n >= 4);
+    const back = await api('PATCH', `/reservations/${res.id}`, { token: T.cashier, body: { status: 'confirmed' } });
+    ok('a completed booking cannot go backwards', back.status === 400, `${back.status}`);
+
+    const wait = await api('POST', '/reservations/waitlist', { token: T.cashier, body: { name: 'QA انتظار', phone, party_size: 3 } });
+    ok('a walk-in can join the waiting list', wait.status === 201 && wait.body.reservation.status === 'waiting', `${wait.status}`);
+    if (wait.status === 201) {
+      created.reservations.push(wait.body.reservation.id);
+      const seated = await api('PATCH', `/reservations/${wait.body.reservation.id}`, { token: T.cashier, body: { status: 'seated' } });
+      ok('a waiting guest can be seated', seated.status === 200, `${seated.status} ${JSON.stringify(seated.body).slice(0, 100)}`);
+      if (seated.status === 200) {
+        await api('PATCH', `/reservations/${wait.body.reservation.id}`, { token: T.cashier, body: { status: 'completed' } });
+        await sql`update dining_tables set status = 'free' where id = ${seated.body.reservation.table_id}`;
+      }
+    }
+    const list = await api('GET', `/reservations?date=${resDay}`, { token: T.cashier });
+    ok('the day list and its summary load', list.status === 200 && !!list.body.summary);
+    const floor = await api('GET', `/reservations/floor?date=${resDay}`, { token: T.cashier });
+    ok('the floor plan loads with tables and zones', floor.status === 200 && (floor.body.tables || []).length > 0);
+    ok('a cook cannot create a booking', (await api('POST', '/reservations', { token: T.kitchen, body: { name: 'QA', phone, party_size: 2, date: resDay, time: '19:00' } })).status === 403);
+  });
+
+  await check('s29-26', 'Concurrent reservations', async () => {
+    const phone = created.phones[0] || '01000000000';
+    const table = (await sql`select id from dining_tables where seats >= 2 order by id limit 1`)[0];
+    const time = '21:00';
+    const body = { name: 'QA تزامن', phone, party_size: 2, date: resDay, time, table_id: table.id };
+    const [a, b] = await Promise.all([
+      api('POST', '/reservations', { token: T.cashier, body }),
+      api('POST', '/reservations', { token: T.cashier, body }),
+    ]);
+    for (const r of [a, b]) if (r.status === 201 && r.body.reservation) created.reservations.push(r.body.reservation.id);
+    const wins = [a, b].filter((r) => r.status === 201).length;
+    ok('exactly one of two simultaneous bookings takes the table', wins === 1, `${a.status} / ${b.status}`);
+    const [{ n }] = await sql`select count(*)::int n from reservations
+      where table_id = ${table.id} and status in ('pending','confirmed','seated')
+        and (reserved_at at time zone 'Africa/Cairo')::date = ${resDay}::date`;
+    ok('the table holds one booking for that window', n === 1, `${n}`);
+  });
 
   blocked('s29-28', 'Offline POS synchronisation', 'no service worker or offline queue built yet');
 
@@ -539,6 +621,13 @@ async function cleanup() {
         try { await sql(`delete from ${t}`); } catch {}
       }
     } catch (e) { console.error('cleanup order', id, e.message); }
+  }
+  for (const id of created.reservations) {
+    try {
+      const [r] = await sql`select table_id from reservations where id = ${id}`;
+      await sql`delete from reservations where id = ${id}`;
+      if (r && r.table_id) await sql`update dining_tables set status = 'free' where id = ${r.table_id}`;
+    } catch {}
   }
   for (const id of created.staff) { try { await sql`delete from staff where id = ${id}`; } catch {} }
   for (const n of created.names) { try { await sql`delete from users where name = ${n}`; } catch {} }

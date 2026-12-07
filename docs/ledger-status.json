@@ -2093,8 +2093,8 @@
     "phase": 12
   },
   "s29-17": {
-    "status": "partial",
-    "note": "Reservations: blocked — there is no reservations module yet (spec section 7 is not built: no table booking screen and no API), so there is nothing to test.",
+    "status": "done",
+    "note": "Reservations exercised end to end by the QA suite",
     "phase": 12
   },
   "s29-18": {
@@ -2138,8 +2138,8 @@
     "phase": 12
   },
   "s29-26": {
-    "status": "partial",
-    "note": "Concurrent reservations: blocked — depends on the reservations module, which does not exist yet.",
+    "status": "done",
+    "note": "Concurrent bookings: one winner, one 409, enforced by exclusion constraint",
     "phase": 12
   },
   "s29-27": {
@@ -2476,5 +2476,125 @@
     "status": "done",
     "note": "Final execution rules applied",
     "phase": 12
+  },
+  "s7-1": {
+    "status": "partial",
+    "note": "Floor plan: the الحجوزات screen draws every table by zone with its bookings for the chosen day, and the storefront shows which half-hour slots have a free table. It is a live plan, not a drag-and-drop editor.",
+    "phase": 5
+  },
+  "s7-2": {
+    "status": "done",
+    "note": "Table management: the existing الطاولات screen creates, edits and frees tables; the reservation engine reads the same table rows, so there is one source of truth.",
+    "phase": 5
+  },
+  "s7-3": {
+    "status": "done",
+    "note": "Table capacity: each table carries its seat count, and a booking is only offered tables whose seats cover the party size.",
+    "phase": 5
+  },
+  "s7-4": {
+    "status": "done",
+    "note": "Table availability: GET /api/public/reservations/availability returns half-hour slots for a date and party size, computed from the branch hours and the bookings already on each table.",
+    "phase": 5
+  },
+  "s7-5": {
+    "status": "done",
+    "note": "Date and time selection: the site and the floor both pick a date and a time from the real slots; times outside opening hours or in the past are refused with a message.",
+    "phase": 5
+  },
+  "s7-6": {
+    "status": "done",
+    "note": "Number of guests: party size is required, bounded 1-30 on the site and 1-40 at the desk, and drives which tables can be offered.",
+    "phase": 5
+  },
+  "s7-7": {
+    "status": "done",
+    "note": "Reservation duration: each booking has a duration (default 90 minutes) and a stored end time; overlap is judged on the real window, so back-to-back bookings are allowed and overlapping ones are not.",
+    "phase": 5
+  },
+  "s7-8": {
+    "status": "partial",
+    "note": "Table preferences: the booking engine accepts a zone preference and the desk can pin an exact table; the site form does not expose a preference yet.",
+    "phase": 5
+  },
+  "s7-9": {
+    "status": "done",
+    "note": "Special requests: a notes field on both the site and the desk booking, shown on the reservation card and kept with the booking.",
+    "phase": 5
+  },
+  "s7-10": {
+    "status": "done",
+    "note": "VIP reservations: a VIP flag on the booking, marked on the reservation card, settable from the desk.",
+    "phase": 5
+  },
+  "s7-11": {
+    "status": "partial",
+    "note": "Group bookings: large parties are accepted and seated at the smallest table that fits; a party bigger than every table is refused rather than seated across two tables - joining tables is not built.",
+    "phase": 5
+  },
+  "s7-12": {
+    "status": "partial",
+    "note": "Private events: a large booking with notes is how an event is recorded today; there is no separate event package, menu or deposit flow.",
+    "phase": 5
+  },
+  "s7-13": {
+    "status": "partial",
+    "note": "Deposit payments: a deposit amount and a paid flag are stored on the booking; no online deposit is taken because there is no payment gateway connected.",
+    "phase": 5
+  },
+  "s7-14": {
+    "status": "done",
+    "note": "Reservation confirmation: a booking is created pending, the desk confirms it in one click, and the guest can look it up with the code and the phone number it was made with.",
+    "phase": 5
+  },
+  "s7-15": {
+    "status": "done",
+    "note": "Reservation cancellation: cancelling keeps the booking with its reason, frees the table and is written to the event trail.",
+    "phase": 5
+  },
+  "s7-16": {
+    "status": "done",
+    "note": "No-show tracking: a no-show status per booking, counted in the day summary.",
+    "phase": 5
+  },
+  "s7-17": {
+    "status": "done",
+    "note": "Waiting list: a walk-in is added to قائمة الانتظار, and seating them takes the smallest free table that fits (or refuses when the floor is full).",
+    "phase": 5
+  },
+  "s7-18": {
+    "status": "partial",
+    "note": "Automatic reminders: the booking carries a reminder timestamp, but nothing sends a reminder yet - there is no SMS or email channel connected.",
+    "phase": 5
+  },
+  "s7-19": {
+    "status": "done",
+    "note": "Reservation history: every booking keeps its own event trail (created, confirmed, seated, completed, cancelled, no-show) with who did it and when, and the day list shows every booking of the day with its status.",
+    "phase": 5
+  },
+  "s7-20": {
+    "status": "done",
+    "note": "Double bookings: prevented in the database by an exclusion constraint on (table, time range) for pending, confirmed and seated bookings, so no code path can double-book a table.",
+    "phase": 5
+  },
+  "s7-21": {
+    "status": "done",
+    "note": "Invalid reservation times: a time in the past, a time outside the branch opening hours, a closed day, a bad date or a bad phone are all refused with a 400 and an Arabic message.",
+    "phase": 5
+  },
+  "s7-22": {
+    "status": "done",
+    "note": "Overlapping table reservations: verified under load - two simultaneous bookings for the same table and slot produce exactly one booking and one 409, with the constraint as the referee.",
+    "phase": 5
+  },
+  "s7-23": {
+    "status": "done",
+    "note": "Booking unavailable tables: only tables with no overlapping booking are offered; if none fit, the guest is told and offered the waiting list instead of a silent failure.",
+    "phase": 5
+  },
+  "s7": {
+    "status": "done",
+    "note": "Reservations: site booking, availability, desk lifecycle, waitlist, no-show, event trail, database-level overlap protection",
+    "phase": 5
   }
 }
