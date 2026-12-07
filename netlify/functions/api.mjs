@@ -27,6 +27,7 @@ const ROLE_PERMISSIONS = {
     'reports.read', 'staff.read', 'staff.write', 'settings.read', 'settings.write',
     'finance.read', 'finance.write', 'kitchen.read', 'kitchen.write',
     'purchasing.request', 'purchasing.approve', 'customers.read', 'customers.write',
+    'hr.self', 'platform.admin',
   ],
   cashier: [
     'orders.read', 'orders.write', 'orders.cancel', 'menu.read',
@@ -47,10 +48,41 @@ const ROLE_PERMISSIONS = {
   driver: [
     'orders.read', 'settings.read',
   ],
+  // The platform owner: every restaurant permission plus the platform console.
+  super_admin: [
+    'orders.read', 'orders.write', 'orders.cancel', 'menu.read', 'menu.write',
+    'tables.read', 'tables.write', 'stock.read', 'stock.write', 'stock.movements',
+    'reports.read', 'staff.read', 'staff.write', 'settings.read', 'settings.write',
+    'finance.read', 'finance.write', 'kitchen.read', 'kitchen.write',
+    'purchasing.request', 'purchasing.approve', 'customers.read', 'customers.write',
+    'hr.self', 'platform.admin',
+  ],
 };
 
+// Role permissions are the constant above, adjusted by role_permission_overrides,
+// which the platform console writes. Loaded once per request.
+let PERM_OVERRIDES = new Map();
+async function loadPermOverrides() {
+  try {
+    const rows = await db()`select role, permission, allowed from role_permission_overrides`;
+    const next = new Map();
+    for (const r of rows) {
+      if (!next.has(r.role)) next.set(r.role, new Map());
+      next.get(r.role).set(r.permission, r.allowed);
+    }
+    PERM_OVERRIDES = next;
+  } catch { PERM_OVERRIDES = new Map(); }
+}
+
 function permissionsOf(role) {
-  return ROLE_PERMISSIONS[role] || ROLE_PERMISSIONS.cashier;
+  const base = ROLE_PERMISSIONS[role] || ROLE_PERMISSIONS.cashier;
+  const over = PERM_OVERRIDES.get(role);
+  if (!over || over.size === 0) return base;
+  const out = new Set(base);
+  for (const [perm, allowed] of over) {
+    if (allowed) out.add(perm); else out.delete(perm);
+  }
+  return [...out];
 }
 
 /** Which permission a route needs. Unknown routes fall back to a safe default. */
@@ -63,6 +95,8 @@ function permissionFor(path, method) {
   // Branch comparison is a report; managing branches is settings.
   if (path === '/branches/compare') return 'reports.read';
   if (path.startsWith('/branches')) return method === 'GET' ? 'settings.read' : 'settings.write';
+  // The super admin console is its own permission, held by the platform owner.
+  if (path.startsWith('/platform')) return 'platform.admin';
   if (path.startsWith('/crm')) return method === 'GET' ? 'customers.read' : 'customers.write';
   if (path === '/staff' || path.startsWith('/staff/')) {
     return method === 'GET' ? 'staff.read' : 'staff.write';
@@ -678,6 +712,22 @@ async function moveOrderStatus(orderId, status, actorId, note = null) {
 }
 
 export default async function handler(req) {
+  const started = Date.now();
+  const res = await handleRequest(req);
+  try {
+    const path = new URL(req.url).pathname.replace(/^\/api/, '').replace(/\/+$/, '') || '/';
+    const method = req.method.toUpperCase();
+    // Every write and every failure is kept; reads are sampled so a busy screen
+    // cannot flood the table.
+    const keep = method !== 'GET' || res.status >= 400 || Math.random() < 0.1;
+    if (keep && path !== '/health') {
+      await db()`insert into api_events (path, method, status, ms) values (${path.slice(0, 120)}, ${method}, ${res.status}, ${Date.now() - started})`;
+    }
+  } catch { /* monitoring must never break the response */ }
+  return res;
+}
+
+async function handleRequest(req) {
   const url = new URL(req.url);
   const path = url.pathname.replace(/^\/api/, '').replace(/\/+$/, '') || '/';
   const method = req.method.toUpperCase();
@@ -894,6 +944,10 @@ Sitemap: ${base}/sitemap.xml
       couponDiscount = v.discount;
     }
 
+    const [orderingFlag] = await db()`select enabled from feature_flags where key = 'storefront.ordering'`;
+    if (orderingFlag && orderingFlag.enabled === false) {
+      return json({ error: 'الطلب من الموقع متوقف حالياً، كلّمنا على الهاتف' }, 503);
+    }
     const [order] = await db()`insert into orders (type, status, notes, customer_name, customer_phone, delivery_address, source, source_ip, branch_id)
       values (${type}, 'open', ${body.notes ? String(body.notes).slice(0, 300) : null}, ${name.slice(0, 80)}, ${phone}, ${address || null}, 'web', ${ip},
         ${webBranch ? webBranch.id : null}::int)
@@ -1017,6 +1071,7 @@ Sitemap: ${base}/sitemap.xml
   if (!auth) return json({ error: 'الجلسة منتهية، سجّل الدخول من جديد' }, 401);
 
   // Server-side authorization: the role in the signed token decides, never the UI.
+  await loadPermOverrides();
   const needed = permissionFor(path, method);
   if (!can(auth.role, needed) && needed !== 'hr.self') {
     await audit(req, 'authz.denied', { actor: auth.id, entity: path, entityId: auth.id, meta: { permission: needed, role: auth.role, method } });
@@ -4715,6 +4770,287 @@ async function myDriverId(auth) {
           on conflict (key) do update set value = excluded.value`;
       }
       return json({ settings: await getSettings() });
+    }
+
+    // ---------- super admin / platform management (section 23) ----------
+    if (path === '/platform/overview' && method === 'GET') {
+      const [orgs, branches, users, orders, customers, sub, flags, health] = await Promise.all([
+        db()`select count(*)::int as n from orgs where deleted_at is null`,
+        db()`select count(*)::int as n, count(*) filter (where active)::int as active from branches where deleted_at is null`,
+        db()`select count(*)::int as n from users where deleted_at is null`,
+        db()`select count(*)::int as n, coalesce(sum(total), 0) as revenue from orders where status = 'paid'`,
+        db()`select count(*)::int as n from customers where deleted_at is null`,
+        db()`select s.*, p.name as plan_name, p.key as plan_key, p.price_monthly from subscriptions s
+            left join plans p on p.id = s.plan_id order by s.created_at desc limit 1`,
+        db()`select key, enabled from feature_flags order by key`,
+        db()`select count(*)::int as events, count(*) filter (where status >= 400)::int as errors
+            from api_events where created_at > now() - interval '24 hours'`,
+      ]);
+      return json({
+        orgs: orgs[0], branches: branches[0], users: users[0], orders: orders[0], customers: customers[0],
+        subscription: sub[0] || null, flags, api_24h: health[0],
+      });
+    }
+
+    if (path === '/platform/accounts' && method === 'GET') {
+      const rows = await db()`select o.*,
+          (select count(*)::int from branches b where b.org_id = o.id and b.deleted_at is null) as branches,
+          (select count(*)::int from users u where u.org_id = o.id and u.deleted_at is null) as users,
+          (select count(*)::int from orders od join branches b2 on b2.id = od.branch_id where b2.org_id = o.id) as orders,
+          (select s.status from subscriptions s where s.org_id = o.id order by s.created_at desc limit 1) as subscription_status,
+          (select p.name from subscriptions s join plans p on p.id = s.plan_id where s.org_id = o.id order by s.created_at desc limit 1) as plan_name
+        from orgs o where o.deleted_at is null order by o.id`;
+      return json({ accounts: rows });
+    }
+
+    const accountMatch = path.match(/^\/platform\/accounts\/(\d+)$/);
+    if (accountMatch && method === 'PATCH') {
+      const id = Number(accountMatch[1]);
+      const [row] = await db()`update orgs set
+          name = coalesce(${body.name ? String(body.name).slice(0, 120) : null}, name),
+          currency = coalesce(${body.currency || null}, currency),
+          timezone = coalesce(${body.timezone || null}, timezone),
+          updated_at = now()
+        where id = ${id} returning *`;
+      if (!row) return json({ error: 'الحساب غير موجود' }, 404);
+      if (body.suspended !== undefined) {
+        await db()`update branches set active = ${!body.suspended} where org_id = ${id}`;
+        await db()`update subscriptions set status = ${body.suspended ? 'suspended' : 'active'} where org_id = ${id}`;
+      }
+      await audit(req, 'platform.account.update', { actor: auth.id, entity: 'org', entityId: id });
+      return json({ account: row });
+    }
+
+    if (path === '/platform/plans' && method === 'GET') {
+      const rows = await db()`select p.*, (select count(*)::int from subscriptions s where s.plan_id = p.id) as subscribers
+        from plans p order by p.price_monthly`;
+      return json({ plans: rows });
+    }
+
+    if (path === '/platform/plans' && method === 'POST') {
+      const key = String(body.key || '').trim().toLowerCase();
+      const name = String(body.name || '').trim();
+      if (!/^[a-z0-9-]{2,20}$/.test(key) || name.length < 2) return json({ error: 'الكود والاسم مطلوبان' }, 400);
+      const [row] = await db()`insert into plans (key, name, price_monthly, max_branches, max_users, features)
+        values (${key}, ${name.slice(0, 60)}, ${num(body.price_monthly)}, ${num(body.max_branches, 1)}, ${num(body.max_users, 5)},
+          ${JSON.stringify(body.features || {})}::jsonb)
+        on conflict (key) do update set name = excluded.name, price_monthly = excluded.price_monthly,
+          max_branches = excluded.max_branches, max_users = excluded.max_users, features = excluded.features
+        returning *`;
+      await audit(req, 'platform.plan.save', { actor: auth.id, entity: 'plan', entityId: row.id });
+      return json({ plan: row }, 201);
+    }
+
+    if (path === '/platform/subscription' && method === 'GET') {
+      const rows = await db()`select s.*, p.name as plan_name, p.key as plan_key, o.name as org_name
+        from subscriptions s left join plans p on p.id = s.plan_id left join orgs o on o.id = s.org_id
+        order by s.created_at desc limit 20`;
+      return json({ subscriptions: rows });
+    }
+
+    if (path === '/platform/subscription' && method === 'POST') {
+      const planId = num(body.plan_id);
+      const status = ['trialing', 'active', 'past_due', 'suspended', 'cancelled'].includes(body.status) ? body.status : 'active';
+      const [org] = await db()`select id from orgs where deleted_at is null order by id limit 1`;
+      const targetOrg = num(body.org_id) || (org ? org.id : null);
+      if (!targetOrg || !planId) return json({ error: 'اختر الحساب والخطة' }, 400);
+      const [row] = await db()`insert into subscriptions (org_id, plan_id, status, renews_at, note)
+        values (${targetOrg}, ${planId}, ${status}, ${body.renews_at || null}::date, ${body.note || null}) returning *`;
+      await audit(req, 'platform.subscription.create', { actor: auth.id, entity: 'subscription', entityId: row.id });
+      return json({ subscription: row }, 201);
+    }
+
+    if (path === '/platform/users' && method === 'GET') {
+      const rows = await db()`select s.id, s.name, s.role, s.active, s.created_at, s.last_login_at,
+          (select u.branch_id from users u where u.name = s.name limit 1) as branch_id,
+          (select b.name from users u join branches b on b.id = u.branch_id where u.name = s.name limit 1) as branch_name
+        from staff s order by s.id`;
+      return json({ users: rows, roles: Object.keys(ROLE_PERMISSIONS) });
+    }
+
+    if (path === '/platform/users' && method === 'POST') {
+      const name = String(body.name || '').trim();
+      const pin = String(body.pin || '').trim();
+      const role = Object.keys(ROLE_PERMISSIONS).includes(body.role) ? body.role : 'cashier';
+      if (name.length < 2) return json({ error: 'الاسم مطلوب' }, 400);
+      if (!/^\d{4,8}$/.test(pin)) return json({ error: 'الرقم السري ٤ إلى ٨ أرقام' }, 400);
+      const [dup] = await db()`select id from staff where name = ${name} and active = true`;
+      if (dup) return json({ error: 'يوجد حساب نشط بنفس الاسم' }, 409);
+      const [row] = await db()`insert into staff (name, role, pin_hash, active)
+        values (${name.slice(0, 80)}, ${role}, ${hashPin(pin)}, true) returning id, name, role, active`;
+      // Keep the mirrored users row in step so branch assignment keeps working.
+      const [org] = await db()`select id from orgs where deleted_at is null order by id limit 1`;
+      await db()`insert into users (org_id, branch_id, name, pin_hash, role, status)
+        values (${org ? org.id : 1}, ${num(body.branch_id) || null}::int, ${name.slice(0, 80)}, ${hashPin(pin)}, ${role}, 'active')
+        on conflict do nothing`;
+      await audit(req, 'platform.user.create', { actor: auth.id, entity: 'staff', entityId: row.id, meta: { role } });
+      return json({ user: row }, 201);
+    }
+
+    const puserMatch = path.match(/^\/platform\/users\/(\d+)$/);
+    if (puserMatch && method === 'PATCH') {
+      const id = Number(puserMatch[1]);
+      if (body.role && !Object.keys(ROLE_PERMISSIONS).includes(body.role)) return json({ error: 'الدور غير معروف' }, 400);
+      if (body.pin && !/^\d{4,8}$/.test(String(body.pin))) return json({ error: 'الرقم السري ٤ إلى ٨ أرقام' }, 400);
+      const [before] = await db()`select id, name from staff where id = ${id}`;
+      if (!before) return json({ error: 'المستخدم غير موجود' }, 404);
+      if (id === auth.id && body.active === false) return json({ error: 'لا يمكنك إيقاف حسابك أنت' }, 400);
+      const [row] = await db()`update staff set
+          name = coalesce(${body.name ? String(body.name).slice(0, 80) : null}, name),
+          role = coalesce(${body.role || null}, role),
+          active = coalesce(${body.active === undefined ? null : !!body.active}, active),
+          pin_hash = coalesce(${body.pin ? hashPin(String(body.pin)) : null}, pin_hash)
+        where id = ${id} returning id, name, role, active`;
+      await db()`update users set role = ${row.role}, status = ${row.active ? 'active' : 'suspended'},
+          name = ${row.name}, branch_id = coalesce(${body.branch_id !== undefined ? (num(body.branch_id) || null) : null}::int, branch_id)
+        where name = ${before.name}`;
+      await audit(req, 'platform.user.update', { actor: auth.id, entity: 'staff', entityId: id, meta: { role: row.role, active: row.active, pin_reset: !!body.pin } });
+      return json({ user: row });
+    }
+
+    if (path === '/platform/roles' && method === 'GET') {
+      const overrides = await db()`select role, permission, allowed from role_permission_overrides`;
+      const all = new Set();
+      for (const perms of Object.values(ROLE_PERMISSIONS)) for (const p of perms) all.add(p);
+      return json({
+        permissions: [...all].sort(),
+        roles: Object.keys(ROLE_PERMISSIONS).map((role) => ({
+          role,
+          base: ROLE_PERMISSIONS[role],
+          overrides: overrides.filter((o) => o.role === role),
+          effective: permissionsOf(role),
+        })),
+      });
+    }
+
+    const roleMatch = path.match(/^\/platform\/roles\/([a-z_]+)$/);
+    if (roleMatch && method === 'PUT') {
+      const role = roleMatch[1];
+      if (!ROLE_PERMISSIONS[role]) return json({ error: 'الدور غير معروف' }, 400);
+      const perms = Array.isArray(body.permissions) ? body.permissions.filter((p) => typeof p === 'string').slice(0, 200) : [];
+      await db()`delete from role_permission_overrides where role = ${role}`;
+      for (const p of perms) {
+        await db()`insert into role_permission_overrides (role, permission, allowed) values (${role}, ${p}, true)
+          on conflict (role, permission) do update set allowed = true`;
+      }
+      // Everything the base role had but the manager removed becomes an explicit deny.
+      const keep = new Set(perms);
+      for (const p of ROLE_PERMISSIONS[role]) {
+        if (!keep.has(p)) await db()`insert into role_permission_overrides (role, permission, allowed) values (${role}, ${p}, false)
+          on conflict (role, permission) do update set allowed = false`;
+      }
+      await loadPermOverrides();
+      await audit(req, 'platform.role.update', { actor: auth.id, entity: 'role', entityId: role, meta: { permissions: perms } });
+      return json({ role, effective: permissionsOf(role) });
+    }
+
+    if (path === '/platform/flags' && method === 'GET') {
+      const rows = await db()`select key, enabled, description, updated_at from feature_flags order by key`;
+      return json({ flags: rows });
+    }
+
+    const flagMatch = path.match(/^\/platform\/flags\/([a-zA-Z0-9_.]+)$/);
+    if (flagMatch && method === 'PUT') {
+      const key = flagMatch[1];
+      const [row] = await db()`insert into feature_flags (key, enabled, description) values (${key}, ${!!body.enabled}, ${body.description || null})
+        on conflict (key) do update set enabled = excluded.enabled, updated_at = now() returning *`;
+      await audit(req, 'platform.flag.update', { actor: auth.id, entity: 'flag', entityId: key, meta: { enabled: !!body.enabled } });
+      return json({ flag: row });
+    }
+
+    if (path === '/platform/settings' && method === 'GET') {
+      const rows = await db()`select key, value from settings where key like 'platform.%' order by key`;
+      return json({ settings: rows });
+    }
+    if (path === '/platform/settings' && method === 'PUT') {
+      const entries = body.settings && typeof body.settings === 'object' ? Object.entries(body.settings) : [];
+      for (const [k, v] of entries.slice(0, 40)) {
+        if (!k.startsWith('platform.')) continue;
+        await db()`insert into settings (key, value) values (${k}, ${String(v)}) on conflict (key) do update set value = excluded.value`;
+      }
+      const rows = await db()`select key, value from settings where key like 'platform.%' order by key`;
+      await audit(req, 'platform.settings.update', { actor: auth.id, entity: 'settings', meta: { count: entries.length } });
+      return json({ settings: rows });
+    }
+
+    if (path === '/platform/audit' && method === 'GET') {
+      const limit = Math.min(200, Math.max(1, num(url.searchParams.get('limit'), 50)));
+      const action = String(url.searchParams.get('action') || '').trim();
+      const rows = action
+        ? await db()`select a.id, a.action, a.entity, a.entity_id, a.ip, a.created_at, u.name as actor
+            from audit_logs a left join users u on u.id = a.actor_user_id
+            where a.action ilike ${'%' + action + '%'} order by a.id desc limit ${limit}`
+        : await db()`select a.id, a.action, a.entity, a.entity_id, a.ip, a.created_at, u.name as actor
+            from audit_logs a left join users u on u.id = a.actor_user_id order by a.id desc limit ${limit}`;
+      const actions = await db()`select action, count(*)::int as n from audit_logs group by 1 order by n desc limit 20`;
+      return json({ logs: rows, actions });
+    }
+
+    if (path === '/platform/health' && method === 'GET') {
+      const t0 = Date.now();
+      const [ping] = await db()`select now() as now`;
+      const latency = Date.now() - t0;
+      const [counts] = await db()`select
+          (select count(*)::int from orders)::int as orders,
+          (select count(*)::int from order_items) as items,
+          (select count(*)::int from menu_items where deleted_at is null) as menu_items,
+          (select count(*)::int from ingredients) as ingredients,
+          (select count(*)::int from users where deleted_at is null) as users,
+          (select count(*)::int from audit_logs) as audit_rows`;
+      const [size] = await db()`select pg_size_pretty(pg_database_size(current_database())) as size`;
+      const [snap] = await db()`select taken_at, note from system_snapshots where kind = 'backup' order by taken_at desc limit 1`;
+      return json({
+        ok: true, db_time: ping.now, latency_ms: latency, database_size: size ? size.size : null,
+        counts, last_backup: snap || null, node: process.version,
+        region: process.env.VERCEL_REGION || null, commit: process.env.VERCEL_GIT_COMMIT_SHA || null,
+        checked_at: new Date().toISOString(),
+      });
+    }
+
+    if (path === '/platform/api' && method === 'GET') {
+      const [totals] = await db()`select count(*)::int as calls, count(*) filter (where status >= 400)::int as errors,
+          coalesce(round(avg(ms)), 0)::int as avg_ms,
+          coalesce(percentile_disc(0.95) within group (order by ms), 0)::int as p95_ms
+        from api_events where created_at > now() - interval '24 hours'`;
+      const byPath = await db()`select path, method, count(*)::int as calls,
+          count(*) filter (where status >= 400)::int as errors, coalesce(round(avg(ms)), 0)::int as avg_ms
+        from api_events where created_at > now() - interval '24 hours'
+        group by 1, 2 order by calls desc limit 15`;
+      const recentErrors = await db()`select path, method, status, ms, created_at from api_events
+        where status >= 400 order by created_at desc limit 15`;
+      return json({ totals, by_path: byPath, recent_errors: recentErrors });
+    }
+
+    if (path === '/platform/backups' && method === 'GET') {
+      const rows = await db()`select id, kind, taken_at, note, payload from system_snapshots order by taken_at desc limit 20`;
+      return json({ snapshots: rows,
+        note: 'قاعدة البيانات على Neon وتعمل بنسخ احتياطي مستمر (point-in-time). اللقطات هنا سجلّ منطقي لأعداد البيانات وقت اللقطة، وليست ملف نسخة كامل.' });
+    }
+
+    if (path === '/platform/backups' && method === 'POST') {
+      const [counts] = await db()`select
+          (select count(*)::int from orders) as orders,
+          (select count(*)::int from order_items) as items,
+          (select count(*)::int from customers) as customers,
+          (select count(*)::int from journal_entries) as journal_entries,
+          (select pg_size_pretty(pg_database_size(current_database()))) as size`;
+      const [row] = await db()`insert into system_snapshots (kind, note, payload)
+        values ('backup', ${body.note || 'لقطة يدوية'}, ${JSON.stringify(counts)}::jsonb) returning *`;
+      await audit(req, 'platform.backup.snapshot', { actor: auth.id, entity: 'snapshot', entityId: row.id });
+      return json({ snapshot: row }, 201);
+    }
+
+    if (path === '/platform/integrations' && method === 'GET') {
+      const has = (...keys) => keys.some((k) => !!process.env[k]);
+      const rows = [
+        { key: 'database', name: 'قاعدة البيانات (Neon)', connected: has('TAWLA_DATABASE_URL', 'DATABASE_URL'), note: 'Postgres' },
+        { key: 'email', name: 'البريد (مزود إرسال)', connected: has('RESEND_API_KEY', 'SMTP_URL', 'SENDGRID_API_KEY'), note: 'بدون مزود: الحملات تُسجّل ولا تُرسل' },
+        { key: 'sms', name: 'الرسائل النصية', connected: has('SMS_API_KEY', 'TWILIO_ACCOUNT_SID'), note: 'بدون مزود: الرسائل تُسجّل ولا تُرسل' },
+        { key: 'push', name: 'إشعارات التطبيق', connected: has('FCM_SERVER_KEY', 'VAPID_PUBLIC_KEY'), note: 'بدون مزود: الإشعارات داخل التطبيق فقط' },
+        { key: 'payments', name: 'بوابة الدفع الأونلاين', connected: has('PAYMOB_API_KEY', 'STRIPE_SECRET_KEY'), note: 'الدفع حالياً كاش/بطاقة على الكاشير' },
+        { key: 'whatsapp', name: 'واتساب أعمال', connected: has('WHATSAPP_TOKEN', 'META_WA_TOKEN'), note: 'غير متصل' },
+      ];
+      return json({ integrations: rows, checked_at: new Date().toISOString() });
     }
 
     // ---------- multi-branch management (section 22) ----------
