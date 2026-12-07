@@ -5276,14 +5276,17 @@ function forecastFromDaily(rows, horizon = 7) {
     const revs = sample.map((s) => s.revenue);
     const ords = sample.map((s) => s.orders);
     const meanRev = avgOf(revs) * trend;
+    // With fewer than three matching days a standard deviation is meaningless, so the
+    // band falls back to a flat 25% and the response says the data is thin.
     const sd = revs.length > 1 ? Math.sqrt(avgOf(revs.map((v) => (v - avgOf(revs)) ** 2))) : 0;
+    const spread = sd > 0 ? sd : (sample.length < 3 ? meanRev * 0.25 : 0);
     days.push({
       date: d.toISOString().slice(0, 10),
       dow,
       revenue: round2(meanRev),
       orders: Math.round(avgOf(ords) * trend),
-      low: round2(Math.max(0, meanRev - sd)),
-      high: round2(meanRev + sd),
+      low: round2(Math.max(0, meanRev - spread)),
+      high: round2(meanRev + spread),
       sample_days: sample.length,
     });
   }

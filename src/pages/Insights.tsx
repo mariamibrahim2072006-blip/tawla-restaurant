@@ -358,7 +358,7 @@ export default function Insights() {
         <>
           <Card className="p-5">
             <SectionTitle title="ساعات الذروة" sub="عدد الطلبات المدفوعة في كل ساعة خلال آخر ٨ أسابيع" />
-            <Bars rows={(peak?.hours || []).map((h) => ({ label: `${h.hour}:٠٠`, value: h.orders, sub: String(h.orders) }))}
+            <Bars rows={(peak?.hours || []).map((h) => ({ label: `${h.hour}:00`, value: h.orders, sub: String(h.orders) }))}
               max={Math.max(1, ...(peak?.hours || []).map((h) => h.orders))} />
           </Card>
           <Card className="p-5">
@@ -368,7 +368,7 @@ export default function Insights() {
                 <thead><tr className="text-ink-400 text-xs"><th className="text-right py-2">اليوم</th><th className="text-right">طلبات متوقعة</th><th className="text-right">أعلى عدد طاقم</th><th className="text-right">الساعات المزدحمة</th></tr></thead>
                 <tbody>
                   {(staff?.days || []).map((d) => {
-                    const busy = d.plan.filter((p) => p.staff >= d.peak_staff).map((p) => `${p.hour}:٠٠`).join('، ');
+                    const busy = d.plan.slice().sort((a, b) => b.orders - a.orders).slice(0, 3).filter((p) => p.orders > 0).map((p) => `${p.hour}:00`).join('، ') || '—';
                     return (
                       <tr key={d.date} className="border-t border-ink-900/5">
                         <td className="py-2 font-semibold">{d.date}</td>
