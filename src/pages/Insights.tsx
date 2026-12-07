@@ -26,11 +26,11 @@ const SEG: Record<string, string> = { vip: 'VIP', loyal: 'مخلص', new: 'جد�
 
 function Bars({ rows, max }: { rows: { label: string; value: number; sub?: string }[]; max: number }) {
   return (
-    <div className="flex items-end gap-2 h-40 mt-3">
+    <div className="flex items-stretch gap-2 h-44 mt-3">
       {rows.map((r, i) => (
-        <div key={i} className="flex-1 flex flex-col items-center gap-1 min-w-0">
+        <div key={i} className="flex-1 flex flex-col items-center justify-end gap-1 min-w-0">
           <div className="text-[10px] text-ink-400 font-semibold whitespace-nowrap">{r.sub || ''}</div>
-          <div className="w-full flex-1 bg-ember-500/15 rounded-t-lg relative min-h-0">
+          <div className="w-full flex-1 bg-ink-900/5 rounded-t-lg relative min-h-0">
             <div className="absolute bottom-0 left-0 right-0 bg-ember-500 rounded-t-lg" style={{ height: `${max > 0 ? Math.max(2, (r.value / max) * 100) : 0}%` }} />
           </div>
           <div className="text-[10px] text-ink-500 truncate w-full text-center">{r.label}</div>
