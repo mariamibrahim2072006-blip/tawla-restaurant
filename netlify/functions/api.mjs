@@ -5202,7 +5202,7 @@ async function dailySales(days = 56) {
       extract(dow from (o.paid_at at time zone ${TZ}))::int as dow
     from orders o
     where o.status = 'paid' and o.paid_at is not null and o.paid_at > now() - (${days} || ' days')::interval
-    group by 1, 3 order by 1`;
+    group by 1, 4 order by 1`;
 }
 
 async function itemDailySales(days = 56) {
