@@ -20,6 +20,8 @@ type Customers = { summary: { customers: number; repeat_customers: number; avg_o
 type Idea = { key: string; title: string; kind: string; scope: string; target_item_id?: number | null; value: number; days: number[] | null; start_time: string | null; end_time: string | null; basis: string; expected: string };
 type Reco = { customer: { name: string }; favourites: { name: string; qty: number }[]; suggestions: { name: string; qty: number }[]; method: string };
 
+const dm = (iso: string) => `${Number(iso.slice(8, 10))}/${Number(iso.slice(5, 7))}`;
+
 const SEG: Record<string, string> = { vip: 'VIP', loyal: 'مخلص', new: 'جديد', at_risk: 'متعرض للفقد', inactive: 'غير نشط', no_orders: 'بلا طلبات' };
 
 function Bars({ rows, max }: { rows: { label: string; value: number; sub?: string }[]; max: number }) {
@@ -28,7 +30,7 @@ function Bars({ rows, max }: { rows: { label: string; value: number; sub?: strin
       {rows.map((r, i) => (
         <div key={i} className="flex-1 flex flex-col items-center gap-1 min-w-0">
           <div className="text-[10px] text-ink-400 font-semibold whitespace-nowrap">{r.sub || ''}</div>
-          <div className="w-full bg-ember-500/15 rounded-t-lg relative" style={{ height: '100%' }}>
+          <div className="w-full flex-1 bg-ember-500/15 rounded-t-lg relative min-h-0">
             <div className="absolute bottom-0 left-0 right-0 bg-ember-500 rounded-t-lg" style={{ height: `${max > 0 ? Math.max(2, (r.value / max) * 100) : 0}%` }} />
           </div>
           <div className="text-[10px] text-ink-500 truncate w-full text-center">{r.label}</div>
@@ -157,14 +159,14 @@ export default function Insights() {
             {summaries.length === 0 && <p className="text-sm text-ink-400">لا ملخصات محفوظة بعد؛ أول ملخص يُكتب بعد منتصف الليل.</p>}
             {summaries.map((sm) => (
               <div key={sm.day} className="py-2 border-b border-ink-900/5">
-                <div className="text-[11px] font-bold text-ink-400 mb-0.5">{sm.day}</div>
+                <div className="text-[11px] font-bold text-ink-400 mb-0.5">{dm(sm.day)}</div>
                 <p className="text-sm leading-6 text-ink-700">{sm.text}</p>
               </div>
             ))}
           </Card>
           <Card className="p-5">
             <SectionTitle title="آخر ٤ أسابيع" sub="الإيراد اليومي الفعلي" />
-            <Bars rows={(fc?.history || []).slice(-28).map((h) => ({ label: h.day.slice(8), value: h.revenue }))} max={Math.max(1, ...(fc?.history || []).map((h) => h.revenue))} />
+            <Bars rows={(fc?.history || []).slice(-28).map((h) => ({ label: dm(h.day), value: h.revenue }))} max={Math.max(1, ...(fc?.history || []).map((h) => h.revenue))} />
           </Card>
         </>
       )}
