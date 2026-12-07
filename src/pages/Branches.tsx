@@ -111,6 +111,7 @@ export default function Branches() {
   };
 
   const managers = (data?.staff || []).filter((s: any) => s.role === 'manager');
+  const stats = (detail && list.find((b) => b.id === detail.branch.id)) || null;
 
   return (
     <div className="space-y-4">
@@ -145,10 +146,10 @@ export default function Branches() {
       {detail && (
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <Stat label="إيراد ٣٠ يوماً" value={money(detail.branch.revenue_30d, currency)} hint={`${detail.branch.orders_30d} طلب`} icon="cash" />
-            <Stat label="قيمة المخزون" value={money(detail.branch.stock_value, currency)} hint={`${detail.branch.low_stock} مادة تحت الحد`} icon="stock" />
-            <Stat label="الفريق" value={String(detail.branch.staff_count)} hint={`${detail.branch.users_count} حساب دخول`} icon="staff" />
-            <Stat label="تعديلات المنيو" value={String(detail.branch.menu_overrides)} hint="سعر أو إخفاء خاص بالفرع" icon="menu" />
+            <Stat label="إيراد ٣٠ يوماً" value={money(stats?.revenue_30d, currency)} hint={`${stats?.orders_30d ?? 0} طلب`} icon="cash" />
+            <Stat label="قيمة المخزون" value={money(stats?.stock_value, currency)} hint={`${stats?.low_stock ?? 0} مادة تحت الحد`} icon="stock" />
+            <Stat label="الفريق" value={String(stats?.staff_count ?? detail.staff.length)} hint={`${stats?.users_count ?? 0} حساب دخول`} icon="staff" />
+            <Stat label="تعديلات المنيو" value={String(detail.menu_overrides.length)} hint="سعر أو إخفاء خاص بالفرع" icon="menu" />
           </div>
 
           <div className="flex flex-wrap gap-2">
