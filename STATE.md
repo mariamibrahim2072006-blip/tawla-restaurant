@@ -787,3 +787,66 @@ Verified in a clean browser session: overview with real totals and the current p
 users table with the real accounts, and the health panel (DB connected, 6 ms, 15 MB,
 region iad1, last snapshot 3:53). Test user, role overrides and flag changes cleaned up;
 trial balance 93,591.37 = 93,591.37; 99 paid orders untouched.
+
+## Phase 12 — testing, deployment, docs, security audit (7 December 2026, ~4:20 AM EET)
+
+Section 29 (testing and QA) is 24 done, 3 blocked. Section 30 (deployment and DevOps) is
+15 done, 4 partial. Section 31 (final execution rules) is applied. Section 33: 44 security
+items re-verified and marked, the rest left honest.
+
+- The suite is `scripts/qa-suite.mjs` (`npm run qa`). It runs against the live host and her
+  real database, writes its own data, asserts both the HTTP response and the database row,
+  then removes everything it created and restores stock. Two consecutive runs leave the
+  database byte-for-byte where it started: trial balance 93,591.37 = 93,591.37, 102 orders
+  (99 paid), no leftover staff, drivers, deliveries or refunds, no negative stock, no drift.
+- Result of the last run: 24 passed, 0 failed, 3 blocked, 129 checks. Report in
+  `docs/qa-last-run.json`, plan and coverage in `docs/QA.md`.
+- Blocked, and recorded as blocked rather than done: reservations (s29-17, s29-26 - the
+  reservations module from section 7 is not built at all, so there is nothing to test) and
+  offline POS (s29-28 - no service worker, no queued writes).
+
+Four real bugs the suite found and that are now fixed:
+
+1. `order_status_history` was never written. `recordStatus()` passed a staff id into
+   `changed_by`, which references `users(id)`, so every insert failed its foreign key and
+   the error was swallowed by an empty catch. The actor is now resolved to a user (or null)
+   and the write is asserted by the suite.
+2. Two simultaneous payments on one order both succeeded, taking money twice. Payment is
+   now claimed with one conditional `update ... where status <> 'paid' returning id`; the
+   loser gets 400. Proven by firing two payments in parallel.
+3. A driver could not move their own delivery: `/delivery/:id/status` needed `orders.write`
+   and the driver role has only `orders.read`, so every pickup and delivery was a 403. The
+   route now allows a driver through to the handler, which still refuses any run that is
+   not theirs (403, tested).
+4. A delivery zone from another branch could be attached to an order. Zone and order
+   branch are now compared on dispatch, and zones can be created per branch.
+
+Also corrected: the storefront charged tax on net + service while the POS charged tax on
+net + service + delivery fee; the site now includes the delivery fee, so both paths agree.
+
+Deployment and docs (section 30):
+
+- `Dockerfile` + `docker-compose.yml` + `server.mjs`: one image that serves the built SPA
+  and passes `/api/*` to the same API function, non-root, health-checked. Written and
+  committed; **not built here** because this host has no Docker, so it stays partial.
+- `.github/workflows/ci.yml`: type-check and build on every push and PR, plus the QA suite
+  when the repo variable `QA_ENABLED` is true and `QA_DATABASE_URL` is set.
+- Security headers live in `vercel.json` (CSP, HSTS, X-Frame-Options DENY, nosniff,
+  Referrer-Policy, Permissions-Policy). Verified on the live response, and both the POS and
+  the storefront were loaded in a clean browser afterwards to prove the CSP broke nothing.
+- `docs/API.md` (227 routes) and `docs/DATABASE.md` (100 tables) are generated from the code
+  and the live schema by `npm run docs`, so they cannot drift silently.
+- `docs/ARCHITECTURE.md`, `docs/DEPLOY.md`, `docs/INSTALL.md`, `docs/RECOVERY.md`,
+  `docs/QA.md`; README updated with the test and documentation commands.
+- `npm run backup` writes a logical snapshot of all 100 tables (2,779 rows, 46 KB gzipped)
+  to `backups/`; Neon's point-in-time restore remains the primary recovery path.
+- A 500 no longer returns the internal error message to the caller; the detail goes to the
+  log only.
+- `npm audit` on production dependencies: 0 vulnerabilities.
+
+Security audit (section 33): 44 items now carry evidence from executed tests rather than a
+checklist - RBAC per role, token forgery and expiry, rate limits, validation, parameter
+tampering, refund permissions, audit fields, IDOR on deliveries, payment concurrency.
+What is still missing is stated in `SECURITY.md` without softening: MFA/OTP/password reset,
+session revocation, login notifications, tenant isolation, SAST/DAST, and any third-party
+security review.

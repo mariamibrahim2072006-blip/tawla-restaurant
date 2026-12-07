@@ -1,0 +1,11 @@
+import { neon } from '@neondatabase/serverless';
+import fs from 'node:fs';
+const sql = neon(fs.readFileSync('/downloads/.secrets/neon','utf8').trim());
+const cols = async (t) => (await sql(`select column_name from information_schema.columns where table_name=$1 order by ordinal_position`,[t])).map(c=>c.column_name).join(',');
+console.log('journal_lines:', await cols('journal_lines'));
+console.log('accounts:', await cols('accounts'));
+console.log('lines 124:', JSON.stringify(await sql`select * from journal_lines where entry_id=124 order by id`).slice(0,700));
+console.log('fks:', JSON.stringify(await sql`select conname, pg_get_constraintdef(oid) def from pg_constraint where conrelid in ('order_status_history'::regclass,'login_attempts'::regclass)`));
+const r = await fetch('https://tawla-restaurant.vercel.app/api/auth/login', {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pin:'999998'})});
+console.log('login probe', r.status, (await r.text()).slice(0,120));
+console.log('attempts after:', JSON.stringify(await sql`select * from login_attempts order by id desc limit 3`));

@@ -684,9 +684,20 @@ function stationFor(item, categoryStation) {
 /** Audit trail of every status change (spec section 9 / order_status_history). */
 async function recordStatus(orderId, from, to, actorId, note = null) {
   try {
+    // changed_by references users(id): a staff login with no user row must not make
+    // the whole history row disappear, so resolve the user and fall back to null.
+    let uid = null;
+    if (actorId) {
+      const [u] = await db()`select id from users where id = ${actorId} limit 1`;
+      uid = u ? Number(u.id) : null;
+      if (!uid) {
+        const [s] = await db()`select user_id from staff where id = ${actorId} limit 1`;
+        uid = s && s.user_id ? Number(s.user_id) : null;
+      }
+    }
     await db()`insert into order_status_history (order_id, from_status, to_status, changed_by, note)
-      values (${orderId}, ${from ?? null}, ${to}, ${actorId ?? null}, ${note})`;
-  } catch {}
+      values (${orderId}, ${from ?? null}, ${to}, ${uid}, ${note})`;
+  } catch (e) { console.error('status history', e.message); }
 }
 
 /** Moves an order along the preparation flow and records who did it. */
@@ -972,8 +983,8 @@ Sitemap: ${base}/sitemap.xml
     const netSub = Math.max(0, subNum - couponDiscount - promoDiscount);
     const webRates = await branchRates(webBranch ? webBranch.id : null, st);
     const service = Math.round(netSub * (webRates.service_rate / 100) * 100) / 100;
-    const tax = Math.round((netSub + service) * (webRates.tax_rate / 100) * 100) / 100;
     const deliveryFee = sitePromo.free_delivery ? 0 : (type === 'delivery' ? num(st.delivery_fee, 0) : 0);
+    const tax = Math.round((netSub + service + deliveryFee) * (webRates.tax_rate / 100) * 100) / 100;
     const total = Math.round((netSub + service + tax + deliveryFee) * 100) / 100;
     await db()`update orders set code = ${orderCode(order.id)}, subtotal = ${subNum}, discount = ${couponDiscount + promoDiscount},
         promotion_id = ${sitePromo.applied.length ? sitePromo.applied[0].id : null}::int,
@@ -1073,7 +1084,9 @@ Sitemap: ${base}/sitemap.xml
   // Server-side authorization: the role in the signed token decides, never the UI.
   await loadPermOverrides();
   const needed = permissionFor(path, method);
-  if (!can(auth.role, needed) && needed !== 'hr.self') {
+  // A driver moves their own runs only; the delivery handler checks ownership.
+  const driverOwnDelivery = auth.role === 'driver' && method === 'POST' && /^\/delivery\/\d+\/status$/.test(path);
+  if (!can(auth.role, needed) && needed !== 'hr.self' && !driverOwnDelivery) {
     await audit(req, 'authz.denied', { actor: auth.id, entity: path, entityId: auth.id, meta: { permission: needed, role: auth.role, method } });
     return json({ error: 'غير مصرح لك بهذا الإجراء', code: 'forbidden', permission: needed }, 403);
   }
@@ -1731,7 +1744,9 @@ Sitemap: ${base}/sitemap.xml
           giftAmount = Math.min(Number(giftCard.balance), total);
           if (giftAmount <= 0) return json({ error: 'رصيد البطاقة صفر' }, 400);
         }
-        await db()`update orders set status = 'paid', paid_at = now(),
+        // The payment is claimed with one conditional update: two cashiers pressing
+        // pay at the same moment must not both take money for the same order.
+        const claimed = await db()`update orders set status = 'paid', paid_at = now(),
             payment_method = ${giftAmount >= total && giftAmount > 0 ? 'gift_card' : payment},
             subtotal = ${subtotal}, discount = ${discount}, service = ${service}, tax = ${tax}, total = ${total},
             coupon_id = ${coupon ? coupon.id : (o.coupon_id || null)}::int,
@@ -1740,7 +1755,8 @@ Sitemap: ${base}/sitemap.xml
             points_redeemed = ${pointsUsed}, points_discount = ${pointsDiscount},
             gift_card_id = ${giftCard ? giftCard.id : null}::int, gift_card_amount = ${giftAmount},
             code = coalesce(code, ${orderCode(id)})
-          where id = ${id}`;
+          where id = ${id} and status <> 'paid' returning id`;
+        if (!claimed.length) return json({ error: 'تم دفع الطلب بالفعل' }, 400);
         if (o.table_id) await db()`update dining_tables set status = 'free' where id = ${o.table_id}`;
         try {
           if (giftAmount > 0) {
@@ -2790,8 +2806,9 @@ async function myDriverId(auth) {
     if (path === '/delivery/zones' && method === 'POST') {
       const name = String(body.name || '').trim();
       if (name.length < 2) return json({ error: 'اسم المنطقة مطلوب' }, 400);
+      const zoneBranch = num(body.branch_id) || await myBranchId(auth);
       const [row] = await db()`insert into delivery_zones (branch_id, name, fee, min_order, eta_min, active, fee_per_km, free_over)
-        values ((select id from branches order by id limit 1), ${name.slice(0, 60)}, ${num(body.fee)}, ${num(body.min_order)},
+        values (${zoneBranch}::int, ${name.slice(0, 60)}, ${num(body.fee)}, ${num(body.min_order)},
                 ${num(body.eta_min, 40)}, true, ${num(body.fee_per_km)}, ${body.free_over != null && body.free_over !== '' ? num(body.free_over) : null})
         returning *`;
       return json({ zone: row }, 201);
@@ -2888,6 +2905,9 @@ async function myDriverId(auth) {
       let eta = num(body.eta_min, 0);
       if (zoneId) {
         const [z] = await db()`select * from delivery_zones where id = ${zoneId}`;
+        if (z && z.branch_id && o.branch_id && Number(z.branch_id) !== Number(o.branch_id)) {
+          return json({ error: 'منطقة التوصيل لا تتبع فرع الطلب' }, 400);
+        }
         if (z) {
           fee = fee || Number(z.fee) + (Number(z.fee_per_km) && num(body.km) ? Number(z.fee_per_km) * num(body.km) : 0);
           eta = eta || Number(z.eta_min || 0);

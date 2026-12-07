@@ -20,8 +20,11 @@ export default async function (req, res) {
     const text = await response.text();
     res.end(text);
   } catch (err) {
+    // The message goes to the logs, never to the caller: an internal error must not
+    // hand a client a stack trace or a database error string.
+    console.error('unhandled api error', err);
     res.statusCode = 500;
     res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify({ error: 'server error', detail: String((err && err.message) || err) }));
+    res.end(JSON.stringify({ error: 'حدث خطأ غير متوقع، حاول مرة أخرى' }));
   }
 }

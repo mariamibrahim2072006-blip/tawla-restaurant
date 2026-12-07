@@ -1,0 +1,11 @@
+import { neon } from '@neondatabase/serverless';
+import fs from 'node:fs';
+const sql = neon(fs.readFileSync('/downloads/.secrets/neon','utf8').trim());
+const cols = async (t) => (await sql(`select column_name from information_schema.columns where table_name=$1 order by ordinal_position`,[t])).map(c=>c.column_name).join(',');
+console.log('login_attempts:', await cols('login_attempts'));
+console.log('stock_movements:', await cols('stock_movements'));
+console.log('journal_entries:', await cols('journal_entries'));
+console.log('orders left:', JSON.stringify(await sql`select id,code,status,source,customer_name from orders where customer_name like 'QA%' or code in (select code from orders where id > 125) order by id`));
+console.log('drift:', JSON.stringify(await sql`select i.id, i.name, i.qty, (select coalesce(sum(bs.qty),0) from branch_stock bs where bs.ingredient_id=i.id) as bstock from ingredients i where round(i.qty,3) <> round((select coalesce(sum(bs.qty),0) from branch_stock bs where bs.ingredient_id=i.id),3)`));
+console.log('staff QA:', JSON.stringify(await sql`select id,name from staff where name like 'QA %'`));
+console.log('drivers:', JSON.stringify(await sql`select id,name from drivers where name like 'QA%'`));

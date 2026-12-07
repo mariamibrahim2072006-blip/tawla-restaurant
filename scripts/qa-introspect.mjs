@@ -1,0 +1,11 @@
+import { neon } from '@neondatabase/serverless';
+import fs from 'node:fs';
+const sql = neon(fs.readFileSync('/downloads/.secrets/neon','utf8').trim());
+console.log('settings', JSON.stringify(await sql`select * from settings order by key`));
+console.log('users', JSON.stringify(await sql`select id,name,role,branch_id from users order by id`).slice(0,600));
+console.log('staff', JSON.stringify(await sql`select id,name,role,active,user_id from staff order by id`).slice(0,600));
+console.log('tables', JSON.stringify(await sql`select id,label,status,branch_id from dining_tables order by id limit 8`));
+console.log('drivers', JSON.stringify(await sql`select id,name,status,active,branch_id,pay_per_delivery from drivers order by id`));
+console.log('recipes', JSON.stringify(await sql`select r.item_id, r.ingredient_id, r.qty, i.name ing, m.name item from recipes r join ingredients i on i.id=r.ingredient_id join menu_items m on m.id=r.item_id order by r.item_id limit 10`));
+console.log('branch_stock', JSON.stringify(await sql`select branch_id, ingredient_id, qty from branch_stock order by branch_id, ingredient_id limit 8`));
+console.log('flags', JSON.stringify(await sql`select key, enabled from feature_flags order by key`));

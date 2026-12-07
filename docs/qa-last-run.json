@@ -1,0 +1,930 @@
+{
+  "base": "https://tawla-restaurant.vercel.app",
+  "started_at": "2026-12-07T02:19:31.544Z",
+  "finished_at": "2026-12-07T02:20:09.422Z",
+  "items": [
+    {
+      "id": "s29-10",
+      "title": "Login and session handling",
+      "pass": true,
+      "blocked": false,
+      "ms": 1514,
+      "error": null,
+      "assertions": [
+        {
+          "name": "wrong PIN rejected",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "non-numeric PIN rejected",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "no token rejected",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "forged token rejected",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "correct PIN accepted",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "permissions returned with the session",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "failed logins are recorded",
+          "ok": true,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "id": "s29-4",
+      "title": "Permissions per role (server-side)",
+      "pass": true,
+      "blocked": false,
+      "ms": 993,
+      "error": null,
+      "assertions": [
+        {
+          "name": "cashier cannot read finance",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "cashier cannot read payroll",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "waiter cannot change settings",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "kitchen cannot read payments",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "accountant cannot create orders",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "cashier cannot open the platform console",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "unknown route falls to default deny",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "manager is allowed where the cashier is not",
+          "ok": true,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "id": "s29-11",
+      "title": "Product browsing (public site)",
+      "pass": true,
+      "blocked": false,
+      "ms": 396,
+      "error": null,
+      "assertions": [
+        {
+          "name": "menu loads",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "menu has items",
+          "ok": true,
+          "detail": "22"
+        },
+        {
+          "name": "items carry a positive price",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "public settings load",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "promotions load",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "banners load",
+          "ok": true,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "id": "s29-12",
+      "title": "Checkout validation (public order)",
+      "pass": true,
+      "blocked": false,
+      "ms": 628,
+      "error": null,
+      "assertions": [
+        {
+          "name": "empty order rejected",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "missing name rejected",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "bad phone rejected",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "quantity over the cap rejected",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "delivery without address rejected",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "unavailable item rejected",
+          "ok": true,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "id": "s29-13",
+      "title": "Order creation from the site",
+      "pass": true,
+      "blocked": false,
+      "ms": 494,
+      "error": null,
+      "assertions": [
+        {
+          "name": "order accepted",
+          "ok": true,
+          "detail": "201 {\"order\":{\"id\":165,\"code\":\"ORD-1165\",\"total\":\"561.79\",\"status\":\"open\"}}"
+        },
+        {
+          "name": "order has a code",
+          "ok": true,
+          "detail": "ORD-1165"
+        },
+        {
+          "name": "order is open",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "order is marked as a web order",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "order belongs to a branch",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "customer record created",
+          "ok": true,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "id": "s29-2",
+      "title": "Calculations (totals, tax, service)",
+      "pass": true,
+      "blocked": false,
+      "ms": 187,
+      "error": null,
+      "assertions": [
+        {
+          "name": "subtotal = sum of lines",
+          "ok": true,
+          "detail": "440"
+        },
+        {
+          "name": "service = rate x net",
+          "ok": true,
+          "detail": "52.80 vs 52.8"
+        },
+        {
+          "name": "tax = rate x (net + service + delivery)",
+          "ok": true,
+          "detail": "68.99 vs 68.99"
+        },
+        {
+          "name": "total = net + service + tax + delivery",
+          "ok": true,
+          "detail": "561.79"
+        },
+        {
+          "name": "total is not negative",
+          "ok": true,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "id": "s29-18",
+      "title": "Inventory deduction by recipe",
+      "pass": true,
+      "blocked": false,
+      "ms": 449,
+      "error": null,
+      "assertions": [
+        {
+          "name": "menu item has a recipe",
+          "ok": true,
+          "detail": "3 ingredients"
+        },
+        {
+          "name": "stock movements written",
+          "ok": true,
+          "detail": "3"
+        },
+        {
+          "name": "deduction equals recipe x quantity",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "order cancelled",
+          "ok": true,
+          "detail": "200"
+        },
+        {
+          "name": "cancel restores the stock",
+          "ok": true,
+          "detail": "[[1,39.25],[8,7.32],[9,6.25]]"
+        }
+      ]
+    },
+    {
+      "id": "s29-9",
+      "title": "Customer registration and dedupe",
+      "pass": true,
+      "blocked": false,
+      "ms": 365,
+      "error": null,
+      "assertions": [
+        {
+          "name": "the site order created one customer row",
+          "ok": true,
+          "detail": "1"
+        },
+        {
+          "name": "repeat customer can order",
+          "ok": true,
+          "detail": "201"
+        },
+        {
+          "name": "one customer row per phone",
+          "ok": true,
+          "detail": "1"
+        }
+      ]
+    },
+    {
+      "id": "s29-8",
+      "title": "POS order workflow",
+      "pass": true,
+      "blocked": false,
+      "ms": 563,
+      "error": null,
+      "assertions": [
+        {
+          "name": "order created at the POS",
+          "ok": true,
+          "detail": "201 {\"order\":{\"id\":167,\"code\":\"ORD-1167\",\"type\":\"dine_in\",\"table_id\":1,\"status\":\"open\",\"subtotal\":\"590.00\",\"discount\":\"0.00\""
+        },
+        {
+          "name": "order is open",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "table is occupied",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "order appears in the POS list",
+          "ok": true,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "id": "s29-15",
+      "title": "Kitchen preparation",
+      "pass": true,
+      "blocked": false,
+      "ms": 646,
+      "error": null,
+      "assertions": [
+        {
+          "name": "kitchen board loads",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "order reaches the kitchen board",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "board carries the items and stations",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "kitchen starts the order",
+          "ok": true,
+          "detail": "200"
+        },
+        {
+          "name": "kitchen marks it ready",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "unknown status rejected",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "kitchen cannot pay",
+          "ok": true,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "id": "s29-14",
+      "title": "Admin order processing and payment",
+      "pass": true,
+      "blocked": false,
+      "ms": 902,
+      "error": null,
+      "assertions": [
+        {
+          "name": "order moves to served",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "order paid",
+          "ok": true,
+          "detail": "200 {\"order\":{\"id\":167,\"code\":\"ORD-1167\",\"type\":\"dine_in\",\"table_id\":1,\"status\":\"paid\",\"subtotal\":\"590.00\",\"discount\":\"0.00\""
+        },
+        {
+          "name": "paid_at recorded",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "payment row written",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "table freed after payment",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "sale posted to finance",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "journal entry posted",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "journal entry is balanced",
+          "ok": true,
+          "detail": "1033.54 / 1033.54"
+        },
+        {
+          "name": "receipt line matches the order total",
+          "ok": true,
+          "detail": "753.31 vs 753.31"
+        },
+        {
+          "name": "revenue + service + tax lines equal the total",
+          "ok": true,
+          "detail": "753.31 vs 753.31"
+        },
+        {
+          "name": "status history recorded",
+          "ok": true,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "id": "s29-7",
+      "title": "Payment workflows (duplicate, refund)",
+      "pass": true,
+      "blocked": false,
+      "ms": 869,
+      "error": null,
+      "assertions": [
+        {
+          "name": "paying twice is refused",
+          "ok": true,
+          "detail": "400"
+        },
+        {
+          "name": "only one payment row",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "refund accepted",
+          "ok": true,
+          "detail": "201 {\"refund\":{\"id\":15,\"payment_id\":141,\"order_id\":167,\"amount\":\"10.00\",\"reason\":\"QA\",\"status\":\"done\",\"created_by\":1,\"create"
+        },
+        {
+          "name": "refund recorded",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "a refund is capped at what is left",
+          "ok": true,
+          "detail": "743.31 vs 743.31"
+        },
+        {
+          "name": "nothing left to refund is refused",
+          "ok": true,
+          "detail": "400"
+        }
+      ]
+    },
+    {
+      "id": "s29-19",
+      "title": "POS payment totals and discount clamp",
+      "pass": true,
+      "blocked": false,
+      "ms": 531,
+      "error": null,
+      "assertions": [
+        {
+          "name": "huge discount does not go negative",
+          "ok": true,
+          "detail": "200 0.00"
+        },
+        {
+          "name": "total floors at zero",
+          "ok": true,
+          "detail": "0.00"
+        },
+        {
+          "name": "card payment recorded",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "payment row matches the total",
+          "ok": true,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "id": "s29-27",
+      "title": "Duplicate payment under concurrency",
+      "pass": true,
+      "blocked": false,
+      "ms": 658,
+      "error": null,
+      "assertions": [
+        {
+          "name": "exactly one payment succeeds",
+          "ok": true,
+          "detail": "200 / 400"
+        },
+        {
+          "name": "one payment row after the race",
+          "ok": true,
+          "detail": "1"
+        },
+        {
+          "name": "revenue posted once",
+          "ok": true,
+          "detail": "280.9 vs 280.90"
+        }
+      ]
+    },
+    {
+      "id": "s29-16",
+      "title": "Delivery dispatch",
+      "pass": true,
+      "blocked": false,
+      "ms": 1149,
+      "error": null,
+      "assertions": [
+        {
+          "name": "delivery created",
+          "ok": true,
+          "detail": "201 {\"delivery\":{\"id\":12,\"order_id\":170,\"driver_id\":null,\"zone_id\":1,\"address_id\":null,\"status\":\"pending\",\"fee\":\"20.00\",\"ass"
+        },
+        {
+          "name": "delivery appears on the board",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "driver assigned",
+          "ok": true,
+          "detail": "200"
+        },
+        {
+          "name": "driver sees the run",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "driver picks up",
+          "ok": true,
+          "detail": "200"
+        },
+        {
+          "name": "driver completes the run",
+          "ok": true,
+          "detail": "200"
+        },
+        {
+          "name": "driver freed after delivery",
+          "ok": true,
+          "detail": "available"
+        }
+      ]
+    },
+    {
+      "id": "s29-25",
+      "title": "Multiple branches",
+      "pass": true,
+      "blocked": false,
+      "ms": 861,
+      "error": null,
+      "assertions": [
+        {
+          "name": "branches load",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "two branches configured",
+          "ok": true,
+          "detail": "2"
+        },
+        {
+          "name": "branch comparison loads",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "branch-2 manager can order",
+          "ok": true,
+          "detail": "201 {\"order\":{\"id\":171,\"code\":\"ORD-1171\",\"type\":\"takeaway\",\"table_id\":null,\"status\":\"open\",\"subtotal\":\"220.00\",\"discount\":\"0"
+        },
+        {
+          "name": "order lands on the manager's branch",
+          "ok": true,
+          "detail": "2"
+        },
+        {
+          "name": "branch-2 order pays",
+          "ok": true,
+          "detail": "200"
+        },
+        {
+          "name": "branch rates applied to the total",
+          "ok": true,
+          "detail": "280.90 vs 280.9"
+        }
+      ]
+    },
+    {
+      "id": "s29-5",
+      "title": "API surface sweep (no server errors)",
+      "pass": true,
+      "blocked": false,
+      "ms": 7712,
+      "error": null,
+      "assertions": [
+        {
+          "name": "69 GET routes answer without a 5xx",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "unknown route is denied, not a crash",
+          "ok": true,
+          "detail": "404"
+        }
+      ]
+    },
+    {
+      "id": "s29-22",
+      "title": "Error states",
+      "pass": true,
+      "blocked": false,
+      "ms": 544,
+      "error": null,
+      "assertions": [
+        {
+          "name": "missing order returns 404",
+          "ok": true,
+          "detail": "404"
+        },
+        {
+          "name": "error body carries an Arabic message",
+          "ok": true,
+          "detail": "الطلب غير موجود"
+        },
+        {
+          "name": "malformed JSON is a 4xx",
+          "ok": true,
+          "detail": "400"
+        },
+        {
+          "name": "empty POS order rejected",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "dine-in without a table rejected",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "unauthenticated request is 401 with a message",
+          "ok": true,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "id": "s29-6",
+      "title": "Database integrity",
+      "pass": true,
+      "blocked": false,
+      "ms": 615,
+      "error": null,
+      "assertions": [
+        {
+          "name": "trial balance is balanced",
+          "ok": true,
+          "detail": "96765.30 / 96765.30"
+        },
+        {
+          "name": "no negative branch stock",
+          "ok": true,
+          "detail": "0"
+        },
+        {
+          "name": "no orphan order items",
+          "ok": true,
+          "detail": "0"
+        },
+        {
+          "name": "ingredient totals match branch stock",
+          "ok": true,
+          "detail": "0 ingredients drift"
+        },
+        {
+          "name": "every journal entry balances",
+          "ok": true,
+          "detail": "0"
+        },
+        {
+          "name": "every paid order has a payment row",
+          "ok": true,
+          "detail": "0"
+        }
+      ]
+    },
+    {
+      "id": "s29-24",
+      "title": "Security checks (token, headers, rate limit)",
+      "pass": true,
+      "blocked": false,
+      "ms": 1050,
+      "error": null,
+      "assertions": [
+        {
+          "name": "token signature is verified",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "expired token rejected",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "wrong PIN does not leak which field failed",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "health endpoint is public",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "responses are not cached",
+          "ok": true,
+          "detail": "no-store"
+        },
+        {
+          "name": "content type is JSON",
+          "ok": true,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "id": "s29-20",
+      "title": "Mobile responsiveness (static + live markup)",
+      "pass": true,
+      "blocked": false,
+      "ms": 20,
+      "error": null,
+      "assertions": [
+        {
+          "name": "viewport meta present on the site",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "responsive breakpoints in the styles",
+          "ok": true,
+          "detail": "1 @media blocks"
+        },
+        {
+          "name": "pages use responsive utilities",
+          "ok": true,
+          "detail": "20/26 files"
+        },
+        {
+          "name": "viewport meta present on the POS",
+          "ok": true,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "id": "s29-21",
+      "title": "Desktop layouts (live pages render)",
+      "pass": true,
+      "blocked": false,
+      "ms": 42,
+      "error": null,
+      "assertions": [
+        {
+          "name": "/ serves HTML",
+          "ok": true,
+          "detail": "200"
+        },
+        {
+          "name": "/site serves HTML",
+          "ok": true,
+          "detail": "200"
+        }
+      ]
+    },
+    {
+      "id": "s29-23",
+      "title": "Loading and empty states",
+      "pass": true,
+      "blocked": false,
+      "ms": 5,
+      "error": null,
+      "assertions": [
+        {
+          "name": "pages show a loading state",
+          "ok": true,
+          "detail": "10/20"
+        },
+        {
+          "name": "pages show an empty state",
+          "ok": true,
+          "detail": "17/20"
+        }
+      ]
+    },
+    {
+      "id": "s29-17",
+      "title": "Reservations",
+      "pass": false,
+      "blocked": true,
+      "ms": 0,
+      "error": null,
+      "assertions": [
+        {
+          "name": "no reservations module yet (spec section 7 is not built)",
+          "ok": false,
+          "detail": "blocked"
+        }
+      ]
+    },
+    {
+      "id": "s29-26",
+      "title": "Concurrent reservations",
+      "pass": false,
+      "blocked": true,
+      "ms": 0,
+      "error": null,
+      "assertions": [
+        {
+          "name": "no reservations module yet (spec section 7 is not built)",
+          "ok": false,
+          "detail": "blocked"
+        }
+      ]
+    },
+    {
+      "id": "s29-28",
+      "title": "Offline POS synchronisation",
+      "pass": false,
+      "blocked": true,
+      "ms": 0,
+      "error": null,
+      "assertions": [
+        {
+          "name": "no service worker or offline queue built yet",
+          "ok": false,
+          "detail": "blocked"
+        }
+      ]
+    },
+    {
+      "id": "s29-1",
+      "title": "Business rules across modules",
+      "pass": true,
+      "blocked": false,
+      "ms": 469,
+      "error": null,
+      "assertions": [
+        {
+          "name": "a cancelled order cannot be paid",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "a paid order refuses kitchen moves",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "public tracking returns the order by code",
+          "ok": true,
+          "detail": ""
+        }
+      ]
+    }
+  ],
+  "totals": {
+    "items": 27,
+    "passed": 24,
+    "failed": 0,
+    "blocked": 3,
+    "assertions": 129,
+    "failed_assertions": 3
+  }
+}

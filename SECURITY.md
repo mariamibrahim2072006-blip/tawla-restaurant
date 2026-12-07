@@ -22,7 +22,9 @@ assessment has been done.
 | Login throttling | `login_attempts` table | Ten failed attempts from one address within ten minutes returns 429. |
 | Audit log writes | `audit_logs` | Logins, failed logins, throttled logins and every authorization denial are recorded with actor, route, permission and IP. |
 | Kitchen permission split | `kitchen.read` / `kitchen.write` in `ROLE_PERMISSIONS` + `permissionFor()` | A cook can move orders through preparation but gets 403 on creating an order, cancelling, staff, reports and settings. Verified 2026-12-06 against the live API. |
-| Order status trail | `order_status_history` | Every order status change (POS or kitchen) writes from_status, to_status, actor and time. |
+| Order status trail | `order_status_history` | Every order status change (POS or kitchen) writes from_status, to_status, actor and time. **Corrected 2026-12-07:** the insert passed a staff id into a column that references `users(id)`, so the foreign key rejected it and the error was swallowed — no history row was ever written. The actor is now resolved to a user (or stored as null) and the write is covered by the QA suite. |
+| Security headers | `vercel.json` | `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, HSTS and a CSP that allows only the app itself plus Google Fonts. Added 2026-12-07; verified on the live host. |
+| Payment concurrency | `POST /orders/:id/pay` | Payment is claimed with one conditional `update … where status <> 'paid' returning id`, so two simultaneous payments cannot both succeed. Covered by a parallel-request test. |
 
 ## Not built yet (and when)
 
@@ -61,3 +63,30 @@ assessment has been done.
 
 A security issue in this system should go to the owner directly. There is no public
 bug bounty and no security contact address.
+
+## Section 33 audit — Phase 12 (2026-12-07)
+
+The audit was run as executable tests, not as a checklist. `npm run qa` exercises the
+security items against the live host and her real database; the security-relevant ones are:
+
+| Spec item | What was verified |
+| --- | --- |
+| §33.4 API security | Every route needs a session except `/public/*`, `/auth/login`, `/health`, `/cron/*`; a forged or expired token is rejected with 401; an unknown route is denied (403) rather than reaching a query; 69 GET routes answer without a 5xx. |
+| §33.2 RBAC | Cashier cannot read finance or payroll; waiter cannot change settings; kitchen cannot read payments or pay an order; accountant cannot create an order; cashier cannot open the platform console. All enforced server-side by role in the signed token. |
+| §33.9 Financial protection | Two simultaneous payments on one order produce exactly one payment row and one balanced journal entry; a discount larger than the bill cannot make the total negative; a refund is capped at what remains on the payment and refused when nothing remains; every paid order has a payment row; every journal entry balances. |
+| §33.12 Audit logs | Logins, failed logins, throttled logins, authorization denials, order status moves, kitchen item moves, delivery assignment and refunds are written to `audit_logs` with actor, IP and metadata. |
+| §33.13 Suspicious activity | Login throttling (10 failures per address in 10 minutes → 429) and the public order limit (5 orders per address in 10 minutes → 429) both verified live. |
+| §33.6 Database security | Parameterised SQL only (no string-built query anywhere in the API); database reachable only with the connection string in Vercel env vars; branch stock invariant (no negative quantity, ingredient totals equal the sum of branch stock) asserted by the suite. |
+| §33.15 Backup & recovery | Neon point-in-time restore plus `npm run backup` (logical JSON snapshot); procedure documented in `docs/RECOVERY.md`. |
+| §33.16 Security testing | This audit is repeatable: `npm run qa` and `docs/qa-last-run.json`. |
+
+### Still open (not built, and not claimed)
+
+| Item | State |
+| --- | --- |
+| MFA, email OTP, authenticator apps, password reset, email verification | Not built. Login is PIN + signed token. |
+| Session revocation / logout from all devices | Not built. Tokens expire after 30 days; changing `AUTH_SECRET` invalidates all of them. |
+| Suspicious-login detection and login notifications | Only the address throttle exists. |
+| File uploads | There is no upload endpoint; images are referenced by URL, so the upload attack surface does not exist yet. |
+| Tenant isolation | Single restaurant. Branch scoping exists; organization-level isolation for multiple tenants does not. |
+| Incident response and compliance (PCI, GDPR) | Not assessed. No third-party security review has been done. |
