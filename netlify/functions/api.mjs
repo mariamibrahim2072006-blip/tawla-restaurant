@@ -5464,12 +5464,12 @@ async function answerAnalyticsQuestion(question, daily, fc) {
     used.push('order_items', 'menu_items');
     const rows = await db()`select mi.name, sum(oi.qty)::int as qty, coalesce(sum(oi.qty * oi.price), 0) as revenue
       from order_items oi join orders o on o.id = oi.order_id join menu_items mi on mi.id = oi.item_id
-      where o.status = 'paid' and o.paid_at > now() - interval '30 days'
+      where o.status = 'paid' and (o.paid_at at time zone ${TZ}) >= date_trunc('month', (now() at time zone ${TZ}))
       group by 1 order by qty desc limit 5`;
     if (!rows.length) return { intent: 'best_sellers', answer: 'لا توجد مبيعات مدفوعة في آخر ٣٠ يوماً بعد.', data: { rows: [] }, used };
     return {
       intent: 'best_sellers',
-      answer: `الأكثر مبيعاً في آخر ٣٠ يوماً: ${rows.map((r) => `${r.name} (${r.qty})`).join('، ')}. `
+      answer: `الأكثر مبيعاً من أول الشهر لحد النهارده: ${rows.map((r) => `${r.name} (${r.qty})`).join('، ')}. `
         + `الأول وحده جاب ${fmt(rows[0].revenue)} ج.م.`,
       data: { rows },
       used,
