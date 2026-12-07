@@ -17,6 +17,7 @@ import Customers from './pages/Customers';
 import Loyalty from './pages/Loyalty';
 import Finance from './pages/Finance';
 import Reports from './pages/Reports';
+import Insights from './pages/Insights';
 import StaffPage from './pages/StaffPage';
 
 export default function App() {
@@ -60,6 +61,7 @@ export default function App() {
       {safePage === 'loyalty' && <Loyalty />}
       {safePage === 'finance' && <Finance />}
       {safePage === 'reports' && <Reports />}
+      {safePage === 'insights' && <Insights />}
       {safePage === 'staff' && <StaffPage />}
     </Layout>
   );

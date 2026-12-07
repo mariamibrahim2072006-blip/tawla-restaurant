@@ -57,6 +57,8 @@ function permissionsOf(role) {
 function permissionFor(path, method) {
   if (path === '/bootstrap') return 'orders.read';
   if (path.startsWith('/reports')) return 'reports.read';
+  // AI analytics reads the same numbers as reports; nothing here writes.
+  if (path.startsWith('/insights')) return 'reports.read';
   if (path.startsWith('/crm')) return method === 'GET' ? 'customers.read' : 'customers.write';
   if (path === '/staff' || path.startsWith('/staff/')) {
     return method === 'GET' ? 'staff.read' : 'staff.write';
@@ -4660,6 +4662,212 @@ async function myDriverId(auth) {
       return json({ settings: await getSettings() });
     }
 
+    // ---------- analytics intelligence (section 20) ----------
+    if (path.startsWith('/insights')) {
+      const daily = await dailySales(56);
+      const fc = forecastFromDaily(daily, 7);
+
+      if (path === '/insights/forecast' && method === 'GET') {
+        const horizon = Math.min(30, Math.max(1, num(url.searchParams.get('days'), 7)));
+        const f = forecastFromDaily(daily, horizon);
+        return json({ forecast: f, history: daily.slice(-28).map((r) => ({ day: r.day, revenue: Number(r.revenue), orders: r.orders })),
+          method: 'متوسط كل يوم من أيام الأسبوع في آخر ٨ أسابيع، معدّلاً باتجاه آخر أسبوعين. المدى المتوقع = المتوسط ± الانحراف المعياري لذلك اليوم.' });
+      }
+
+      if (path === '/insights/ingredients' && method === 'GET') {
+        const sales = await itemDailySales(56);
+        const recipes = await db()`select item_id, ingredient_id, qty from recipes`;
+        const ings = await db()`select i.id, i.name, i.unit, i.qty, i.low_threshold, i.max_qty, i.cost_per_unit,
+            coalesce((select sum(bs.qty) from branch_stock bs where bs.ingredient_id = i.id), i.qty) as stock
+          from ingredients i order by i.name`;
+        const demand = new Map();
+        for (const s of sales) {
+          const perDay = Number(s.qty) / Math.max(1, Number(s.days));
+          for (const r of recipes.filter((x) => Number(x.item_id) === Number(s.item_id))) {
+            const need = perDay * 7 * Number(r.qty);
+            demand.set(Number(r.ingredient_id), (demand.get(Number(r.ingredient_id)) || 0) + need);
+          }
+        }
+        const rows = ings.map((i) => {
+          const need7 = Math.round((demand.get(Number(i.id)) || 0) * 100) / 100;
+          const perDay = need7 / 7;
+          const stock = Number(i.stock);
+          const cover = perDay > 0 ? Math.round((stock / perDay) * 10) / 10 : null;
+          const suggest = Math.max(0, Math.ceil((need7 * 1.2 - stock) * 100) / 100);
+          return { ...i, stock, demand_7d: need7, days_cover: cover, reorder_qty: suggest,
+            urgent: cover !== null && cover < 3, overstock: cover !== null && cover > 21 && stock > Number(i.low_threshold || 0) * 3 };
+        });
+        return json({ ingredients: rows.sort((a, b) => (a.days_cover ?? 999) - (b.days_cover ?? 999)),
+          to_reorder: rows.filter((r) => r.reorder_qty > 0).length,
+          method: 'الطلب المتوقع لكل مادة = متوسط بيع الأصناف في آخر ٨ أسابيع × كمية الوصفة × ٧ أيام. الكمية المقترحة = الطلب × ١٫٢ − المخزون.' });
+      }
+
+      if (path === '/insights/menu' && method === 'GET') {
+        const rows = await db()`select mi.id, mi.name, mi.price, c.name as category,
+            coalesce(sold.qty, 0)::int as units, coalesce(sold.revenue, 0) as revenue,
+            coalesce(prev.qty, 0)::int as prev_units,
+            coalesce((select sum(r.qty * i.cost_per_unit) from recipes r join ingredients i on i.id = r.ingredient_id where r.item_id = mi.id), 0) as recipe_cost
+          from menu_items mi left join categories c on c.id = mi.category_id
+          left join (
+            select oi.item_id, sum(oi.qty)::int as qty, sum(oi.qty * oi.price) as revenue
+            from order_items oi join orders o on o.id = oi.order_id
+            where o.status = 'paid' and o.paid_at > now() - interval '30 days' group by 1
+          ) sold on sold.item_id = mi.id
+          left join (
+            select oi.item_id, sum(oi.qty)::int as qty
+            from order_items oi join orders o on o.id = oi.order_id
+            where o.status = 'paid' and o.paid_at between now() - interval '60 days' and now() - interval '30 days' group by 1
+          ) prev on prev.item_id = mi.id
+          where mi.active = true and mi.deleted_at is null`;
+        const totalRevenue = rows.reduce((s, r) => s + Number(r.revenue), 0);
+        const out = rows.map((r) => {
+          const price = Number(r.price);
+          const cost = Number(r.recipe_cost) || Number(0);
+          const margin = price > 0 ? Math.round(((price - cost) / price) * 1000) / 10 : 0;
+          const trend = Number(r.prev_units) > 0 ? Math.round(((Number(r.units) - Number(r.prev_units)) / Number(r.prev_units)) * 1000) / 10 : null;
+          return { ...r, cost, margin, trend, share: totalRevenue > 0 ? Math.round((Number(r.revenue) / totalRevenue) * 1000) / 10 : 0 };
+        });
+        return json({ items: out.sort((a, b) => Number(b.revenue) - Number(a.revenue)),
+          best: out.slice().sort((a, b) => Number(b.revenue) - Number(a.revenue)).slice(0, 5),
+          worst: out.filter((i) => i.trend !== null && i.trend < 0).sort((a, b) => a.trend - b.trend).slice(0, 5),
+          most_profitable: out.slice().sort((a, b) => b.margin - a.margin).slice(0, 5),
+          total_revenue: Math.round(totalRevenue * 100) / 100 });
+      }
+
+      if (path === '/insights/customers' && method === 'GET') {
+        const [agg] = await db()`select count(*)::int as customers,
+            count(*) filter (where paid_orders > 1)::int as repeat_customers,
+            coalesce(avg(paid_orders), 0) as avg_orders,
+            coalesce(avg(spent), 0) as avg_spend
+          from (
+            select c.id, count(o.id)::int as paid_orders, coalesce(sum(o.total), 0) as spent
+            from customers c left join orders o on o.status = 'paid' and (o.customer_id = c.id or o.customer_phone = c.phone)
+            where c.deleted_at is null group by c.id
+          ) t`;
+        const segments = await db()`select segment, count(*)::int as n from (
+            select case
+              when coalesce(o.orders, 0) = 0 then 'no_orders'
+              when o.days is not null and o.days >= 60 then 'inactive'
+              when o.days is not null and o.days >= 30 then 'at_risk'
+              when o.spent >= 1000 or o.orders >= 3 then 'vip'
+              when o.orders >= 2 then 'loyal' else 'new' end as segment
+            from customers c
+            left join (select customer_phone as phone, count(*)::int as orders, sum(total) as spent,
+                extract(day from now() - max(created_at))::int as days
+              from orders where status = 'paid' and customer_phone is not null group by 1) o on o.phone = c.phone
+            where c.deleted_at is null
+          ) s group by 1 order by 2 desc`;
+        const top = await db()`select c.name, c.phone, count(o.id)::int as orders, coalesce(sum(o.total), 0) as spent
+          from customers c join orders o on o.status = 'paid' and (o.customer_id = c.id or o.customer_phone = c.phone)
+          where c.deleted_at is null group by 1, 2 order by spent desc limit 5`;
+        return json({ summary: { ...agg, repeat_rate: Number(agg.customers) > 0 ? Math.round((Number(agg.repeat_customers) / Number(agg.customers)) * 1000) / 10 : 0 }, segments, top });
+      }
+
+      if (path === '/insights/peak-hours' && method === 'GET') {
+        const hours = await db()`select extract(hour from (o.paid_at at time zone ${TZ}))::int as hour,
+            count(*)::int as orders, coalesce(sum(o.total), 0) as revenue
+          from orders o where o.status = 'paid' and o.paid_at > now() - interval '56 days'
+          group by 1 order by 1`;
+        const byDow = await db()`select extract(dow from (o.paid_at at time zone ${TZ}))::int as dow,
+            count(*)::int as orders, coalesce(sum(o.total), 0) as revenue
+          from orders o where o.status = 'paid' and o.paid_at > now() - interval '56 days'
+          group by 1 order by 1`;
+        const peak = hours.slice().sort((a, b) => b.orders - a.orders)[0] || null;
+        return json({ hours, by_dow: byDow, peak_hour: peak,
+          method: 'عدد الطلبات المدفوعة في كل ساعة خلال آخر ٨ أسابيع، بتوقيت المطعم.' });
+      }
+
+      if (path === '/insights/staffing' && method === 'GET') {
+        const profile = await db()`select extract(hour from (o.paid_at at time zone ${TZ}))::int as hour, count(*)::int as orders
+          from orders o where o.status = 'paid' and o.paid_at > now() - interval '56 days' group by 1`;
+        const totalOrders = profile.reduce((s, r) => s + Number(r.orders), 0) || 1;
+        const perHour = new Map(profile.map((r) => [Number(r.hour), Number(r.orders) / totalOrders]));
+        const days = fc.days.map((d) => {
+          const plan = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22].map((h) => {
+            const share = perHour.get(h) || 0;
+            const orders = Math.round(d.orders * share);
+            return { hour: h, orders, staff: Math.max(1, Math.ceil(orders / 8)) };
+          });
+          return { date: d.date, orders: d.orders, peak_staff: Math.max(...plan.map((p) => p.staff)), plan };
+        });
+        return json({ days, method: 'توزيع الطلبات المتوقعة على الساعات بنسبة كل ساعة في آخر ٨ أسابيع، وطاقم مقترح = طلب واحد لكل ٨ طلبات في الساعة.' });
+      }
+
+      if (path === '/insights/waste' && method === 'GET') {
+        const sales = await itemDailySales(56);
+        const recipes = await db()`select item_id, ingredient_id, qty from recipes`;
+        const ings = await db()`select id, name, unit, qty, low_threshold, cost_per_unit from ingredients`;
+        const slow = await db()`select mi.id, mi.name, coalesce(sum(oi.qty), 0)::int as units_30
+          from menu_items mi left join order_items oi on oi.item_id = mi.id
+          left join orders o on o.id = oi.order_id and o.status = 'paid' and o.paid_at > now() - interval '30 days'
+          where mi.active = true and mi.deleted_at is null group by 1, 2 order by units_30 limit 5`;
+        const demand = new Map();
+        for (const s of sales) {
+          const perDay = Number(s.qty) / Math.max(1, Number(s.days));
+          for (const r of recipes.filter((x) => Number(x.item_id) === Number(s.item_id))) {
+            demand.set(Number(r.ingredient_id), (demand.get(Number(r.ingredient_id)) || 0) + perDay * 7 * Number(r.qty));
+          }
+        }
+        const over = ings.map((i) => {
+          const need = demand.get(Number(i.id)) || 0;
+          const qty = Number(i.qty);
+          return { name: i.name, unit: i.unit, stock: qty, demand_7d: Math.round(need * 100) / 100,
+            cover_days: need > 0 ? Math.round((qty / (need / 7)) * 10) / 10 : null,
+            tied_value: Math.round(qty * Number(i.cost_per_unit) * 100) / 100 };
+        }).filter((r) => r.cover_days === null || r.cover_days > 21).sort((a, b) => b.tied_value - a.tied_value).slice(0, 8);
+        return json({ overstock: over, slow_items: slow,
+          advice: 'المواد التي يغطيها المخزون أكثر من ٢١ يوماً تربط نقداً؛ قلّل الكمية القادمة أو أضفها إلى عرض. الأصناف بطيئة الحركة مرشحة لعرض أو تعديل الوصفة.' });
+      }
+
+      if (path === '/insights/recommend' && method === 'GET') {
+        const customerId = num(url.searchParams.get('customer_id'));
+        if (!customerId) return json({ error: 'اختر العميل' }, 400);
+        const [cust] = await db()`select id, name, phone from customers where id = ${customerId}`;
+        if (!cust) return json({ error: 'العميل غير موجود' }, 404);
+        const mine = await db()`select oi.item_id, mi.name, sum(oi.qty)::int as qty
+          from order_items oi join orders o on o.id = oi.order_id join menu_items mi on mi.id = oi.item_id
+          where o.status = 'paid' and (o.customer_id = ${customerId} or (${cust.phone}::text is not null and o.customer_phone = ${cust.phone}))
+          group by 1, 2 order by qty desc limit 5`;
+        const popular = await db()`select oi.item_id, mi.name, sum(oi.qty)::int as qty
+          from order_items oi join orders o on o.id = oi.order_id join menu_items mi on mi.id = oi.item_id
+          where o.status = 'paid' and o.paid_at > now() - interval '30 days'
+          group by 1, 2 order by qty desc limit 6`;
+        const tried = new Set(mine.map((m) => Number(m.item_id)));
+        return json({ customer: cust, favourites: mine,
+          suggestions: popular.filter((p) => !tried.has(Number(p.item_id))).slice(0, 4),
+          method: 'أصنافه الأكثر طلباً، ثم الأكثر مبيعاً في آخر ٣٠ يوماً مما لم يجرّبه.' });
+      }
+
+      if (path === '/insights/summary' && method === 'GET') {
+        const [today] = await db()`select count(*)::int as orders, coalesce(sum(total), 0) as revenue
+          from orders where status = 'paid' and (paid_at at time zone ${TZ})::date = (now() at time zone ${TZ})::date`;
+        const [week] = await db()`select count(*)::int as orders, coalesce(sum(total), 0) as revenue
+          from orders where status = 'paid' and paid_at > now() - interval '7 days'`;
+        const [prevWeek] = await db()`select count(*)::int as orders, coalesce(sum(total), 0) as revenue
+          from orders where status = 'paid' and paid_at between now() - interval '14 days' and now() - interval '7 days'`;
+        const delta = Number(prevWeek.revenue) > 0
+          ? Math.round(((Number(week.revenue) - Number(prevWeek.revenue)) / Number(prevWeek.revenue)) * 1000) / 10 : null;
+        const [low] = await db()`select count(*)::int as n from ingredients where qty <= low_threshold`;
+        const [open] = await db()`select count(*)::int as n from orders where status in ('open','preparing','ready','served')`;
+        const text = [
+          `إيراد الأسبوع ${Math.round(Number(week.revenue)).toLocaleString('ar-EG')} ج.م من ${week.orders} طلب`,
+          delta === null ? '' : delta >= 0 ? `بزيادة ${delta}% عن الأسبوع السابق` : `بانخفاض ${Math.abs(delta)}% عن الأسبوع السابق`,
+          `اليوم ${today.orders} طلب بقيمة ${Math.round(Number(today.revenue)).toLocaleString('ar-EG')} ج.م`,
+          low.n ? `${low.n} مادة تحت حد التنبيه` : 'لا مواد تحت حد التنبيه',
+          open.n ? `${open.n} طلب مفتوح الآن` : 'لا طلبات مفتوحة',
+          `توقع الغد ${Math.round(fc.days[0].orders)} طلب وحوالي ${Math.round(fc.days[0].revenue).toLocaleString('ar-EG')} ج.م`,
+        ].filter(Boolean).join(' · ');
+        return json({ summary: { today, week, prev_week: prevWeek, delta, low_stock: low.n, open_orders: open.n, forecast_tomorrow: fc.days[0] }, text });
+      }
+
+      if (path === '/insights/ask' && method === 'POST') {
+        const q = String(body.question || '').trim();
+        if (q.length < 3) return json({ error: 'اكتب سؤالاً' }, 400);
+        const answer = await answerAnalyticsQuestion(q, daily, fc);
+        return json(answer);
+      }
+    }
+
     return json({ error: 'المسار غير موجود', path }, 404);
   } catch (err) {
     return json({ error: 'خطأ في السيرفر', detail: String(err.message || err) }, 500);
@@ -4981,5 +5189,203 @@ async function queueCampaignById(id, actorId) {
     note: onSite
       ? 'تم نشر العرض على الموقع؛ العميل يراه عند فتح الموقع.'
       : 'تم تجهيز الرسائل وتسجيلها لكل عميل. لا يوجد مزود رسائل متصل، فلم يُرسل شيء بعد.',
+  };
+}
+
+// ---------------------------------------------------------------- analytics intelligence (section 20)
+const round2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+const avgOf = (arr) => (arr.length ? arr.reduce((a, b) => a + Number(b), 0) / arr.length : 0);
+
+async function dailySales(days = 56) {
+  return db()`select (o.paid_at at time zone ${TZ})::date as day,
+      count(*)::int as orders, coalesce(sum(o.total), 0) as revenue,
+      extract(dow from (o.paid_at at time zone ${TZ}))::int as dow
+    from orders o
+    where o.status = 'paid' and o.paid_at is not null and o.paid_at > now() - (${days} || ' days')::interval
+    group by 1, 3 order by 1`;
+}
+
+async function itemDailySales(days = 56) {
+  return db()`select oi.item_id, sum(oi.qty) as qty,
+      count(distinct (o.paid_at at time zone ${TZ})::date)::int as days
+    from order_items oi join orders o on o.id = oi.order_id
+    where o.status = 'paid' and o.paid_at > now() - (${days} || ' days')::interval
+    group by 1`;
+}
+
+/**
+ * Weekday-average forecast with a two-week trend factor. Deliberately simple and
+ * explainable: with a few dozen orders a learned model would only look precise.
+ * The range is the mean plus/minus one standard deviation for that weekday.
+ */
+function forecastFromDaily(rows, horizon = 7) {
+  const byDow = new Map();
+  for (const r of rows) {
+    const d = Number(r.dow);
+    if (!byDow.has(d)) byDow.set(d, []);
+    byDow.get(d).push({ revenue: Number(r.revenue), orders: Number(r.orders) });
+  }
+  const allRev = rows.map((r) => Number(r.revenue));
+  const last14 = allRev.slice(-14);
+  const prev14 = allRev.slice(-28, -14);
+  const trend = avgOf(prev14) > 0 ? Math.max(0.5, Math.min(1.6, avgOf(last14) / avgOf(prev14))) : 1;
+  const days = [];
+  for (let i = 1; i <= horizon; i += 1) {
+    const d = new Date();
+    d.setDate(d.getDate() + i);
+    const dow = d.getDay();
+    const sample = byDow.get(dow) || [];
+    const revs = sample.map((s) => s.revenue);
+    const ords = sample.map((s) => s.orders);
+    const meanRev = avgOf(revs) * trend;
+    const sd = revs.length > 1 ? Math.sqrt(avgOf(revs.map((v) => (v - avgOf(revs)) ** 2))) : 0;
+    days.push({
+      date: d.toISOString().slice(0, 10),
+      dow,
+      revenue: round2(meanRev),
+      orders: Math.round(avgOf(ords) * trend),
+      low: round2(Math.max(0, meanRev - sd)),
+      high: round2(meanRev + sd),
+      sample_days: sample.length,
+    });
+  }
+  const confidence = rows.length >= 28 ? 'medium' : rows.length >= 10 ? 'low' : 'very_low';
+  return {
+    days,
+    trend: round2(trend),
+    mean_daily: round2(avgOf(allRev)),
+    sample_days: rows.length,
+    confidence,
+    confidence_note: rows.length >= 28
+      ? 'مبني على ٤ أسابيع أو أكثر من المبيعات الفعلية.'
+      : 'البيانات قليلة (أقل من ٤ أسابيع مبيعات)، فالتوقع تقريبي ويتحسن مع كل أسبوع تشغيل.',
+  };
+}
+
+/** Answers a plain-language question from live numbers, and says which numbers it used. */
+async function answerAnalyticsQuestion(question, daily, fc) {
+  const q = question.toLowerCase();
+  const has = (...words) => words.some((w) => q.includes(w));
+  const used = [];
+  const fmt = (n) => Math.round(Number(n || 0)).toLocaleString('ar-EG');
+
+  if (has('توقع', 'forecast', 'هبيع', 'مبيعات بكره', 'بكرة', 'غدا', 'غداً', 'الأسبوع القادم', 'next week')) {
+    used.push('forecast', 'orders paid');
+    const total = fc.days.reduce((s, d) => s + d.revenue, 0);
+    return {
+      intent: 'forecast',
+      answer: `المتوقع في الأيام السبعة القادمة حوالي ${fmt(total)} ج.م من ${fc.days.reduce((s, d) => s + d.orders, 0)} طلب. `
+        + `الغد: ${fmt(fc.days[0].revenue)} ج.م (${fc.days[0].orders} طلب)، والمدى المحتمل ${fmt(fc.days[0].low)}–${fmt(fc.days[0].high)} ج.م. `
+        + `${fc.confidence_note}`,
+      data: fc,
+      used,
+    };
+  }
+
+  if (has('أطلب', 'اطلب', 'ناقص', 'reorder', 'مخزون', 'خامات', 'مكونات', 'ingredient', 'stock')) {
+    used.push('ingredients', 'recipes', 'order_items', 'stock');
+    const low = await db()`select name, unit, qty, low_threshold from ingredients where qty <= low_threshold order by qty limit 8`;
+    const sales = await itemDailySales(56);
+    const recipes = await db()`select item_id, ingredient_id, qty from recipes`;
+    const need = new Map();
+    for (const s of sales) {
+      const perDay = Number(s.qty) / Math.max(1, Number(s.days));
+      for (const r of recipes) if (Number(r.item_id) === Number(s.item_id)) {
+        need.set(Number(r.ingredient_id), (need.get(Number(r.ingredient_id)) || 0) + perDay * 7 * Number(r.qty));
+      }
+    }
+    const ings = await db()`select id, name, unit, qty, cost_per_unit from ingredients`;
+    const short = ings.map((i) => {
+      const want = need.get(Number(i.id)) || 0;
+      return { name: i.name, unit: i.unit, stock: Number(i.qty), demand_7d: round2(want),
+        short_qty: round2(Math.max(0, want - Number(i.qty))), cost: round2(Math.max(0, want - Number(i.qty)) * Number(i.cost_per_unit)) };
+    }).filter((r) => r.short_qty > 0).sort((a, b) => b.cost - a.cost).slice(0, 8);
+    const cost = short.reduce((s, r) => s + r.cost, 0);
+    return {
+      intent: 'reorder',
+      answer: short.length
+        ? `عندك ${short.length} مادة لا تكفي طلب الأسبوع القادم، وأهمها ${short.slice(0, 3).map((s) => `${s.name} (ناقص ${s.short_qty} ${s.unit})`).join('، ')}. `
+          + `تكلفة تغطيتها حوالي ${fmt(cost)} ج.م. ${low.length ? `و${low.length} مادة تحت حد التنبيه بالفعل.` : ''}`
+        : 'كل المواد تكفي طلب الأسبوع القادم حسب متوسط البيع الحالي. لا حاجة لشراء عاجل.',
+      data: { short, below_threshold: low },
+      used,
+    };
+  }
+
+  if (has('الأكثر مبيعاً', 'أكثر مبيعا', 'best seller', 'مبيع', 'dish', 'صنف', 'طبق', 'أكل')) {
+    used.push('order_items', 'menu_items');
+    const rows = await db()`select mi.name, sum(oi.qty)::int as qty, coalesce(sum(oi.qty * oi.price), 0) as revenue
+      from order_items oi join orders o on o.id = oi.order_id join menu_items mi on mi.id = oi.item_id
+      where o.status = 'paid' and o.paid_at > now() - interval '30 days'
+      group by 1 order by qty desc limit 5`;
+    if (!rows.length) return { intent: 'best_sellers', answer: 'لا توجد مبيعات مدفوعة في آخر ٣٠ يوماً بعد.', data: { rows: [] }, used };
+    return {
+      intent: 'best_sellers',
+      answer: `الأكثر مبيعاً في آخر ٣٠ يوماً: ${rows.map((r) => `${r.name} (${r.qty})`).join('، ')}. `
+        + `الأول وحده جاب ${fmt(rows[0].revenue)} ج.م.`,
+      data: { rows },
+      used,
+    };
+  }
+
+  if (has('ذروة', 'مزدحم', 'وقت', 'peak', 'busy', 'ساعات')) {
+    used.push('orders paid_at hours');
+    const hours = await db()`select extract(hour from (o.paid_at at time zone ${TZ}))::int as hour, count(*)::int as orders
+      from orders o where o.status = 'paid' and o.paid_at > now() - interval '56 days' group by 1 order by 2 desc limit 3`;
+    if (!hours.length) return { intent: 'peak', answer: 'لا توجد طلبات مدفوعة كافية لمعرفة ساعات الذروة بعد.', data: { hours: [] }, used };
+    return {
+      intent: 'peak',
+      answer: `أكثر ساعات الزحمة: ${hours.map((h) => `${h.hour}:٠٠ (${h.orders} طلب)`).join('، ')}. `
+        + 'خطّط الطاقم بحيث يكون العدد الأكبر في هذه الساعات.',
+      data: { hours },
+      used,
+    };
+  }
+
+  if (has('ربح', 'هامش', 'margin', 'profitable', 'أربح')) {
+    used.push('menu_items', 'recipes', 'ingredients');
+    const rows = await db()`select mi.name, mi.price,
+        coalesce((select sum(r.qty * i.cost_per_unit) from recipes r join ingredients i on i.id = r.ingredient_id where r.item_id = mi.id), 0) as cost
+      from menu_items mi where mi.active = true and mi.deleted_at is null`;
+    const ranked = rows.map((r) => ({ name: r.name, price: Number(r.price), cost: round2(r.cost),
+      margin: Number(r.price) > 0 ? round2(((Number(r.price) - Number(r.cost)) / Number(r.price)) * 100) : 0 }))
+      .sort((a, b) => b.margin - a.margin);
+    return {
+      intent: 'margin',
+      answer: ranked.length
+        ? `أعلى هامش: ${ranked.slice(0, 3).map((r) => `${r.name} ${r.margin}%`).join('، ')}. `
+          + `أقل هامش: ${ranked.slice(-3).reverse().map((r) => `${r.name} ${r.margin}%`).join('، ')}. `
+          + 'الهامش محسوب من سعر البيع ناقص تكلفة مكونات الوصفة.'
+        : 'لا توجد أصناف نشطة.',
+      data: { ranked },
+      used,
+    };
+  }
+
+  if (has('عميل', 'عملاء', 'customer', 'زبون')) {
+    used.push('customers', 'orders');
+    const [s] = await db()`select count(*)::int as customers,
+        count(*) filter (where paid > 1)::int as repeat from (
+        select c.id, count(o.id)::int as paid from customers c
+        left join orders o on o.status = 'paid' and (o.customer_id = c.id or o.customer_phone = c.phone)
+        where c.deleted_at is null group by c.id) t`;
+    return {
+      intent: 'customers',
+      answer: `عندك ${s.customers} عميل مسجّل، منهم ${s.repeat} طلبوا أكثر من مرة (${s.customers ? Math.round((s.repeat / s.customers) * 100) : 0}%). `
+        + 'العملاء المتكررون هم أساس الربح؛ استهدفهم بعروض في الحملات.',
+      data: s,
+      used,
+    };
+  }
+
+  const [week] = await db()`select count(*)::int as orders, coalesce(sum(total), 0) as revenue
+    from orders where status = 'paid' and paid_at > now() - interval '7 days'`;
+  used.push('orders paid (7d)', 'forecast');
+  return {
+    intent: 'summary',
+    answer: `إيراد آخر ٧ أيام ${fmt(week.revenue)} ج.م من ${week.orders} طلب، وتوقع الغد ${fmt(fc.days[0].revenue)} ج.م. `
+      + 'أقدر أجاوب عن: التوقع، النواقص والمخزون، الأكثر مبيعاً، ساعات الذروة، هوامش الأصناف، والعملاء.',
+    data: { week, forecast_tomorrow: fc.days[0] },
+    used,
   };
 }
