@@ -3,7 +3,7 @@ import Icon from './Icon';
 import { useStore } from '../store';
 import { arDate, ROLE_LABEL } from '../lib/format';
 
-export type PageKey = 'cashier' | 'kitchen' | 'orders' | 'tables' | 'menu' | 'promotions' | 'stock' | 'suppliers' | 'delivery' | 'customers' | 'loyalty' | 'finance' | 'reports' | 'staff';
+export type PageKey = 'cashier' | 'kitchen' | 'orders' | 'tables' | 'menu' | 'promotions' | 'stock' | 'suppliers' | 'delivery' | 'customers' | 'loyalty' | 'content' | 'finance' | 'reports' | 'staff';
 
 export const NAV: { key: PageKey; label: string; icon: string; perm: string }[] = [
   { key: 'cashier', label: 'الكاشير', icon: 'cashier', perm: 'orders.write' },
@@ -17,6 +17,7 @@ export const NAV: { key: PageKey; label: string; icon: string; perm: string }[] 
   { key: 'delivery', label: 'التوصيل', icon: 'box', perm: 'orders.read' },
   { key: 'customers', label: 'العملاء', icon: 'staff', perm: 'customers.read' },
   { key: 'loyalty', label: 'الولاء والعروض', icon: 'sparkle', perm: 'customers.read' },
+  { key: 'content', label: 'الموقع والمحتوى', icon: 'menu', perm: 'settings.read' },
   { key: 'finance', label: 'المالية والحسابات', icon: 'cash', perm: 'finance.read' },
   { key: 'reports', label: 'التقارير', icon: 'reports', perm: 'reports.read' },
   { key: 'staff', label: 'الموظفين', icon: 'staff', perm: 'staff.read' },
@@ -37,6 +38,7 @@ const TITLES: Record<PageKey, { title: string; sub: string }> = {
   delivery: { title: 'التوصيل', sub: 'الطلبات في الطريق، السائقون، المناطق، والأداء' },
   customers: { title: 'العملاء', sub: 'دفتر العملاء، الشرائح، والقيمة مدى الحياة' },
   loyalty: { title: 'الولاء والعروض', sub: 'النقاط، المستويات، القسائم، بطاقات الهدايا، والإحالات' },
+  content: { title: 'الموقع والمحتوى', sub: 'البانرات، نصوص الصفحة الرئيسية، وإعدادات البحث' },
   finance: { title: 'المالية والحسابات', sub: 'القيود، قائمة الدخل، الميزانية، والمصروفات' },
   reports: { title: 'تقارير المبيعات', sub: 'أرقام اليوم والفترة السابقة' },
   staff: { title: 'الموظفين والإعدادات', sub: 'الحسابات والصلاحيات وبيانات المطعم' },

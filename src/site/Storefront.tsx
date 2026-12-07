@@ -2,7 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 
 type Category = { id: number; name: string };
 type Item = { id: number; category_id: number | null; name: string; description: string | null; price: string; image_url: string | null; prep_minutes: number };
-type Settings = { restaurant_name: string; currency: string; tax_rate: number; service_rate: number; delivery_fee: number; phone: string | null; address: string | null; hours: string | null };
+type Settings = {
+  restaurant_name: string; currency: string; tax_rate: number; service_rate: number; delivery_fee: number;
+  phone: string | null; address: string | null; hours: string | null;
+  hero_title?: string | null; hero_subtitle?: string | null; about_text?: string | null;
+  seo_title?: string | null; seo_description?: string | null; seo_keywords?: string | null; og_image?: string | null;
+};
 type Line = { item: Item; qty: number };
 type Placed = { code: string; total: string; status: string };
 
@@ -39,6 +44,7 @@ export default function Storefront() {
   const [track, setTrack] = useState<any>(null);
   const [trackErr, setTrackErr] = useState<string | null>(null);
   const [offers, setOffers] = useState<{ name: string; message: string }[]>([]);
+  const [banners, setBanners] = useState<{ id: number; title: string; subtitle: string | null; image_url: string | null; link_url: string | null; position: string }[]>([]);
   const [stars, setStars] = useState(5);
   const [rateComment, setRateComment] = useState('');
   const [rateMsg, setRateMsg] = useState<string | null>(null);
@@ -55,6 +61,8 @@ export default function Storefront() {
           get<{ categories: Category[]; items: Item[] }>('/public/menu'),
           get<{ offers: { name: string; message: string }[] }>('/public/offers').catch(() => ({ offers: [] })),
         ]);
+        const bn = await get<{ banners: any[] }>('/public/banners').catch(() => ({ banners: [] }));
+        setBanners(bn.banners || []);
         setSettings(s);
         setCategories(m.categories);
         setItems(m.items);
@@ -64,6 +72,24 @@ export default function Storefront() {
       }
     })();
   }, []);
+
+  useEffect(() => {
+    if (!settings) return;
+    const title = settings.seo_title || `${settings.restaurant_name || 'طاولة'} — اطلب أونلاين`;
+    document.title = title;
+    const setMeta = (name: string, content?: string | null) => {
+      if (!content) return;
+      let el = document.querySelector(`meta[name="${name}"], meta[property="${name}"]`) as HTMLMetaElement | null;
+      if (!el) { el = document.createElement('meta'); el.setAttribute(name.startsWith('og:') ? 'property' : 'name', name); document.head.appendChild(el); }
+      el.setAttribute('content', content);
+    };
+    setMeta('description', settings.seo_description);
+    setMeta('keywords', settings.seo_keywords);
+    setMeta('og:title', title);
+    setMeta('og:description', settings.seo_description);
+    setMeta('og:image', settings.og_image);
+    setMeta('og:type', 'restaurant');
+  }, [settings]);
 
   const currency = settings?.currency === 'EGP' ? 'ج.م' : settings?.currency || 'ج.م';
   const visible = useMemo(
@@ -179,9 +205,9 @@ export default function Storefront() {
 
       <section className="mx-auto max-w-6xl px-4 sm:px-6 pt-10 pb-8">
         <div className="w-16 h-px bg-gold-400 mb-5" />
-        <h1 className="text-4xl sm:text-5xl leading-[1.3] max-w-2xl">من مطبخنا إلى بابك</h1>
+        <h1 className="text-4xl sm:text-5xl leading-[1.3] max-w-2xl">{settings?.hero_title || 'من مطبخنا إلى بابك'}</h1>
         <p className="mt-3 text-ink-500 max-w-xl leading-relaxed">
-          اختر أصنافك، أكمل الطلب في دقيقة، وتابع حالته برقم الطلب. كل طلب يصل إلى الكاشير والمطبخ مباشرة.
+          {settings?.hero_subtitle || 'اختر أصنافك، أكمل الطلب في دقيقة، وتابع حالته برقم الطلب. كل طلب يصل إلى الكاشير والمطبخ مباشرة.'}
         </p>
         <div className="mt-5 flex flex-wrap gap-3 text-[12px] text-ink-500">
           {settings?.hours && <span className="chip bg-ink-50 border border-ink-100">ساعات العمل: {settings.hours}</span>}
@@ -191,6 +217,13 @@ export default function Storefront() {
       </section>
 
       <main className="mx-auto max-w-6xl px-4 sm:px-6 pb-24">
+        {banners.filter((b) => b.position === 'top').map((b) => (
+          <div key={b.id} className="mb-4 rounded-2xl border border-gold-300/60 bg-gold-50/50 px-4 py-3">
+            <div className="font-extrabold text-[15px]">{b.title}</div>
+            {b.subtitle && <div className="text-[12px] text-ink-500 mt-0.5">{b.subtitle}</div>}
+            {b.link_url && <a href={b.link_url} className="text-[12px] font-bold text-ember-600 underline mt-1 inline-block">اعرف المزيد</a>}
+          </div>
+        ))}
         <div className="flex flex-wrap items-center gap-2 mb-6">
           <button onClick={() => setCat('all')} className={`rounded-xl px-3.5 py-2.5 text-[13px] font-bold transition ${cat === 'all' ? 'bg-ember-500 text-white' : 'bg-ink-50 text-ink-600 hover:bg-ink-100'}`}>الكل</button>
           {categories.map((c) => (

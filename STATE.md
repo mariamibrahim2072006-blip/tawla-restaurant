@@ -659,3 +659,26 @@ Verified: a category promotion (15% on مشويات) applied itself to a storefr
 (66.00 on 440.00) and the cashier's collection kept that single discount; a BOGO
 (2+1 on كفتة) gave 185.00 on three units; a combo order deducted its components'
 ingredients. Test rows removed, trial balance back to 93,591.37 = 93,591.37.
+
+## Phase 10 — campaigns, content and SEO (slice H, part 2; section 18 closed)
+
+- Campaign scheduling: the daily cron now queues every campaign whose `scheduled_at`
+  has passed (`status = 'scheduled'`), through the same `queueCampaignById` the button
+  uses. Verified: a scheduled in-app campaign fired from the cron, reached 11
+  recipients and published its offer to the site.
+- Campaign analytics: `GET /api/crm/campaigns` returns recipients, sends, pending
+  sends, notifications written, the linked coupon with its redemptions and value, and
+  the linked promotion with its uses. No dedicated analytics screen yet.
+- Banners: `banners` table plus `GET/POST /api/site/banners` and a public
+  `/api/public/banners`; the storefront renders top banners above the menu.
+- Homepage content: restaurant name, hero title and subtitle, about text, phone,
+  address and hours are edited in الموقع والمحتوى and served through
+  `/api/public/settings`; the built-in copy stays as the fallback.
+- SEO: title, description, keywords and share image are applied on page load (the site
+  is a client-side app), and the API serves `/sitemap.xml` and `/robots.txt` through
+  rewrites in `vercel.json`.
+
+Section 18 is closed at 14 done and 1 partial (campaign analytics has no screen).
+Phase 10 is now 56 done, 8 partial, 0 not started of 64. Test rows (banner, scheduled
+campaign, sends, notifications, the copy I wrote while testing) were removed and the
+trial balance stayed 93,591.37 = 93,591.37.

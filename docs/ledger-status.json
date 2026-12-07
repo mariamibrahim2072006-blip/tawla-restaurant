@@ -1666,5 +1666,85 @@
     "status": "done",
     "note": "Points, tiers, redemption, birthday rewards, expiry, referrals, coupons, gift cards, history and fraud guards are live",
     "phase": 10
+  },
+  "s18-1": {
+    "status": "done",
+    "note": "Discount management: one place holds every automatic discount (the العروض والكومبو screen) with a name, a type, a scope, a validity window, a priority and a stackable flag, plus the manual discount at the cashier and the coupon codes; each offer shows its status, how many times it fired and what it cost (GET/POST /api/promotions).",
+    "phase": 10
+  },
+  "s18-2": {
+    "status": "done",
+    "note": "Percentage discounts: a percent offer on the whole order, one item or one category, applied by the engine at the cashier and on the storefront and stored on the order as promotion_discount.",
+    "phase": 10
+  },
+  "s18-3": {
+    "status": "done",
+    "note": "Fixed discounts: a fixed-amount offer on the order, an item or a category, capped at the basket it applies to so it can never exceed the bill.",
+    "phase": 10
+  },
+  "s18-4": {
+    "status": "done",
+    "note": "Buy One Get One: an اشترِ X واحصل Y offer on an item (or a whole category) where every completed cycle gives free units at that item price, verified at 2+1 on كفتة (185.00 off three units).",
+    "phase": 10
+  },
+  "s18-5": {
+    "status": "done",
+    "note": "Happy hour: any offer can carry a time-of-day window and a weekday list, read in the restaurant timezone, and the screen shows whether it is يعمل الآن or خارج وقته right now.",
+    "phase": 10
+  },
+  "s18-6": {
+    "status": "done",
+    "note": "Seasonal promotions: any offer can carry a start and an end date, and the engine ignores it outside that window on both the POS and the storefront.",
+    "phase": 10
+  },
+  "s18-7": {
+    "status": "done",
+    "note": "Combo meals: a menu item flagged as a combo with its parts in combo_items, sold at its own price and shown in the الكومبو tab; ordering it takes the components' ingredients out of stock by recipe (GET/POST /api/combos).",
+    "phase": 10
+  },
+  "s18-8": {
+    "status": "done",
+    "note": "Bundle offers: a bundle is built the same way as a combo - several items sold together at one price, with the components tracked for stock - and the screen manages both in the same tab.",
+    "phase": 10
+  },
+  "s18-9": {
+    "status": "done",
+    "note": "Promo code generation: a coupon code is generated automatically when the manager leaves the field empty, checked for collisions, and kept to letters, digits and dashes (POST /api/coupons).",
+    "phase": 10
+  },
+  "s18-10": {
+    "status": "done",
+    "note": "Coupon usage limits: a total usage cap, a per-customer cap, a minimum spend, a start and end date and an on/off switch, all enforced in one validator before the order is written or paid.",
+    "phase": 10
+  },
+  "s18-11": {
+    "status": "done",
+    "note": "Campaign scheduling: a campaign carries a scheduled time, and the daily cron queues every campaign whose time has come (verified: a scheduled in-app campaign fired from the cron run, reached 11 recipients and published its offer to the site).",
+    "phase": 10
+  },
+  "s18-13": {
+    "status": "done",
+    "note": "Banner management: banners with a title, subtitle, image, link, position (أعلى الصفحة، فوق المنيو، أسفل الصفحة), a date window, a sort order and a show/hide switch; active ones render on the storefront inside their window (GET/POST /api/site/banners, GET /api/public/banners).",
+    "phase": 10
+  },
+  "s18-14": {
+    "status": "done",
+    "note": "Homepage content management: the restaurant name, the hero title and subtitle, the about text, phone, address and working hours are edited in الموقع والمحتوى and served to the storefront through /api/public/settings, with the built-in copy as the fallback.",
+    "phase": 10
+  },
+  "s18-15": {
+    "status": "done",
+    "note": "SEO settings: page title, description, keywords and share image are edited in the SEO tab and applied to the page, and the site serves /sitemap.xml and /robots.txt from the API; the page itself is a client-side app, so the tags are set when the page loads rather than pre-rendered.",
+    "phase": 10
+  },
+  "s18-12": {
+    "status": "partial",
+    "note": "Campaign analytics: every campaign returns its recipient count, how many sends are queued, how many notifications it wrote, the coupon it carries with its redemptions and value, and the promotion it carries with its uses (GET /api/crm/campaigns); the campaigns list shows the recipient count only, so there is no dedicated analytics view yet.",
+    "phase": 10
+  },
+  "s18": {
+    "status": "partial",
+    "note": "Promotions, combos, promo codes, scheduled campaigns, banners, homepage content and SEO are live; campaign analytics need their own screen",
+    "phase": 10
   }
 }

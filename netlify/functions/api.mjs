@@ -79,6 +79,8 @@ function permissionFor(path, method) {
   if (/^\/delivery\/\d+\/status$/.test(path)) return 'orders.read';
   if (path.startsWith('/delivery')) return method === 'GET' ? 'orders.read' : 'orders.write';
   // Loyalty, coupons and gift cards are the customer-facing money side of the CRM.
+  // Storefront banners, copy and SEO are content, not money: settings.write covers them.
+  if (path.startsWith('/site')) return method === 'GET' ? 'settings.read' : 'settings.write';
   // Promotions and combos change prices, so they sit with the menu permission pair.
   if (path.startsWith('/promotions') || path.startsWith('/combos')) {
     return method === 'GET' ? 'menu.read' : 'menu.write';
@@ -688,6 +690,13 @@ export default async function handler(req) {
       phone: st.phone || null,
       address: st.address || null,
       hours: st.hours || null,
+      hero_title: st.hero_title || null,
+      hero_subtitle: st.hero_subtitle || null,
+      about_text: st.about_text || null,
+      seo_title: st.seo_title || null,
+      seo_description: st.seo_description || null,
+      seo_keywords: st.seo_keywords || null,
+      og_image: st.og_image || null,
     });
   }
 
@@ -738,6 +747,18 @@ export default async function handler(req) {
       }
       out.birthday_granted = rows.length;
     } catch (e) { out.birthday_error = String(e.message || e); }
+    // Campaigns that were scheduled for now or earlier go out with this run.
+    try {
+      const due = await db()`select id from campaigns
+        where status = 'scheduled' and scheduled_at is not null and scheduled_at <= now()`;
+      const fired = [];
+      for (const c of due) {
+        const r = await queueCampaignById(c.id, null);
+        fired.push({ id: c.id, queued: r.queued || 0, error: r.error || null });
+      }
+      out.campaigns_fired = fired.length;
+      if (fired.length) out.campaigns = fired;
+    } catch (e) { out.campaign_error = String(e.message || e); }
     return json(out);
   }
 
@@ -746,6 +767,42 @@ export default async function handler(req) {
       const live = promos.filter((p) => promoInWindow(p));
       return json({ promotions: live.map((p) => ({ name: p.name, kind: p.kind, scope: p.scope, value: p.value, item: p.item_name || null, category: p.category_name || null })) });
     }
+
+  // Active banners for the storefront, inside their own date window.
+  if (path === '/public/banners' && method === 'GET') {
+    const rows = await db()`select id, title, subtitle, image_url, link_url, position, sort
+      from banners where active = true and deleted_at is null
+        and (starts_at is null or starts_at <= now())
+        and (ends_at is null or ends_at >= now())
+      order by position, sort, id desc limit 12`;
+    return json({ banners: rows });
+  }
+
+  // A sitemap and a robots file for the storefront, so the site can be indexed.
+  if (path === '/sitemap.xml' && method === 'GET') {
+    const base = 'https://' + (req.headers.get('host') || 'tawla-restaurant.vercel.app');
+    const [items] = await db()`select count(*)::int as n from menu_items where active = true and deleted_at is null`;
+    const urls = [`${base}/site`, `${base}/site?view=menu`, `${base}/site?view=track`];
+    const body = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls.map((u) => `  <url><loc>${u}</loc><changefreq>daily</changefreq><priority>0.8</priority></url>`).join('\n')}
+</urlset>
+<!-- ${items.n} dishes on the menu -->
+`;
+    return new Response(body, { headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=3600' } });
+  }
+
+  if (path === '/robots.txt' && method === 'GET') {
+    const base = 'https://' + (req.headers.get('host') || 'tawla-restaurant.vercel.app');
+    const body = `User-agent: *
+Allow: /site
+Disallow: /api/
+Disallow: /
+
+Sitemap: ${base}/sitemap.xml
+`;
+    return new Response(body, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600' } });
+  }
 
   if (path === '/public/offers' && method === 'GET') {
     const rows = await db()`select name, message from campaigns
@@ -962,6 +1019,79 @@ export default async function handler(req) {
           permissions: permissionsOf(auth.role),
         },
       });
+    }
+
+    // ---------- storefront content: banners, homepage text, SEO (section 18) ----------
+    if (path === '/site/banners' && method === 'GET') {
+      const rows = await db()`select * from banners where deleted_at is null order by position, sort, id desc`;
+      return json({ banners: rows, count: rows.length });
+    }
+
+    if (path === '/site/banners' && method === 'POST') {
+      const title = String(body.title || '').trim();
+      if (title.length < 2) return json({ error: 'عنوان البانر مطلوب' }, 400);
+      const position = ['top', 'menu', 'footer'].includes(body.position) ? body.position : 'top';
+      const [row] = await db()`insert into banners (title, subtitle, image_url, link_url, position, active, starts_at, ends_at, sort)
+        values (${title.slice(0, 120)}, ${body.subtitle || null}, ${body.image_url || null}, ${body.link_url || null},
+                ${position}, ${body.active !== false}, ${body.starts_at || null}::timestamptz, ${body.ends_at || null}::timestamptz,
+                ${num(body.sort, 0)})
+        returning *`;
+      await audit(req, 'site.banner.create', { actor: auth.id, entity: 'banner', entityId: row.id });
+      return json({ banner: row }, 201);
+    }
+
+    const bannerMatch = path.match(/^\/site\/banners\/(\d+)$/);
+    if (bannerMatch) {
+      const id = Number(bannerMatch[1]);
+      if (method === 'PATCH') {
+        const [row] = await db()`update banners set
+            title = coalesce(${body.title ?? null}, title),
+            subtitle = coalesce(${body.subtitle ?? null}, subtitle),
+            image_url = coalesce(${body.image_url ?? null}, image_url),
+            link_url = coalesce(${body.link_url ?? null}, link_url),
+            position = coalesce(${body.position || null}, position),
+            active = coalesce(${body.active != null ? !!body.active : null}::boolean, active),
+            sort = coalesce(${body.sort != null ? num(body.sort) : null}::int, sort),
+            starts_at = coalesce(${body.starts_at || null}::timestamptz, starts_at),
+            ends_at = coalesce(${body.ends_at || null}::timestamptz, ends_at)
+          where id = ${id} and deleted_at is null returning *`;
+        return row ? json({ banner: row }) : json({ error: 'البانر غير موجود' }, 404);
+      }
+      if (method === 'DELETE') {
+        await db()`update banners set active = false, deleted_at = now() where id = ${id}`;
+        await audit(req, 'site.banner.delete', { actor: auth.id, entity: 'banner', entityId: id });
+        return json({ ok: true });
+      }
+    }
+
+    if (path === '/site/content' && method === 'GET') {
+      const st = await getSettings();
+      return json({ content: {
+        restaurant_name: st.restaurant_name || '',
+        hero_title: st.hero_title || '',
+        hero_subtitle: st.hero_subtitle || '',
+        about_text: st.about_text || '',
+        phone: st.phone || '',
+        address: st.address || '',
+        hours: st.hours || '',
+        seo_title: st.seo_title || '',
+        seo_description: st.seo_description || '',
+        seo_keywords: st.seo_keywords || '',
+        og_image: st.og_image || '',
+      } });
+    }
+
+    if (path === '/site/content' && method === 'PATCH') {
+      const allowed = ['restaurant_name', 'hero_title', 'hero_subtitle', 'about_text', 'phone', 'address', 'hours',
+        'seo_title', 'seo_description', 'seo_keywords', 'og_image'];
+      for (const k of allowed) {
+        if (body[k] === undefined) continue;
+        const v = String(body[k] ?? '').slice(0, k === 'seo_description' || k === 'about_text' ? 500 : 200);
+        await db()`insert into settings (key, value) values (${k}, ${v})
+          on conflict (key) do update set value = excluded.value`;
+      }
+      await audit(req, 'site.content.update', { actor: auth.id, meta: { keys: Object.keys(body || {}) } });
+      return json({ ok: true });
     }
 
     // ---------- promotions, combos and bundles (section 18) ----------
@@ -3013,9 +3143,20 @@ async function myDriverId(auth) {
       }
 
       if (path === '/crm/campaigns' && method === 'GET') {
-        const rows = await db()`select id, name, channel, audience, audience_key, message, recipients,
-            scheduled_at, sent_at, status, created_at
-          from campaigns order by created_at desc limit 100`;
+        const rows = await db()`select c.id, c.name, c.channel, c.audience, c.audience_key, c.message, c.recipients,
+            c.scheduled_at, c.sent_at, c.status, c.created_at, c.coupon_id, c.promotion_id,
+            (select count(*)::int from campaign_sends s where s.campaign_id = c.id) as sends,
+            (select count(*)::int from campaign_sends s where s.campaign_id = c.id and s.status = 'queued') as pending,
+            (select count(*)::int from notifications n where n.kind = 'campaign' and n.title = c.name) as notices,
+            cp.code as coupon_code,
+            (select count(*)::int from coupon_redemptions r where r.coupon_id = c.coupon_id) as coupon_uses,
+            (select coalesce(sum(r.amount), 0) from coupon_redemptions r where r.coupon_id = c.coupon_id) as coupon_value,
+            pr.name as promotion_name,
+            (select count(*)::int from promotion_uses u where u.promotion_id = c.promotion_id) as promotion_uses
+          from campaigns c
+          left join coupons cp on cp.id = c.coupon_id
+          left join promotions pr on pr.id = c.promotion_id
+          order by c.created_at desc limit 100`;
         return json({ campaigns: rows, count: rows.length,
           counts: {
             draft: rows.filter((r) => r.status === 'draft').length,
@@ -3054,7 +3195,7 @@ async function myDriverId(auth) {
 
       if (campaignMatch && method === 'PATCH') {
         const id = Number(campaignMatch[1]);
-        const status = ['draft', 'cancelled'].includes(body.status) ? body.status : null;
+        const status = ['draft', 'scheduled', 'cancelled'].includes(body.status) ? body.status : null;
         const [row] = await db()`update campaigns set
             name = coalesce(${body.name ? String(body.name).slice(0, 120) : null}, name),
             message = coalesce(${body.message ? String(body.message).slice(0, 1000) : null}, message),
@@ -3070,47 +3211,10 @@ async function myDriverId(auth) {
       const campaignQueue = path.match(/^\/crm\/campaigns\/(\d+)\/queue$/);
       if (campaignQueue && method === 'POST') {
         const id = Number(campaignQueue[1]);
-        const [campaign] = await db()`select * from campaigns where id = ${id}`;
-        if (!campaign) return json({ error: 'الحملة غير موجودة' }, 404);
-        if (campaign.status === 'queued') return json({ error: 'الحملة مصفوفة بالفعل' }, 409);
-        const rows = await db()`select c.id, c.name, c.phone, c.email, c.birthday,
-            coalesce(a.orders, 0)::int as orders, coalesce(a.spent, 0) as spent, a.last_order,
-            (select count(*)::int from orders o2 where o2.customer_phone = c.phone
-              and o2.status = 'open' and o2.created_at < now() - interval '2 hours') as abandoned_orders
-          from customers c
-          left join (
-            select customer_phone as phone, count(*)::int as orders, sum(total) as spent, max(created_at) as last_order
-            from orders where status = 'paid' and customer_phone is not null group by 1
-          ) a on a.phone = c.phone
-          where c.deleted_at is null`;
-        const audienceKey = campaign.audience_key || 'all';
-        const def = AUDIENCES[audienceKey] || AUDIENCES.all;
-        // A banner on the restaurant's own site is not a message to a phone or inbox, so it
-        // does not need a marketing opt-in; email, SMS, push and WhatsApp do.
-        const needsOptIn = campaign.channel !== 'in_app';
-        const targets = rows
-          .map((r) => ({ ...r, segment: segmentOf(r) }))
-          .filter(def.test)
-          .filter((r) => (needsOptIn ? r.accepts_marketing : true));
-        let queued = 0;
-        for (const t of targets) {
-          const text = String(campaign.message || '').replace(/\{name\}/g, t.name || '');
-          const destination = campaign.channel === 'email' ? t.email : t.phone;
-          if (campaign.channel === 'email' && !t.email) continue;
-          await db()`insert into campaign_sends (campaign_id, customer_id, channel, destination, status)
-            values (${id}, ${t.id}, ${campaign.channel}, ${destination}, 'queued')`;
-          await db()`insert into notifications (customer_id, kind, title, body, channel)
-            values (${t.id}, 'campaign', ${campaign.name}, ${text.slice(0, 300)}, ${campaign.channel})`;
-          queued += 1;
-        }
-        const onSite = campaign.channel === 'in_app';
-        await db()`update campaigns set status = ${onSite ? 'sent' : 'queued'}, recipients = ${queued},
-            sent_at = ${onSite ? new Date().toISOString() : null}::timestamptz where id = ${id}`;
-        await audit(req, 'crm.campaign.queue', { actor: auth.id, entity: 'campaign', entityId: id, meta: { queued, onSite } });
-        return json({ queued, audience_size: targets.length, provider_connected: onSite, on_site: onSite,
-          note: onSite
-            ? 'تم نشر العرض على الموقع؛ العميل يراه عند فتح الموقع.'
-            : 'تم تجهيز الرسائل وتسجيلها لكل عميل. لا يوجد مزود رسائل متصل، فلم يُرسل شيء بعد.' });
+        const res = await queueCampaignById(id, auth.id);
+        if (res.error) return json({ error: res.error }, res.status || 400);
+        await audit(req, 'crm.campaign.queue', { actor: auth.id, entity: 'campaign', entityId: id, meta: { queued: res.queued, onSite: res.on_site } });
+        return json(res);
       }
 
       if (path === '/crm/customers' && method === 'GET') {
@@ -4807,4 +4911,75 @@ async function expandCombos(items) {
     }
   }
   return out;
+}
+
+
+// ---------------------------------------------------------------- campaigns
+// The queue function runs from a request and from the daily cron, so it cannot use
+// the rules that live inside the CRM request block; it keeps its own copies.
+const CAMPAIGN_AUDIENCES = {
+  all: { test: () => true },
+  vip: { test: (r) => r.segment === 'vip' },
+  loyal: { test: (r) => r.segment === 'loyal' },
+  new: { test: (r) => r.segment === 'new' },
+  at_risk: { test: (r) => r.segment === 'at_risk' },
+  inactive: { test: (r) => r.segment === 'inactive' },
+  birthday: { test: (r) => !!r.birthday && new Date(r.birthday).getMonth() === new Date().getMonth() },
+  has_email: { test: (r) => !!r.email },
+  abandoned: { test: (r) => Number(r.abandoned_orders || 0) > 0 },
+};
+
+function campaignSegmentOf(row) {
+  const orders = Number(row.orders || 0);
+  const spent = Number(row.spent || 0);
+  const days = row.last_order ? Math.floor((Date.now() - new Date(row.last_order).getTime()) / 86400000) : null;
+  if (!orders) return 'no_orders';
+  if (days !== null && days >= 60) return 'inactive';
+  if (days !== null && days >= 30) return 'at_risk';
+  if (spent >= 1000 || orders >= 3) return 'vip';
+  if (orders >= 2) return 'loyal';
+  return 'new';
+}
+
+async function queueCampaignById(id, actorId) {
+  const [campaign] = await db()`select * from campaigns where id = ${id}`;
+  if (!campaign) return { error: 'الحملة غير موجودة', status: 404 };
+  if (campaign.status === 'queued') return { error: 'الحملة مصفوفة بالفعل', status: 409 };
+  if (campaign.status === 'cancelled') return { error: 'الحملة ملغاة', status: 400 };
+  const rows = await db()`select c.id, c.name, c.phone, c.email, c.birthday,
+      coalesce(a.orders, 0)::int as orders, coalesce(a.spent, 0) as spent, a.last_order,
+      (select count(*)::int from orders o2 where o2.customer_phone = c.phone
+        and o2.status = 'open' and o2.created_at < now() - interval '2 hours') as abandoned_orders
+    from customers c
+    left join (
+      select customer_phone as phone, count(*)::int as orders, sum(total) as spent, max(created_at) as last_order
+      from orders where status = 'paid' and customer_phone is not null group by 1
+    ) a on a.phone = c.phone
+    where c.deleted_at is null`;
+  const def = CAMPAIGN_AUDIENCES[campaign.audience_key || 'all'] || CAMPAIGN_AUDIENCES.all;
+  const needsOptIn = campaign.channel !== 'in_app';
+  const targets = rows
+    .map((r) => ({ ...r, segment: campaignSegmentOf(r) }))
+    .filter(def.test)
+    .filter((r) => (needsOptIn ? r.accepts_marketing : true));
+  let queued = 0;
+  for (const t of targets) {
+    const text = String(campaign.message || '').replace(/\{name\}/g, t.name || '');
+    const destination = campaign.channel === 'email' ? t.email : t.phone;
+    if (campaign.channel === 'email' && !t.email) continue;
+    await db()`insert into campaign_sends (campaign_id, customer_id, channel, destination, status)
+      values (${id}, ${t.id}, ${campaign.channel}, ${destination}, 'queued')`;
+    await db()`insert into notifications (customer_id, kind, title, body, channel)
+      values (${t.id}, 'campaign', ${campaign.name}, ${text.slice(0, 300)}, ${campaign.channel})`;
+    queued += 1;
+  }
+  const onSite = campaign.channel === 'in_app';
+  await db()`update campaigns set status = ${onSite ? 'sent' : 'queued'}, recipients = ${queued},
+      sent_at = ${onSite ? new Date().toISOString() : null}::timestamptz where id = ${id}`;
+  return {
+    queued, audience_size: targets.length, provider_connected: onSite, on_site: onSite,
+    note: onSite
+      ? 'تم نشر العرض على الموقع؛ العميل يراه عند فتح الموقع.'
+      : 'تم تجهيز الرسائل وتسجيلها لكل عميل. لا يوجد مزود رسائل متصل، فلم يُرسل شيء بعد.',
+  };
 }
