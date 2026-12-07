@@ -1,0 +1,12 @@
+const B = 'https://tawla-restaurant.vercel.app';
+const j = async (r) => { const t = await r.text(); try { return JSON.parse(t); } catch { return { raw: t.slice(0, 300) }; } };
+const login = await j(await fetch(B + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pin: '1234' }) }));
+const H = { 'content-type': 'application/json', authorization: 'Bearer ' + login.token };
+const call = async (p, method = 'GET', body) => j(await fetch(B + '/api' + p, { method, headers: H, body: body ? JSON.stringify(body) : undefined }));
+console.log('p1', JSON.stringify(await call('/promotions', 'POST', { name: 'ساعة سعادة المشويات', kind: 'percent', scope: 'category', target_category_id: 1, value: 15, start_time: '00:00', end_time: '23:59', note: 'خصم ١٥٪ على المشويات' })).slice(0, 200));
+const list = await call('/promotions');
+console.log('list', JSON.stringify(list.promotions.map((p) => [p.id, p.name, p.kind, p.scope, p.value, p.live])));
+const prev = await call('/promotions/preview', 'POST', { items: [{ item_id: 1, qty: 2 }] });
+console.log('preview kabab x2', JSON.stringify(prev));
+const pub = await j(await fetch(B + '/api/public/promotions'));
+console.log('public', JSON.stringify(pub));

@@ -3,7 +3,7 @@ import Icon from './Icon';
 import { useStore } from '../store';
 import { arDate, ROLE_LABEL } from '../lib/format';
 
-export type PageKey = 'cashier' | 'kitchen' | 'orders' | 'tables' | 'menu' | 'stock' | 'suppliers' | 'delivery' | 'customers' | 'loyalty' | 'finance' | 'reports' | 'staff';
+export type PageKey = 'cashier' | 'kitchen' | 'orders' | 'tables' | 'menu' | 'promotions' | 'stock' | 'suppliers' | 'delivery' | 'customers' | 'loyalty' | 'finance' | 'reports' | 'staff';
 
 export const NAV: { key: PageKey; label: string; icon: string; perm: string }[] = [
   { key: 'cashier', label: 'الكاشير', icon: 'cashier', perm: 'orders.write' },
@@ -11,6 +11,7 @@ export const NAV: { key: PageKey; label: string; icon: string; perm: string }[] 
   { key: 'orders', label: 'الطلبات', icon: 'orders', perm: 'orders.read' },
   { key: 'tables', label: 'الطاولات', icon: 'tables', perm: 'tables.read' },
   { key: 'menu', label: 'المنيو', icon: 'menu', perm: 'menu.write' },
+  { key: 'promotions', label: 'العروض والكومبو', icon: 'sparkle', perm: 'menu.read' },
   { key: 'stock', label: 'المخزون', icon: 'stock', perm: 'stock.write' },
   { key: 'suppliers', label: 'الموردين والمشتريات', icon: 'box', perm: 'stock.write' },
   { key: 'delivery', label: 'التوصيل', icon: 'box', perm: 'orders.read' },
@@ -30,6 +31,7 @@ const TITLES: Record<PageKey, { title: string; sub: string }> = {
   orders: { title: 'الطلبات', sub: 'متابعة الطلبات النشطة وحالتها' },
   tables: { title: 'الطاولات', sub: 'حالة الصالة والتراس لحظة بلحظة' },
   menu: { title: 'المنيو', sub: 'الأصناف والأسعار والأقسام' },
+  promotions: { title: 'العروض والكومبو', sub: 'الخصومات التلقائية، ساعة السعادة، اشترِ واحصل، والكومبو' },
   stock: { title: 'المخزون', sub: 'كميات المواد الخام وتنبيهات النقص' },
   suppliers: { title: 'الموردين والمشتريات', sub: 'الموردون، أوامر الشراء، والاستلام' },
   delivery: { title: 'التوصيل', sub: 'الطلبات في الطريق، السائقون، المناطق، والأداء' },

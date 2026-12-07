@@ -79,6 +79,10 @@ function permissionFor(path, method) {
   if (/^\/delivery\/\d+\/status$/.test(path)) return 'orders.read';
   if (path.startsWith('/delivery')) return method === 'GET' ? 'orders.read' : 'orders.write';
   // Loyalty, coupons and gift cards are the customer-facing money side of the CRM.
+  // Promotions and combos change prices, so they sit with the menu permission pair.
+  if (path.startsWith('/promotions') || path.startsWith('/combos')) {
+    return method === 'GET' ? 'menu.read' : 'menu.write';
+  }
   if (path.startsWith('/loyalty') || path.startsWith('/coupons') || path.startsWith('/gift-cards')) {
     if (path === '/coupons/validate') return 'orders.write';
     return method === 'GET' ? 'customers.read' : 'customers.write';
@@ -567,6 +571,7 @@ async function returnToBatches(ingredientId, qty) {
 }
 
 async function deductStock(orderId, items) {
+  items = await expandCombos(items);
   for (const it of items) {
     const rec = await db()`select ingredient_id, qty from recipes where item_id = ${it.item_id}`;
     for (const r of rec) {
@@ -736,6 +741,12 @@ export default async function handler(req) {
     return json(out);
   }
 
+  if (path === '/public/promotions' && method === 'GET') {
+      const promos = await listActivePromotions();
+      const live = promos.filter((p) => promoInWindow(p));
+      return json({ promotions: live.map((p) => ({ name: p.name, kind: p.kind, scope: p.scope, value: p.value, item: p.item_name || null, category: p.category_name || null })) });
+    }
+
   if (path === '/public/offers' && method === 'GET') {
     const rows = await db()`select name, message from campaigns
       where channel = 'in_app' and status in ('queued', 'sent')
@@ -780,6 +791,7 @@ export default async function handler(req) {
 
     // The coupon is checked before anything is written, so a bad code never leaves
     // an empty order behind.
+    const deliveryFeePreview = type === 'delivery' ? num((await getSettings()).delivery_fee, 0) : 0;
     const preSub = items.reduce((sum, i) => {
       const m = byId.get(num(i.item_id));
       return sum + (m ? Number(m.price) * num(i.qty, 1) : 0);
@@ -804,12 +816,22 @@ export default async function handler(req) {
     const st = await getSettings();
     const [{ sub }] = await db()`select coalesce(sum(price * qty), 0) as sub from order_items where order_id = ${order.id}`;
     const subNum = Number(sub);
-    const netSub = Math.max(0, subNum - couponDiscount);
+    const promoMenu = await db()`select id, price, category_id from menu_items where id = any(${ids}::int[])`;
+    const promoById = new Map(promoMenu.map((m) => [Number(m.id), m]));
+    const promoLines = items.map((i) => {
+      const m = promoById.get(num(i.item_id));
+      return m ? { item_id: m.id, category_id: m.category_id, price: Number(m.price), qty: num(i.qty, 1) } : null;
+    }).filter(Boolean);
+    const sitePromo = computePromotions(await listActivePromotions(), promoLines, subNum, deliveryFeePreview);
+    const promoDiscount = Math.min(subNum, sitePromo.discount);
+    const netSub = Math.max(0, subNum - couponDiscount - promoDiscount);
     const service = Math.round(netSub * (num(st.service_rate, 12) / 100) * 100) / 100;
     const tax = Math.round((netSub + service) * (num(st.tax_rate, 14) / 100) * 100) / 100;
-    const deliveryFee = type === 'delivery' ? num(st.delivery_fee, 0) : 0;
+    const deliveryFee = sitePromo.free_delivery ? 0 : (type === 'delivery' ? num(st.delivery_fee, 0) : 0);
     const total = Math.round((netSub + service + tax + deliveryFee) * 100) / 100;
-    await db()`update orders set code = ${orderCode(order.id)}, subtotal = ${subNum}, discount = ${couponDiscount},
+    await db()`update orders set code = ${orderCode(order.id)}, subtotal = ${subNum}, discount = ${couponDiscount + promoDiscount},
+        promotion_id = ${sitePromo.applied.length ? sitePromo.applied[0].id : null}::int,
+        promotion_discount = ${promoDiscount},
         coupon_id = ${coupon ? coupon.id : null}::int,
         service = ${service}, tax = ${tax}, delivery_fee = ${deliveryFee}, total = ${total}
       where id = ${order.id}`;
@@ -940,6 +962,139 @@ export default async function handler(req) {
           permissions: permissionsOf(auth.role),
         },
       });
+    }
+
+    // ---------- promotions, combos and bundles (section 18) ----------
+    if (path === '/promotions' && method === 'GET') {
+      const rows = await db()`select p.*, mi.name as item_name, c.name as category_name,
+          (select count(*)::int from promotion_uses u where u.promotion_id = p.id) as uses,
+          (select coalesce(sum(u.amount), 0) from promotion_uses u where u.promotion_id = p.id) as given
+        from promotions p
+        left join menu_items mi on mi.id = p.target_item_id
+        left join categories c on c.id = p.target_category_id
+        where p.deleted_at is null order by p.priority desc, p.id desc`;
+      return json({ promotions: rows.map((p) => ({ ...p, live: promoInWindow(p) && p.active })), count: rows.length });
+    }
+
+    if (path === '/promotions' && method === 'POST') {
+      const name = String(body.name || '').trim();
+      if (name.length < 2) return json({ error: 'اسم العرض مطلوب' }, 400);
+      const kind = ['percent', 'fixed', 'bogo', 'free_delivery'].includes(body.kind) ? body.kind : 'percent';
+      const scope = ['order', 'item', 'category'].includes(body.scope) ? body.scope : 'order';
+      const value = num(body.value, 0);
+      if (kind === 'percent' && (value <= 0 || value > 100)) return json({ error: 'نسبة الخصم بين ١ و١٠٠' }, 400);
+      if (kind === 'fixed' && value <= 0) return json({ error: 'قيمة الخصم مطلوبة' }, 400);
+      if (scope === 'item' && !num(body.target_item_id)) return json({ error: 'اختر الصنف' }, 400);
+      if (scope === 'category' && !num(body.target_category_id)) return json({ error: 'اختر القسم' }, 400);
+      if (kind === 'bogo' && (!num(body.buy_qty) || !num(body.get_qty))) return json({ error: 'حدد الكمية المشتراة والمجانية' }, 400);
+      const days = Array.isArray(body.days) && body.days.length ? body.days.map((d) => Number(d)).filter((d) => d >= 0 && d <= 6) : null;
+      const [row] = await db()`insert into promotions (name, kind, scope, target_item_id, target_category_id, value, buy_qty, get_qty,
+          min_order, days, start_time, end_time, starts_at, ends_at, active, priority, stackable, note, created_by)
+        values (${name.slice(0, 120)}, ${kind}, ${scope},
+          ${scope === 'item' ? num(body.target_item_id) : null}::int,
+          ${scope === 'category' ? num(body.target_category_id) : null}::int,
+          ${value}, ${num(body.buy_qty, 0)}, ${num(body.get_qty, 0)}, ${num(body.min_order, 0)},
+          ${days}::int[], ${body.start_time || null}::time, ${body.end_time || null}::time,
+          ${body.starts_at || null}::timestamptz, ${body.ends_at || null}::timestamptz,
+          true, ${num(body.priority, 0)}, ${!!body.stackable}, ${body.note || null}, ${await userIdOf(auth)})
+        returning *`;
+      await audit(req, 'promotion.create', { actor: auth.id, entity: 'promotion', entityId: row.id, meta: { kind, scope, value } });
+      return json({ promotion: row }, 201);
+    }
+
+    if (path === '/promotions/preview' && method === 'POST') {
+      const ids = (Array.isArray(body.items) ? body.items : []).map((i) => num(i.item_id)).filter(Boolean);
+      if (!ids.length) return json({ error: 'أضف صنفاً أولاً' }, 400);
+      const menu = await db()`select id, price, category_id from menu_items where id = any(${ids}::int[])`;
+      const byId = new Map(menu.map((m) => [Number(m.id), m]));
+      const lines = (body.items || []).map((i) => {
+        const m = byId.get(num(i.item_id));
+        return m ? { item_id: m.id, category_id: m.category_id, price: Number(m.price), qty: num(i.qty, 1) } : null;
+      }).filter(Boolean);
+      const subtotal = lines.reduce((s, l) => s + l.price * l.qty, 0);
+      const promos = await listActivePromotions();
+      const res = computePromotions(promos, lines, subtotal, num(body.delivery_fee, 0));
+      return json({ subtotal: Math.round(subtotal * 100) / 100, ...res });
+    }
+
+    const promoMatch = path.match(/^\/promotions\/(\d+)$/);
+    if (promoMatch) {
+      const id = Number(promoMatch[1]);
+      if (method === 'PATCH') {
+        const [row] = await db()`update promotions set
+            active = coalesce(${body.active != null ? !!body.active : null}::boolean, active),
+            priority = coalesce(${body.priority != null ? num(body.priority) : null}::int, priority),
+            stackable = coalesce(${body.stackable != null ? !!body.stackable : null}::boolean, stackable),
+            starts_at = coalesce(${body.starts_at || null}::timestamptz, starts_at),
+            ends_at = coalesce(${body.ends_at || null}::timestamptz, ends_at),
+            note = coalesce(${body.note ?? null}, note)
+          where id = ${id} and deleted_at is null returning *`;
+        return row ? json({ promotion: row }) : json({ error: 'العرض غير موجود' }, 404);
+      }
+      if (method === 'DELETE') {
+        await db()`update promotions set active = false, deleted_at = now() where id = ${id}`;
+        await audit(req, 'promotion.delete', { actor: auth.id, entity: 'promotion', entityId: id });
+        return json({ ok: true });
+      }
+    }
+
+    if (path === '/combos' && method === 'GET') {
+      const rows = await db()`select mi.id, mi.name, mi.price, mi.category_id, mi.active, c.name as category_name,
+          (select count(*)::int from combo_items ci where ci.menu_item_id = mi.id) as parts
+        from menu_items mi left join categories c on c.id = mi.category_id
+        where mi.is_combo = true and mi.deleted_at is null order by mi.name`;
+      const parts = await db()`select ci.menu_item_id, ci.component_item_id, ci.qty, mi.name, mi.price
+        from combo_items ci join menu_items mi on mi.id = ci.component_item_id
+        where ci.menu_item_id = any(${rows.map((r) => r.id).length ? rows.map((r) => r.id) : [0]}::int[])`;
+      const byCombo = new Map();
+      for (const p of parts) {
+        if (!byCombo.has(p.menu_item_id)) byCombo.set(p.menu_item_id, []);
+        byCombo.get(p.menu_item_id).push(p);
+      }
+      return json({ combos: rows.map((r) => ({ ...r, components: byCombo.get(r.id) || [] })), count: rows.length });
+    }
+
+    if (path === '/combos' && method === 'POST') {
+      const name = String(body.name || '').trim();
+      const price = num(body.price, 0);
+      const components = (Array.isArray(body.components) ? body.components : []).filter((c) => num(c.item_id) > 0 && num(c.qty) > 0);
+      if (name.length < 2) return json({ error: 'اسم الكومبو مطلوب' }, 400);
+      if (price <= 0) return json({ error: 'سعر الكومبو مطلوب' }, 400);
+      if (components.length < 2) return json({ error: 'الكومبو يحتاج صنفين على الأقل' }, 400);
+      const catId = num(body.category_id) || null;
+      const [row] = await db()`insert into menu_items (category_id, name, description, price, active, is_combo)
+        values (${catId}::int, ${name.slice(0, 120)}, ${body.description || null}, ${price}, true, true)
+        returning id`;
+      for (const c of components) {
+        await db()`insert into combo_items (menu_item_id, component_item_id, qty)
+          values (${row.id}, ${num(c.item_id)}, ${num(c.qty, 1)})`;
+      }
+      await audit(req, 'combo.create', { actor: auth.id, entity: 'menu_item', entityId: row.id, meta: { price } });
+      const [fresh] = await db()`select * from menu_items where id = ${row.id}`;
+      return json({ combo: fresh }, 201);
+    }
+
+    const comboMatch = path.match(/^\/combos\/(\d+)$/);
+    if (comboMatch) {
+      const id = Number(comboMatch[1]);
+      if (method === 'PATCH') {
+        const [row] = await db()`update menu_items set
+            name = coalesce(${body.name ?? null}, name),
+            price = coalesce(${body.price != null ? num(body.price) : null}, price),
+            active = coalesce(${body.active != null ? !!body.active : null}::boolean, active)
+          where id = ${id} and is_combo = true returning *`;
+        if (Array.isArray(body.components)) {
+          await db()`delete from combo_items where menu_item_id = ${id}`;
+          for (const c of body.components.filter((x) => num(x.item_id) > 0 && num(x.qty) > 0)) {
+            await db()`insert into combo_items (menu_item_id, component_item_id, qty) values (${id}, ${num(c.item_id)}, ${num(c.qty, 1)})`;
+          }
+        }
+        return row ? json({ combo: row }) : json({ error: 'الكومبو غير موجود' }, 404);
+      }
+      if (method === 'DELETE') {
+        await db()`update menu_items set active = false, deleted_at = now() where id = ${id} and is_combo = true`;
+        return json({ ok: true });
+      }
     }
 
     // ---------- loyalty, rewards, coupons and gift cards (section 17) ----------
@@ -1300,7 +1455,14 @@ export default async function handler(req) {
           coupon = v.coupon;
           couponDiscount = v.discount;
         }
-        if (!coupon && !manual) manual = Math.max(0, Number(o.discount || 0));
+        // Automatic promotions (happy hour, BOGO, seasonal, category offers).
+        const promoLines = await orderPromoLines(id);
+        const promoList = await listActivePromotions();
+        const promo = computePromotions(promoList, promoLines, subtotal, Number(o.delivery_fee || 0));
+        const promoDiscount = Math.min(subtotal, promo.discount);
+        // A discount stored on the order only counts when nothing else reproduced it,
+        // so a promotion or coupon is never charged twice.
+        if (!coupon && !manual && !promo.applied.length) manual = Math.max(0, Number(o.discount || 0));
         let pointsUsed = 0;
         let pointsDiscount = 0;
         let loyaltyAccount = null;
@@ -1316,10 +1478,10 @@ export default async function handler(req) {
           pointsUsed = Math.max(0, Math.min(want, Number(loyaltyAccount.points), Math.floor(room / rate)));
           pointsDiscount = Math.round(pointsUsed * rate * 100) / 100;
         }
-        const discount = Math.min(subtotal, manual + couponDiscount + pointsDiscount);
+        const discount = Math.min(subtotal, manual + couponDiscount + pointsDiscount + promoDiscount);
         const net = subtotal - discount;
         // A delivery fee is revenue too: it is charged, taxed and posted with the service line.
-        const fee = Number(o.delivery_fee || 0);
+        const fee = promo.free_delivery ? 0 : Number(o.delivery_fee || 0);
         const service = Math.round(net * (num(s.service_rate) / 100) * 100) / 100;
         const tax = Math.round((net + service + fee) * (num(s.tax_rate) / 100) * 100) / 100;
         const total = Math.round((net + service + fee + tax) * 100) / 100;
@@ -1338,6 +1500,8 @@ export default async function handler(req) {
             payment_method = ${giftAmount >= total && giftAmount > 0 ? 'gift_card' : payment},
             subtotal = ${subtotal}, discount = ${discount}, service = ${service}, tax = ${tax}, total = ${total},
             coupon_id = ${coupon ? coupon.id : (o.coupon_id || null)}::int,
+            promotion_id = ${promo.applied.length ? promo.applied[0].id : null}::int,
+            promotion_discount = ${promoDiscount},
             points_redeemed = ${pointsUsed}, points_discount = ${pointsDiscount},
             gift_card_id = ${giftCard ? giftCard.id : null}::int, gift_card_amount = ${giftAmount},
             code = coalesce(code, ${orderCode(id)})
@@ -1372,6 +1536,17 @@ export default async function handler(req) {
             }
           }
         } catch (e) { console.error('coupon redemption', e.message); }
+        // Promotion usage is logged with the order so the report can show what it cost.
+        try {
+          if (promo.applied.length) {
+            const [dup2] = await db()`select 1 as x from promotion_uses where order_id = ${id}`;
+            if (!dup2) {
+              for (const a of promo.applied) {
+                await db()`insert into promotion_uses (promotion_id, order_id, amount) values (${a.id}, ${id}, ${a.amount})`;
+              }
+            }
+          }
+        } catch (e) { console.error('promotion uses', e.message); }
         // Points leave the balance only once the sale is recorded.
         try {
           if (pointsUsed > 0 && loyaltyAccount) {
@@ -4533,4 +4708,103 @@ async function giftCardByCode(code) {
   if (!clean) return null;
   const [g] = await db()`select * from gift_cards where upper(code) = ${clean}`;
   return g || null;
+}
+
+// ---------------------------------------------------------------- promotions
+/**
+ * A promotion only counts inside its own window: date range, weekday list and a
+ * time-of-day range (happy hour). Times are read in the restaurant timezone.
+ */
+function promoInWindow(p, now = new Date()) {
+  const fmt = new Intl.DateTimeFormat('en-GB', {
+    timeZone: TZ, hour: '2-digit', minute: '2-digit', weekday: 'short', hour12: false,
+  });
+  const parts = fmt.formatToParts(now);
+  const get = (t) => (parts.find((x) => x.type === t) || {}).value;
+  const hhmm = `${get('hour')}:${get('minute')}`;
+  const dayMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  const day = dayMap[get('weekday')];
+  if (Array.isArray(p.days) && p.days.length && !p.days.includes(day)) return false;
+  if (p.start_time && p.end_time) {
+    const s = String(p.start_time).slice(0, 5);
+    const e = String(p.end_time).slice(0, 5);
+    if (s <= e) { if (!(hhmm >= s && hhmm <= e)) return false; }
+    else if (!(hhmm >= s || hhmm <= e)) return false;
+  }
+  return true;
+}
+
+async function listActivePromotions() {
+  return db()`select p.*, mi.name as item_name, c.name as category_name
+    from promotions p
+    left join menu_items mi on mi.id = p.target_item_id
+    left join categories c on c.id = p.target_category_id
+    where p.active = true and p.deleted_at is null
+      and (p.starts_at is null or p.starts_at <= now())
+      and (p.ends_at is null or p.ends_at >= now())
+    order by p.priority desc, p.id`;
+}
+
+/**
+ * Works out which promotions apply to a basket. lines carry item_id, category_id,
+ * price and qty. The single best non-stackable promotion wins; stackable ones are
+ * added on top of it.
+ */
+function computePromotions(promos, lines, subtotal, deliveryFee = 0) {
+  const applicable = [];
+  for (const p of promos) {
+    if (!promoInWindow(p)) continue;
+    if (Number(p.min_order || 0) > Number(subtotal)) continue;
+    let amount = 0;
+    let freeDelivery = false;
+    const matching = lines.filter((l) => {
+      if (p.scope === 'item') return Number(l.item_id) === Number(p.target_item_id);
+      if (p.scope === 'category') return Number(l.category_id) === Number(p.target_category_id);
+      return true;
+    });
+    const base = matching.reduce((s, l) => s + Number(l.price) * Number(l.qty), 0);
+    if (p.kind === 'percent') amount = Math.round((p.scope === 'order' ? Number(subtotal) : base) * (Number(p.value) / 100) * 100) / 100;
+    else if (p.kind === 'fixed') amount = Math.min(p.scope === 'order' ? Number(subtotal) : base, Number(p.value));
+    else if (p.kind === 'free_delivery') { freeDelivery = true; amount = 0; }
+    else if (p.kind === 'bogo') {
+      const cycle = Number(p.buy_qty || 1) + Number(p.get_qty || 1);
+      for (const l of matching) {
+        const free = Math.floor(Number(l.qty) / cycle) * Number(p.get_qty || 1);
+        amount += free * Number(l.price);
+      }
+      amount = Math.round(amount * 100) / 100;
+    }
+    if (amount > 0 || freeDelivery) applicable.push({ id: p.id, name: p.name, amount, free_delivery: freeDelivery, stackable: !!p.stackable, priority: Number(p.priority || 0) });
+  }
+  const stackable = applicable.filter((a) => a.stackable);
+  const single = applicable.filter((a) => !a.stackable).sort((a, b) => b.amount - a.amount || b.priority - a.priority)[0] || null;
+  const chosen = [...stackable, ...(single ? [single] : [])];
+  const discount = Math.round(chosen.reduce((s, a) => s + a.amount, 0) * 100) / 100;
+  return {
+    discount,
+    free_delivery: chosen.some((a) => a.free_delivery),
+    applied: chosen.map((a) => ({ id: a.id, name: a.name, amount: a.amount })),
+  };
+}
+
+/** The basket lines a promotion engine needs, straight from the order rows. */
+async function orderPromoLines(orderId) {
+  return db()`select oi.item_id, oi.price, oi.qty, mi.category_id
+    from order_items oi left join menu_items mi on mi.id = oi.item_id
+    where oi.order_id = ${orderId}`;
+}
+
+/** A combo is sold as one menu item but takes its components out of stock. */
+async function expandCombos(items) {
+  const out = [];
+  for (const it of items) {
+    const [mi] = await db()`select id, is_combo from menu_items where id = ${Number(it.item_id)}`;
+    if (mi && mi.is_combo) {
+      const comps = await db()`select component_item_id, qty from combo_items where menu_item_id = ${mi.id}`;
+      for (const c of comps) out.push({ item_id: Number(c.component_item_id), qty: Number(c.qty) * Number(it.qty) });
+    } else {
+      out.push({ item_id: Number(it.item_id), qty: Number(it.qty) });
+    }
+  }
+  return out;
 }

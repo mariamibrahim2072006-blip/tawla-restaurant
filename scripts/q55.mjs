@@ -1,0 +1,10 @@
+const B = 'https://tawla-restaurant.vercel.app';
+const j = async (r) => { const t = await r.text(); try { return JSON.parse(t); } catch { return { raw: t.slice(0, 300) }; } };
+const login = await j(await fetch(B + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pin: '1234' }) }));
+const H = { 'content-type': 'application/json', authorization: 'Bearer ' + login.token };
+const call = async (p, method = 'GET', body) => j(await fetch(B + '/api' + p, { method, headers: H, body: body ? JSON.stringify(body) : undefined }));
+const so = await j(await fetch(B + '/api/public/orders', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'takeaway', customer_name: 'اختبار العروض', customer_phone: '01055556666', items: [{ item_id: 1, qty: 2 }] }) }));
+const id = so.order.id;
+const paid = await call(`/orders/${id}/pay`, 'POST', { method: 'cash' });
+console.log('site', so.order.total, 'paid', JSON.stringify({ total: paid.order.total, discount: paid.order.discount, promo: paid.order.promotion_discount, promo_id: paid.order.promotion_id }));
+console.log('ORDER', id);

@@ -636,3 +636,26 @@ cash row for the rest, 487 earned points at silver rate, one coupon redemption a
 balanced journal entries. A bad code is now rejected before the order row is
 written. All test rows were removed afterwards and the trial balance is back to
 93,591.37 debit = 93,591.37 credit.
+
+## Phase 10 — promotions engine and combos (slice H, section 18, in progress)
+
+`db/schema-v11g.sql` adds `promotions`, `promotion_uses`, `combo_items`, and the
+`promotion_id` / `promotion_discount` / `is_combo` columns.
+
+- Promotions: percent, fixed, BOGO and free delivery, scoped to the whole order, one
+  item or a whole category, with a minimum spend, a date range, a weekday list and a
+  time-of-day window (happy hour) read in the restaurant timezone, a priority and a
+  stackable flag. `computePromotions` picks the single best non-stackable offer and
+  adds any stackable ones on top.
+- They apply by themselves: the cashier's pay call and the storefront order call both
+  run the engine, store `promotion_discount` on the order and write one
+  `promotion_uses` row per applied offer. The screen is العروض والكومبو.
+- Combos: a menu item flagged `is_combo` with its parts in `combo_items`. It sells at
+  its own price and `deductStock` expands it so the components leave stock.
+- Still open in this section: campaign scheduling and analytics, banner management,
+  homepage content management and SEO settings.
+
+Verified: a category promotion (15% on مشويات) applied itself to a storefront order
+(66.00 on 440.00) and the cashier's collection kept that single discount; a BOGO
+(2+1 on كفتة) gave 185.00 on three units; a combo order deducted its components'
+ingredients. Test rows removed, trial balance back to 93,591.37 = 93,591.37.

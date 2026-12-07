@@ -8,6 +8,7 @@ import Kitchen from './pages/Kitchen';
 import Orders from './pages/Orders';
 import Tables from './pages/Tables';
 import MenuPage from './pages/MenuPage';
+import Promotions from './pages/Promotions';
 import Stock from './pages/Stock';
 import Suppliers from './pages/Suppliers';
 import Delivery from './pages/Delivery';
@@ -49,6 +50,7 @@ export default function App() {
       {safePage === 'orders' && <Orders />}
       {safePage === 'tables' && <Tables onOpenTable={goCashier} />}
       {safePage === 'menu' && <MenuPage />}
+      {safePage === 'promotions' && <Promotions />}
       {safePage === 'stock' && <Stock />}
       {safePage === 'suppliers' && <Suppliers />}
       {safePage === 'delivery' && <Delivery />}
