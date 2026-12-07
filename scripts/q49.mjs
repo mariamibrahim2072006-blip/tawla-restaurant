@@ -1,0 +1,14 @@
+const B = 'https://tawla-restaurant.vercel.app';
+const j = async (r) => { const t = await r.text(); try { return JSON.parse(t); } catch { return { raw: t.slice(0, 200) }; } };
+const login = await j(await fetch(B + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pin: '1234' }) }));
+const H = { 'content-type': 'application/json', authorization: 'Bearer ' + login.token };
+const call = async (p, method = 'GET', body) => j(await fetch(B + '/api' + p, { method, headers: H, body: body ? JSON.stringify(body) : undefined }));
+await call('/coupons', 'POST', { code: 'TW-CHECK', kind: 'percent', value: 15, min_order: 100, per_customer: 1 });
+const menu = await j(await fetch(B + '/api/public/menu'));
+const item = menu.items.find((i) => Number(i.price) > 100);
+const bad = await fetch(B + '/api/public/orders', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'takeaway', customer_name: 'اختبار', customer_phone: '01011112222', items: [{ item_id: item.id, qty: 1 }], coupon: 'NOPE123' }) });
+console.log('bad coupon', bad.status, JSON.stringify(await bad.json()));
+const good = await j(await fetch(B + '/api/public/orders', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'takeaway', customer_name: 'اختبار', customer_phone: '01011112222', items: [{ item_id: item.id, qty: 1 }], coupon: 'TW-CHECK' }) }));
+console.log('good coupon', JSON.stringify(good));
+const orders = await call('/orders?scope=all&limit=5');
+console.log('recent', JSON.stringify(orders.orders.slice(0, 3).map((o) => [o.id, o.code, o.status, o.discount, o.total])));

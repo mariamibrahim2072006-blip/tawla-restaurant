@@ -1,0 +1,12 @@
+const B = 'https://tawla-restaurant.vercel.app';
+const j = async (r) => { const t = await r.text(); try { return JSON.parse(t); } catch { return { raw: t.slice(0, 300) }; } };
+const login = await j(await fetch(B + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pin: '1234' }) }));
+const H = { 'content-type': 'application/json', authorization: 'Bearer ' + login.token };
+const call = async (p, method = 'GET', body) => j(await fetch(B + '/api' + p, { method, headers: H, body: body ? JSON.stringify(body) : undefined }));
+const c = await call('/crm/customers', 'POST', { name: 'سلمى عبد الرحمن', phone: '01122334455' });
+const id = c.customer.id;
+console.log('cust', id);
+console.log('cp1', JSON.stringify(await call('/coupons', 'POST', { code: 'TW-EID20', kind: 'percent', value: 20, min_order: 200, max_uses: 100, per_customer: 1, description: 'عرض العيد — ٢٠٪ على الطلبات فوق ٢٠٠' })));
+console.log('cp2', JSON.stringify(await call('/coupons', 'POST', { code: 'TW-WELCOME', kind: 'fixed', value: 25, min_order: 150, per_customer: 1, description: 'خصم ترحيبي للعملاء الجدد' })));
+console.log('gift', JSON.stringify(await call('/gift-cards', 'POST', { amount: 300, customer_id: id, note: 'بطاقة هدية' })));
+console.log('adj', JSON.stringify(await call(`/loyalty/accounts/${id}/adjust`, 'POST', { points: 750, note: 'رصيد افتتاحي' })));

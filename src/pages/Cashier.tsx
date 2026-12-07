@@ -23,6 +23,11 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
   const [discount, setDiscount] = useState('');
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<Order | null>(null);
+  const [couponCode, setCouponCode] = useState('');
+  const [pointsWant, setPointsWant] = useState('');
+  const [giftCode, setGiftCode] = useState('');
+  const [offer, setOffer] = useState<any>(null);
+  const [offerBusy, setOfferBusy] = useState(false);
 
   const items = data?.items || [];
   const tables = data?.tables || [];
@@ -54,6 +59,9 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
   const service = Math.round((subtotal - discNum) * (serviceRate / 100) * 100) / 100;
   const tax = Math.round((subtotal - discNum + service) * (taxRate / 100) * 100) / 100;
   const total = Math.round((subtotal - discNum + service + tax) * 100) / 100;
+  const extraDisc = Math.min(Math.max(0, subtotal - discNum), Number(offer?.discount || 0));
+  const netPayable = Math.max(0, subtotal - discNum - extraDisc);
+  const payable = Math.round(netPayable * (1 + serviceRate / 100) * (1 + taxRate / 100) * 100) / 100;
 
   const reset = () => {
     setLines([]);
@@ -61,6 +69,10 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
     setCustomer('');
     setPhone('');
     setMethod('cash');
+    setCouponCode('');
+    setPointsWant('');
+    setGiftCode('');
+    setOffer(null);
     setTableId(null);
     onDone();
   };
@@ -108,7 +120,16 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
     try {
       const order = await createOrder();
       if (!order) return;
-      const paid = await api<{ order: Order }>(`/orders/${order.id}/pay`, { method: 'POST', body: { method, discount: discNum } });
+      const paid = await api<{ order: Order; loyalty?: any }>(`/orders/${order.id}/pay`, {
+        method: 'POST',
+        body: {
+          method,
+          discount: discNum,
+          coupon: couponCode.trim() || undefined,
+          points: Number(pointsWant) || 0,
+          gift_card: giftCode.trim() || undefined,
+        },
+      });
       setPayOpen(false);
       setReceipt(paid.order);
       push(`تم تحصيل ${money(paid.order.total, currency)} — ${paid.order.code}`);
@@ -261,7 +282,7 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
         <div className="rounded-2xl bg-ink-50 p-4 mb-4">
           <div className="flex items-center justify-between text-sm">
             <span className="text-ink-500 font-semibold">الإجمالي المطلوب</span>
-            <span className="text-2xl font-extrabold num">{money(total, currency)}</span>
+            <span className="text-2xl font-extrabold num">{money(payable, currency)}</span>
           </div>
           <div className="text-[11px] text-ink-400 mt-1">{lines.reduce((s, l) => s + l.qty, 0)} صنف · {ORDER_TYPE[type]}{tableId && type === 'dine_in' ? ` · ${tables.find((t) => t.id === tableId)?.label}` : ''}</div>
         </div>
@@ -269,6 +290,39 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
         <Field label="خصم (اختياري)">
           <input className="field num" inputMode="decimal" value={discount} onChange={(e) => setDiscount(e.target.value)} placeholder="0" />
         </Field>
+
+        <div className="rounded-2xl border border-ink-100 p-3 mb-3 space-y-2">
+          <div className="text-[12px] font-extrabold text-ink-600">العروض والولاء</div>
+          <div className="grid grid-cols-2 gap-2">
+            <input className="field num" value={couponCode} onChange={(e) => { setCouponCode(e.target.value.toUpperCase()); setOffer(null); }} placeholder="كود خصم" />
+            <input className="field num" inputMode="numeric" value={pointsWant} onChange={(e) => { setPointsWant(e.target.value); setOffer(null); }} placeholder="نقاط" />
+          </div>
+          <div className="grid grid-cols-[1fr_auto] gap-2">
+            <input className="field num" value={giftCode} onChange={(e) => { setGiftCode(e.target.value.toUpperCase()); setOffer(null); }} placeholder="بطاقة هدايا" />
+            <button type="button" className="btn-outline shrink-0" disabled={offerBusy || (!couponCode.trim() && !pointsWant.trim())}
+              onClick={async () => {
+                setOfferBusy(true);
+                try {
+                  const r = await api<any>('/loyalty/preview', {
+                    method: 'POST',
+                    body: { subtotal, coupon: couponCode.trim() || undefined, points: Number(pointsWant) || 0, phone: phone || undefined },
+                  });
+                  setOffer(r);
+                  if (r.points_balance) push(`رصيد العميل ${r.points_balance} نقطة — سيُستخدم ${r.points_used}`);
+                } catch (e: any) { push(e.message, 'err'); } finally { setOfferBusy(false); }
+              }}>
+              تطبيق
+            </button>
+          </div>
+          {offer && (
+            <div className="text-[11px] text-ink-500 space-y-0.5">
+              {offer.coupon_discount > 0 && <div>خصم الكود: <span className="num font-bold">{money(offer.coupon_discount, currency)}</span></div>}
+              {offer.points_used > 0 && <div>{offer.points_used} نقطة = <span className="num font-bold">{money(offer.points_discount, currency)}</span></div>}
+              {!offer.coupon_discount && !offer.points_used && <div>لا يوجد خصم من الكود أو النقاط</div>}
+              {offer.points_balance > 0 && <div>رصيد النقاط: <span className="num">{offer.points_balance}</span></div>}
+            </div>
+          )}
+        </div>
 
         <span className="label">طريقة الدفع</span>
         <div className="grid grid-cols-3 gap-2 mb-5">
@@ -283,7 +337,7 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
         </div>
 
         <button className="btn-primary w-full py-3.5 text-base" disabled={busy} onClick={pay}>
-          {busy ? 'جاري التحصيل…' : `تأكيد الدفع ${money(total, currency)}`}
+          {busy ? 'جاري التحصيل…' : `تأكيد الدفع ${money(payable, currency)}`}
         </button>
       </Modal>
 

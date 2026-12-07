@@ -43,6 +43,9 @@ export default function Storefront() {
   const [rateComment, setRateComment] = useState('');
   const [rateMsg, setRateMsg] = useState<string | null>(null);
   const [rateBusy, setRateBusy] = useState(false);
+  const [coupon, setCoupon] = useState('');
+  const [couponInfo, setCouponInfo] = useState<{ valid?: boolean; discount?: number; error?: string; kind?: string; value?: number } | null>(null);
+  const [couponBusy, setCouponBusy] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -72,10 +75,12 @@ export default function Storefront() {
     [lines, items],
   );
   const subtotal = chosen.reduce((s, l) => s + Number(l.item.price) * l.qty, 0);
-  const service = settings ? (subtotal * Number(settings.service_rate)) / 100 : 0;
-  const tax = settings ? ((subtotal + service) * Number(settings.tax_rate)) / 100 : 0;
+  const couponDiscount = couponInfo?.valid ? Number(couponInfo.discount || 0) : 0;
+  const netSub = Math.max(0, subtotal - couponDiscount);
+  const service = settings ? (netSub * Number(settings.service_rate)) / 100 : 0;
+  const tax = settings ? ((netSub + service) * Number(settings.tax_rate)) / 100 : 0;
   const delivery = type === 'delivery' ? Number(settings?.delivery_fee || 0) : 0;
-  const total = subtotal + service + tax + delivery;
+  const total = netSub + service + tax + delivery;
   const count = chosen.reduce((s, l) => s + l.qty, 0);
 
   const add = (id: number) => setLines((p) => ({ ...p, [id]: (p[id] || 0) + 1 }));
@@ -95,6 +100,7 @@ export default function Storefront() {
           address,
           notes,
           items: chosen.map((l) => ({ item_id: l.item.id, qty: l.qty })),
+          coupon: couponInfo?.valid ? coupon.trim().toUpperCase() : undefined,
         }),
       });
       const body = await r.json().catch(() => ({}));
@@ -386,8 +392,42 @@ export default function Storefront() {
                   <label className="label">ملاحظات (اختياري)</label>
                   <input value={notes} onChange={(e) => setNotes(e.target.value)} className="field" />
                 </div>
+                <div>
+                  <label className="label">كود الخصم (اختياري)</label>
+                  <div className="flex gap-2">
+                    <input value={coupon} onChange={(e) => { setCoupon(e.target.value.toUpperCase()); setCouponInfo(null); }} className="field num flex-1" placeholder="TW-XXXXXX" />
+                    <button
+                      className="btn-outline shrink-0"
+                      disabled={couponBusy || !coupon.trim()}
+                      onClick={async () => {
+                        setCouponBusy(true);
+                        try {
+                          const r = await fetch(`${apiBase}/public/coupon`, {
+                            method: 'POST',
+                            headers: { 'content-type': 'application/json' },
+                            body: JSON.stringify({ code: coupon, subtotal, phone }),
+                          });
+                          setCouponInfo(await r.json());
+                        } catch {
+                          setCouponInfo({ error: 'تعذر التحقق من الكود' });
+                        } finally { setCouponBusy(false); }
+                      }}
+                    >
+                      تطبيق
+                    </button>
+                  </div>
+                  {couponInfo?.valid && (
+                    <p className="text-[11px] font-bold text-emerald-600 mt-1">
+                      تم تطبيق الخصم: {money(Number(couponInfo.discount || 0), currency)}
+                    </p>
+                  )}
+                  {couponInfo?.error && <p className="text-[11px] font-bold text-rose-600 mt-1">{couponInfo.error}</p>}
+                </div>
                 <div className="rounded-xl bg-ink-50 p-3 text-[13px]">
                   <div className="flex justify-between"><span>الأصناف</span><span className="num">{count}</span></div>
+                  {couponDiscount > 0 && (
+                    <div className="flex justify-between text-emerald-600 font-bold"><span>خصم الكود</span><span className="num">- {money(couponDiscount, currency)}</span></div>
+                  )}
                   <div className="flex justify-between"><span>رسوم التوصيل</span><span className="num">{money(delivery, currency)}</span></div>
                   <div className="flex justify-between font-extrabold mt-1"><span>الإجمالي</span><span className="num">{money(total, currency)}</span></div>
                   <div className="text-[11px] text-ink-400 mt-1">الدفع عند الاستلام أو في الفرع.</div>

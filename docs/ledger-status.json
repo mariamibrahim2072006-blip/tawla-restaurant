@@ -1596,5 +1596,75 @@
     "status": "partial",
     "note": "Customer reactivation: the على وشك الفقد and غير نشط audiences come from the live segment logic and a campaign can be queued and logged for them; no automatic trigger and no delivery without a provider.",
     "phase": 10
+  },
+  "s17-1": {
+    "status": "done",
+    "note": "Points per purchase: every paid order earns points at the customer tier rate on the money actually paid (after coupon and points discounts), recorded once per order with an order link, a 12-month expiry date and the balance after (POST /api/orders/:id/pay).",
+    "phase": 10
+  },
+  "s17-2": {
+    "status": "done",
+    "note": "Reward tiers: four tiers are seeded with an earn rate and a point value (برونزي ١ نقطة/ج.م و٠٫٠٥ ج.م للنقطة، فضي ١٫٢٥ و٠٫٠٦، ذهبي ١٫٥ و٠٫٠٧، بلاتيني ٢ و٠٫٠٨), and both rates are applied in the points maths (GET /api/loyalty/tiers).",
+    "phase": 10
+  },
+  "s17-3": {
+    "status": "done",
+    "note": "Bronze, Silver, Gold, Platinum: the tier is set from lifetime points and moves up automatically the moment a purchase crosses the next threshold (silver ٥٠٠، ذهبي ٢٠٠٠، بلاتيني ٥٠٠٠), shown as a chip in the members table and on the customer account.",
+    "phase": 10
+  },
+  "s17-4": {
+    "status": "done",
+    "note": "Redeem points: the cashier enters how many points to use at collection, they are converted at the tier value, capped by the balance and by what is left on the bill, taken off before service and tax, and deducted from the account only once the sale is recorded (POST /api/loyalty/preview, POST /api/orders/:id/pay).",
+    "phase": 10
+  },
+  "s17-5": {
+    "status": "done",
+    "note": "Birthday rewards: a daily platform cron grants ١٠٠ إلى ٢٥٠ نقطة حسب المستوى to every member whose birthday falls in the current month, once per year, and stamps the year so it cannot repeat; the same run is on a button in the screen (GET /api/cron/daily, POST /api/loyalty/birthday-run).",
+    "phase": 10
+  },
+  "s17-6": {
+    "status": "done",
+    "note": "Referral system: every member gets a referral code (TWLxxxxx), a manager registers who invited whom, and when the invited customer pays their first order both sides are credited (١٠٠ للمُحيل و٥٠ للمُحال) exactly once (POST /api/loyalty/referrals/claim).",
+    "phase": 10
+  },
+  "s17-7": {
+    "status": "done",
+    "note": "Referral tracking: the الإحالات tab lists every code with how many it invited and how many were rewarded, and every registered referral with its referrer and whether it qualified (paid an order) or is still waiting (GET /api/loyalty/referrals).",
+    "phase": 10
+  },
+  "s17-8": {
+    "status": "done",
+    "note": "Membership benefits: the tier carries real benefits in the points maths (faster earning and a higher point value as the customer moves up) and its benefit line is shown with the tier; there are no separate perks such as free delivery yet.",
+    "phase": 10
+  },
+  "s17-9": {
+    "status": "done",
+    "note": "Coupons: percent, fixed and free-delivery codes with a minimum spend, a total usage cap, a per-customer cap, a start and end date, auto-generated codes, an on/off switch, and one place that enforces every rule; a code is applied at the cashier and on the storefront, counted once when the order is paid (GET/POST /api/coupons, POST /api/coupons/validate, PATCH/DELETE /api/coupons/:id).",
+    "phase": 10
+  },
+  "s17-10": {
+    "status": "done",
+    "note": "Gift cards: a card is issued with a value and an optional customer, redeemed as a payment method of its own at the cashier (part or all of the bill, with the rest on cash/card/wallet), its balance and status follow every use, and it can be voided (GET/POST /api/gift-cards, POST /api/gift-cards/redeem, PATCH /api/gift-cards/:id).",
+    "phase": 10
+  },
+  "s17-11": {
+    "status": "done",
+    "note": "Loyalty transaction history: every account keeps its full history - earn, redeem, adjust, expire, birthday, referral, signup - with the reason, the order code, the note, the balance after and the date, shown in the customer account panel (GET /api/loyalty/accounts/:customerId).",
+    "phase": 10
+  },
+  "s17-12": {
+    "status": "done",
+    "note": "Expiration rules: earned points carry a 12-month expiry and the daily cron expires them against the live balance, marking the earning row so nothing expires twice and writing an expire entry with the amount taken (GET /api/cron/daily, POST /api/loyalty/expire-run).",
+    "phase": 10
+  },
+  "s17-13": {
+    "status": "done",
+    "note": "Fraud prevention: a coupon cannot be used past its per-customer cap, a customer cannot refer themselves, a referral is only accepted before the invited customer pays their first order and only once, points cannot be redeemed beyond the balance or the bill, and a manual points adjustment is capped at ١٠٠٠٠, needs a written reason and is written to the audit log.",
+    "phase": 10
+  },
+  "s17": {
+    "status": "done",
+    "note": "Points, tiers, redemption, birthday rewards, expiry, referrals, coupons, gift cards, history and fraud guards are live",
+    "phase": 10
   }
 }

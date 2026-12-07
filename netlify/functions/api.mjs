@@ -78,6 +78,11 @@ function permissionFor(path, method) {
   if (path === '/delivery/mine') return 'orders.read';
   if (/^\/delivery\/\d+\/status$/.test(path)) return 'orders.read';
   if (path.startsWith('/delivery')) return method === 'GET' ? 'orders.read' : 'orders.write';
+  // Loyalty, coupons and gift cards are the customer-facing money side of the CRM.
+  if (path.startsWith('/loyalty') || path.startsWith('/coupons') || path.startsWith('/gift-cards')) {
+    if (path === '/coupons/validate') return 'orders.write';
+    return method === 'GET' ? 'customers.read' : 'customers.write';
+  }
   if (path.startsWith('/orders')) {
     if (/\/cancel$/.test(path)) return 'orders.cancel';
     return method === 'GET' ? 'orders.read' : 'orders.write';
@@ -692,12 +697,59 @@ export default async function handler(req) {
 
   // Offers a campaign puts on the storefront. This is the one channel that really delivers
   // without a provider: the customer sees it the next time they open the site.
+  // Daily housekeeping, run by the platform's cron job: expire stale points and hand
+  // out birthday rewards. Both are idempotent, so a retry is harmless.
+  if (path === '/cron/daily' && method === 'GET') {
+    const secret = process.env.CRON_SECRET;
+    const given = String(req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+    if (!secret || given !== secret) return json({ error: 'unauthorized' }, 401);
+    const out = { ran_at: new Date().toISOString() };
+    try {
+      const stale = await db()`select t.id, t.account_id, t.delta from loyalty_transactions t
+        where t.kind = 'earn' and t.expired_at is null and t.expires_at is not null
+          and t.expires_at < now() and t.delta > 0`;
+      let expiredPoints = 0;
+      for (const t of stale) {
+        const [acc] = await db()`select points from loyalty_accounts where id = ${t.account_id}`;
+        const take = Math.min(Number(t.delta), Number(acc ? acc.points : 0));
+        if (take > 0) {
+          await addLoyaltyPoints(t.account_id, -take, 'expire', { reason: 'انتهاء صلاحية نقاط', note: `قيد رقم ${t.id}` });
+          expiredPoints += take;
+        }
+        await db()`update loyalty_transactions set expired_at = now() where id = ${t.id}`;
+      }
+      out.expired_points = expiredPoints;
+    } catch (e) { out.expire_error = String(e.message || e); }
+    try {
+      const rows = await db()`select a.id as account_id, a.tier, c.id as customer_id
+        from loyalty_accounts a join customers c on c.id = a.customer_id
+        where c.birthday is not null and c.deleted_at is null
+          and extract(month from c.birthday) = extract(month from (now() at time zone ${TZ}))
+          and (a.birthday_year is null or a.birthday_year <> extract(year from (now() at time zone ${TZ}))::int)`;
+      for (const r of rows) {
+        const gift = { bronze: 100, silver: 150, gold: 200, platinum: 250 }[r.tier] || 100;
+        await addLoyaltyPoints(r.account_id, gift, 'birthday', { reason: `هدية عيد ميلاد ${new Date().getFullYear()}` });
+        await db()`update loyalty_accounts set birthday_year = extract(year from (now() at time zone ${TZ}))::int where id = ${r.account_id}`;
+      }
+      out.birthday_granted = rows.length;
+    } catch (e) { out.birthday_error = String(e.message || e); }
+    return json(out);
+  }
+
   if (path === '/public/offers' && method === 'GET') {
     const rows = await db()`select name, message from campaigns
       where channel = 'in_app' and status in ('queued', 'sent')
         and (scheduled_at is null or scheduled_at <= now())
       order by created_at desc limit 3`;
     return json({ offers: rows });
+  }
+
+  // The storefront checks a code before sending the order, so the customer sees the discount.
+  if (path === '/public/coupon' && method === 'POST') {
+    const v = await validateCoupon(body.code, num(body.subtotal, 0), { phone: String(body.phone || '').trim() || null });
+    return json(v.valid
+      ? { valid: true, code: v.coupon.code, kind: v.coupon.kind, value: v.coupon.value, discount: v.discount }
+      : { valid: false, error: v.error });
   }
 
   if (path === '/public/orders' && method === 'POST') {
@@ -726,6 +778,21 @@ export default async function handler(req) {
     if (menu.length !== ids.length) return json({ error: 'أحد الأصناف غير متاح' }, 400);
     const byId = new Map(menu.map((m) => [Number(m.id), m]));
 
+    // The coupon is checked before anything is written, so a bad code never leaves
+    // an empty order behind.
+    const preSub = items.reduce((sum, i) => {
+      const m = byId.get(num(i.item_id));
+      return sum + (m ? Number(m.price) * num(i.qty, 1) : 0);
+    }, 0);
+    let coupon = null;
+    let couponDiscount = 0;
+    if (body.coupon) {
+      const v = await validateCoupon(body.coupon, preSub, { phone });
+      if (!v.valid) return json({ error: v.error }, 400);
+      coupon = v.coupon;
+      couponDiscount = v.discount;
+    }
+
     const [order] = await db()`insert into orders (type, status, notes, customer_name, customer_phone, delivery_address, source, source_ip)
       values (${type}, 'open', ${body.notes ? String(body.notes).slice(0, 300) : null}, ${name.slice(0, 80)}, ${phone}, ${address || null}, 'web', ${ip})
       returning id`;
@@ -737,11 +804,13 @@ export default async function handler(req) {
     const st = await getSettings();
     const [{ sub }] = await db()`select coalesce(sum(price * qty), 0) as sub from order_items where order_id = ${order.id}`;
     const subNum = Number(sub);
-    const service = Math.round(subNum * (num(st.service_rate, 12) / 100) * 100) / 100;
-    const tax = Math.round((subNum + service) * (num(st.tax_rate, 14) / 100) * 100) / 100;
+    const netSub = Math.max(0, subNum - couponDiscount);
+    const service = Math.round(netSub * (num(st.service_rate, 12) / 100) * 100) / 100;
+    const tax = Math.round((netSub + service) * (num(st.tax_rate, 14) / 100) * 100) / 100;
     const deliveryFee = type === 'delivery' ? num(st.delivery_fee, 0) : 0;
-    const total = Math.round((subNum + service + tax + deliveryFee) * 100) / 100;
-    await db()`update orders set code = ${orderCode(order.id)}, subtotal = ${subNum},
+    const total = Math.round((netSub + service + tax + deliveryFee) * 100) / 100;
+    await db()`update orders set code = ${orderCode(order.id)}, subtotal = ${subNum}, discount = ${couponDiscount},
+        coupon_id = ${coupon ? coupon.id : null}::int,
         service = ${service}, tax = ${tax}, delivery_fee = ${deliveryFee}, total = ${total}
       where id = ${order.id}`;
     await deductStock(order.id, items.map((i) => ({ item_id: num(i.item_id), qty: num(i.qty, 1) })));
@@ -873,6 +942,283 @@ export default async function handler(req) {
       });
     }
 
+    // ---------- loyalty, rewards, coupons and gift cards (section 17) ----------
+    if (path === '/loyalty/tiers' && method === 'GET') {
+      const { tiers } = await loyaltyTierOf(0);
+      return json({ tiers });
+    }
+
+    if (path === '/loyalty/accounts' && method === 'GET') {
+      const search = String(url.searchParams.get('q') || '').trim();
+      const like = '%' + search + '%';
+      const rows = await db()`select c.id as customer_id, c.name, c.phone, c.birthday,
+          coalesce(a.id, 0) as account_id, coalesce(a.points, 0)::int as points,
+          coalesce(a.lifetime_points, 0)::int as lifetime_points, coalesce(a.tier, 'bronze') as tier,
+          a.referral_code, a.joined_at,
+          (select max(created_at) from loyalty_transactions t where t.account_id = a.id) as last_activity,
+          (select count(*)::int from orders o where o.status = 'paid'
+             and (o.customer_id = c.id or (c.phone is not null and o.customer_phone = c.phone))) as orders
+        from customers c left join loyalty_accounts a on a.customer_id = c.id
+        where c.deleted_at is null and (${search} = '' or c.name ilike ${like} or c.phone ilike ${like})
+        order by coalesce(a.lifetime_points, 0) desc, c.name limit 200`;
+      return json({ accounts: rows, count: rows.length });
+    }
+
+    if (path === '/loyalty/summary' && method === 'GET') {
+      const [tot] = await db()`select
+          (select count(*)::int from loyalty_accounts) as members,
+          (select coalesce(sum(points), 0)::int from loyalty_accounts) as points_outstanding,
+          (select count(*)::int from loyalty_accounts where tier <> 'bronze') as upgraded,
+          (select count(*)::int from loyalty_accounts where referred_by is not null) as referred,
+          (select count(*)::int from loyalty_transactions where kind = 'redeem') as redemptions,
+          (select coalesce(sum(-delta), 0)::int from loyalty_transactions where kind = 'expire') as expired`;
+      const byTier = await db()`select tier, count(*)::int as n, coalesce(sum(points), 0)::int as points
+        from loyalty_accounts group by 1`;
+      const [cp] = await db()`select (select count(*)::int from coupons where deleted_at is null) as coupons,
+          (select count(*)::int from coupons where deleted_at is null and active) as active_coupons,
+          (select coalesce(sum(amount), 0) from coupon_redemptions) as coupon_discount,
+          (select coalesce(sum(balance), 0) from gift_cards where status = 'active') as gift_balance,
+          (select count(*)::int from gift_cards where status = 'active') as gift_cards`;
+      return json({ summary: { ...tot, ...cp }, byTier });
+    }
+
+    const loyaltyAccountMatch = path.match(/^\/loyalty\/accounts\/(\d+)(?:\/(adjust))?$/);
+    if (loyaltyAccountMatch) {
+      const customerId = Number(loyaltyAccountMatch[1]);
+      const action = loyaltyAccountMatch[2];
+      const [customer] = await db()`select id, name, phone, birthday from customers where id = ${customerId}`;
+      if (!customer) return json({ error: 'العميل غير موجود' }, 404);
+      if (action === 'adjust' && method === 'POST') {
+        const delta = Math.trunc(num(body.points, 0));
+        const note = String(body.note || '').trim();
+        if (!delta) return json({ error: 'أدخل عدد النقاط' }, 400);
+        if (Math.abs(delta) > 10000) return json({ error: 'أقصى تعديل يدوي ١٠٠٠٠ نقطة' }, 400);
+        if (note.length < 3) return json({ error: 'سبب التعديل مطلوب' }, 400);
+        const acc = await ensureLoyaltyAccount(customerId);
+        if (delta < 0 && Number(acc.points) + delta < 0) return json({ error: 'النقاط أقل من الرصيد' }, 400);
+        const res = await addLoyaltyPoints(acc.id, delta, 'adjust', { reason: 'تعديل يدوي', note, createdBy: await userIdOf(auth) });
+        await audit(req, 'loyalty.adjust', { actor: auth.id, entity: 'customer', entityId: customerId, meta: { delta, note } });
+        return json({ account: res });
+      }
+      if (method === 'GET') {
+        const acc = await ensureLoyaltyAccount(customerId);
+        const { tiers, tier } = await loyaltyTierOf(acc.lifetime_points);
+        const history = await db()`select t.*, o.code as order_code from loyalty_transactions t
+          left join orders o on o.id = t.order_id
+          where t.account_id = ${acc.id} order by t.created_at desc limit 200`;
+        const couponsUsed = await db()`select r.*, c.code from coupon_redemptions r
+          join coupons c on c.id = r.coupon_id
+          where r.customer_id = ${customerId} or (${customer.phone}::text is not null and r.customer_phone = ${customer.phone})
+          order by r.created_at desc limit 50`;
+        const cards = await db()`select id, code, initial_amount, balance, status, created_at, expires_at
+          from gift_cards where customer_id = ${customerId} order by created_at desc limit 20`;
+        const [referral] = await db()`select a.referred_by, r.customer_id as referrer_id, rc.name as referrer_name, rc.phone as referrer_phone
+          from loyalty_accounts a
+          left join loyalty_accounts r on r.id = a.referred_by
+          left join customers rc on rc.id = r.customer_id
+          where a.customer_id = ${customerId}`;
+        const nextTier = tiers.find((t) => Number(t.min_points) > Number(acc.lifetime_points)) || null;
+        return json({ customer, account: acc, tier, tiers, next_tier: nextTier, history, coupons: couponsUsed, gift_cards: cards, referral: referral || null });
+      }
+    }
+
+    if (path === '/loyalty/preview' && method === 'POST') {
+      const subtotal = Math.max(0, num(body.subtotal, 0));
+      let coupon = null;
+      let couponDiscount = 0;
+      if (body.coupon) {
+        const v = await validateCoupon(body.coupon, subtotal, { customerId: num(body.customer_id) || null, phone: body.phone || null });
+        if (!v.valid) return json({ error: v.error }, 400);
+        coupon = v.coupon;
+        couponDiscount = v.discount;
+      }
+      let pointsUsed = 0;
+      let pointsDiscount = 0;
+      let balance = 0;
+      let rate = 0.05;
+      const customerId = num(body.customer_id) || (body.phone
+        ? (await db()`select id from customers where phone = ${String(body.phone)} limit 1`)[0]?.id
+        : null);
+      if (customerId) {
+        const acc = await ensureLoyaltyAccount(customerId);
+        const { tier } = await loyaltyTierOf(acc.lifetime_points);
+        rate = Number(tier.redeem_rate) || 0.05;
+        balance = Number(acc.points);
+        const room = Math.max(0, subtotal - couponDiscount);
+        const want = Math.floor(num(body.points, 0));
+        pointsUsed = Math.max(0, Math.min(want, balance, Math.floor(room / rate)));
+        pointsDiscount = Math.round(pointsUsed * rate * 100) / 100;
+      }
+      return json({ coupon: coupon ? { id: coupon.id, code: coupon.code, kind: coupon.kind, value: coupon.value } : null,
+        coupon_discount: couponDiscount, points_balance: balance, redeem_rate: rate,
+        points_used: pointsUsed, points_discount: pointsDiscount,
+        discount: Math.min(subtotal, couponDiscount + pointsDiscount) });
+    }
+
+    if (path === '/loyalty/birthday-run' && method === 'POST') {
+      const rows = await db()`select a.id as account_id, a.tier, c.id as customer_id, c.name
+        from loyalty_accounts a join customers c on c.id = a.customer_id
+        where c.birthday is not null and c.deleted_at is null
+          and extract(month from c.birthday) = extract(month from (now() at time zone ${TZ}))
+          and (a.birthday_year is null or a.birthday_year <> extract(year from (now() at time zone ${TZ}))::int)`;
+      const granted = [];
+      for (const r of rows) {
+        const gift = { bronze: 100, silver: 150, gold: 200, platinum: 250 }[r.tier] || 100;
+        await addLoyaltyPoints(r.account_id, gift, 'birthday', { reason: `هدية عيد ميلاد ${new Date().getFullYear()}` });
+        await db()`update loyalty_accounts set birthday_year = extract(year from (now() at time zone ${TZ}))::int where id = ${r.account_id}`;
+        granted.push({ customer_id: r.customer_id, name: r.name, points: gift });
+      }
+      if (granted.length) await audit(req, 'loyalty.birthday', { actor: auth.id, meta: { granted: granted.length } });
+      return json({ granted, count: granted.length });
+    }
+
+    if (path === '/loyalty/expire-run' && method === 'POST') {
+      const stale = await db()`select t.id, t.account_id, t.delta from loyalty_transactions t
+        where t.kind = 'earn' and t.expired_at is null and t.expires_at is not null
+          and t.expires_at < now() and t.delta > 0`;
+      let expiredPoints = 0;
+      const touched = new Set();
+      for (const t of stale) {
+        const [acc] = await db()`select points from loyalty_accounts where id = ${t.account_id}`;
+        const take = Math.min(Number(t.delta), Number(acc?.points || 0));
+        if (take > 0) {
+          await addLoyaltyPoints(t.account_id, -take, 'expire', { reason: 'انتهاء صلاحية نقاط', note: `قيد رقم ${t.id}` });
+          expiredPoints += take;
+        }
+        await db()`update loyalty_transactions set expired_at = now() where id = ${t.id}`;
+        touched.add(t.account_id);
+      }
+      if (expiredPoints) await audit(req, 'loyalty.expire', { actor: auth.id, meta: { expiredPoints } });
+      return json({ expired_points: expiredPoints, accounts: touched.size, rows: stale.length });
+    }
+
+    if (path === '/loyalty/referrals' && method === 'GET') {
+      const rows = await db()`select a.id, a.referral_code, a.points, a.tier, c.id as customer_id, c.name, c.phone,
+          (select count(*)::int from loyalty_accounts r where r.referred_by = a.id) as invited,
+          (select count(*)::int from loyalty_transactions t where t.account_id = a.id and t.kind = 'referral') as rewarded
+        from loyalty_accounts a join customers c on c.id = a.customer_id
+        where a.referral_code is not null
+        order by invited desc, a.points desc limit 200`;
+      const joined = await db()`select a.id, a.referral_code, rc.name as referrer, c.name as invited, c.phone as invited_phone,
+          a.joined_at, (select count(*)::int from orders o where o.status = 'paid'
+            and (o.customer_id = c.id or (c.phone is not null and o.customer_phone = c.phone))) as invited_orders
+        from loyalty_accounts a
+        join loyalty_accounts r on r.id = a.referred_by
+        left join customers rc on rc.id = r.customer_id
+        join customers c on c.id = a.customer_id
+        order by a.joined_at desc limit 100`;
+      return json({ referrals: rows, invited: joined });
+    }
+
+    if (path === '/loyalty/referrals/claim' && method === 'POST') {
+      const code = String(body.code || '').trim().toUpperCase();
+      const customerId = num(body.customer_id) || null;
+      if (!customerId) return json({ error: 'اختر العميل' }, 400);
+      if (!code) return json({ error: 'أدخل كود الإحالة' }, 400);
+      const [referrer] = await db()`select a.*, c.name from loyalty_accounts a join customers c on c.id = a.customer_id
+        where upper(a.referral_code) = ${code}`;
+      if (!referrer) return json({ error: 'كود الإحالة غير موجود' }, 404);
+      const acc = await ensureLoyaltyAccount(customerId);
+      if (referrer.customer_id === customerId) return json({ error: 'لا يمكن إحالة نفسك' }, 400);
+      if (acc.referred_by) return json({ error: 'هذا العميل مسجّل بإحالة من قبل' }, 400);
+      const [paid] = await db()`select count(*)::int as n from orders o join customers c on c.id = ${customerId}
+        where o.status = 'paid' and (o.customer_id = ${customerId} or (c.phone is not null and o.customer_phone = c.phone))`;
+      if (Number(paid.n) > 0) return json({ error: 'الإحالة تُسجّل قبل أول طلب مدفوع فقط' }, 400);
+      await db()`update loyalty_accounts set referred_by = ${referrer.id}, updated_at = now() where id = ${acc.id}`;
+      await audit(req, 'loyalty.referral', { actor: auth.id, entity: 'customer', entityId: customerId, meta: { referrer: referrer.customer_id } });
+      return json({ ok: true, referrer: referrer.name });
+    }
+
+    if (path === '/coupons' && method === 'GET') {
+      const rows = await db()`select c.*,
+          (select count(*)::int from coupon_redemptions r where r.coupon_id = c.id) as redemptions,
+          (select coalesce(sum(r.amount), 0) from coupon_redemptions r where r.coupon_id = c.id) as discount_given
+        from coupons c where c.deleted_at is null order by c.created_at desc limit 200`;
+      return json({ coupons: rows, count: rows.length });
+    }
+
+    if (path === '/coupons' && method === 'POST') {
+      const kind = ['percent', 'fixed', 'free_delivery'].includes(body.kind) ? body.kind : 'percent';
+      const value = num(body.value, 0);
+      if (kind === 'percent' && (value <= 0 || value > 100)) return json({ error: 'نسبة الخصم بين ١ و١٠٠' }, 400);
+      if (kind === 'fixed' && value <= 0) return json({ error: 'قيمة الخصم مطلوبة' }, 400);
+      let code = String(body.code || '').trim().toUpperCase().replace(/\s+/g, '');
+      if (!code) code = await nextPromoCode();
+      if (!/^[A-Z0-9-]{3,24}$/.test(code)) return json({ error: 'الكود بحروف وأرقام فقط (٣ إلى ٢٤)' }, 400);
+      const [dup] = await db()`select 1 as x from coupons where upper(code) = ${code} and deleted_at is null`;
+      if (dup) return json({ error: 'هذا الكود مستخدم' }, 400);
+      const [row] = await db()`insert into coupons (org_id, code, kind, value, min_order, max_uses, per_customer, starts_at, ends_at, active, description, source, created_by)
+        values ((select id from orgs order by id limit 1), ${code}, ${kind}, ${value}, ${num(body.min_order, 0)},
+                ${body.max_uses != null && num(body.max_uses) > 0 ? num(body.max_uses) : null}::int,
+                ${body.per_customer != null ? Math.max(1, num(body.per_customer, 1)) : 1}::int,
+                ${body.starts_at || null}::timestamptz, ${body.ends_at || null}::timestamptz, true,
+                ${body.description || null}, ${body.source || 'manual'}, ${await userIdOf(auth)})
+        returning *`;
+      await audit(req, 'coupon.create', { actor: auth.id, entity: 'coupon', entityId: row.id, meta: { code, kind, value } });
+      return json({ coupon: row }, 201);
+    }
+
+    if (path === '/coupons/validate' && method === 'POST') {
+      const v = await validateCoupon(body.code, num(body.subtotal, 0), { customerId: num(body.customer_id) || null, phone: body.phone || null });
+      return json(v.valid ? { valid: true, code: v.coupon.code, kind: v.coupon.kind, value: v.coupon.value, discount: v.discount }
+        : { valid: false, error: v.error });
+    }
+
+    const couponMatch = path.match(/^\/coupons\/(\d+)$/);
+    if (couponMatch) {
+      const id = Number(couponMatch[1]);
+      if (method === 'PATCH') {
+        const [row] = await db()`update coupons set
+            active = coalesce(${body.active != null ? !!body.active : null}::boolean, active),
+            max_uses = coalesce(${body.max_uses != null && num(body.max_uses) > 0 ? num(body.max_uses) : null}::int, max_uses),
+            per_customer = coalesce(${body.per_customer != null ? Math.max(1, num(body.per_customer, 1)) : null}::int, per_customer),
+            ends_at = coalesce(${body.ends_at || null}::timestamptz, ends_at),
+            description = coalesce(${body.description ?? null}, description)
+          where id = ${id} and deleted_at is null returning *`;
+        return row ? json({ coupon: row }) : json({ error: 'الكود غير موجود' }, 404);
+      }
+      if (method === 'DELETE') {
+        await db()`update coupons set active = false, deleted_at = now() where id = ${id}`;
+        await audit(req, 'coupon.delete', { actor: auth.id, entity: 'coupon', entityId: id });
+        return json({ ok: true });
+      }
+    }
+
+    if (path === '/gift-cards' && method === 'GET') {
+      const rows = await db()`select g.*, c.name as customer_name,
+          (select count(*)::int from gift_card_transactions t where t.gift_card_id = g.id) as uses
+        from gift_cards g left join customers c on c.id = g.customer_id
+        order by g.created_at desc limit 200`;
+      return json({ gift_cards: rows, count: rows.length });
+    }
+
+    if (path === '/gift-cards' && method === 'POST') {
+      const amount = Math.round(num(body.amount, 0) * 100) / 100;
+      if (amount <= 0) return json({ error: 'قيمة البطاقة مطلوبة' }, 400);
+      if (amount > 50000) return json({ error: 'أقصى قيمة للبطاقة ٥٠٠٠٠' }, 400);
+      const code = await nextGiftCode();
+      const [row] = await db()`insert into gift_cards (code, initial_amount, balance, customer_id, note, expires_at, created_by)
+        values (${code}, ${amount}, ${amount}, ${num(body.customer_id) || null}::int, ${body.note || null},
+                ${body.expires_at || null}::timestamptz, ${await userIdOf(auth)}) returning *`;
+      await audit(req, 'giftcard.issue', { actor: auth.id, entity: 'gift_card', entityId: row.id, meta: { amount } });
+      return json({ gift_card: row }, 201);
+    }
+
+    if (path === '/gift-cards/redeem' && method === 'POST') {
+      const g = await giftCardByCode(body.code);
+      if (!g) return json({ error: 'بطاقة الهدايا غير موجودة' }, 404);
+      if (g.status !== 'active') return json({ error: 'البطاقة غير مفعّلة' }, 400);
+      if (g.expires_at && new Date(g.expires_at).getTime() < Date.now()) return json({ error: 'انتهت صلاحية البطاقة' }, 400);
+      return json({ gift_card: { id: g.id, code: g.code, balance: g.balance, status: g.status } });
+    }
+
+    const giftCardMatch = path.match(/^\/gift-cards\/(\d+)$/);
+    if (giftCardMatch && method === 'PATCH') {
+      const id = Number(giftCardMatch[1]);
+      const [row] = await db()`update gift_cards set status = coalesce(${body.status || null}, status) where id = ${id} returning *`;
+      return row ? json({ gift_card: row }) : json({ error: 'البطاقة غير موجودة' }, 404);
+    }
+
     if (path === '/orders' && method === 'GET') {
       const scope = url.searchParams.get('scope') || 'active';
       const limit = Math.min(200, num(url.searchParams.get('limit'), 60));
@@ -933,7 +1279,44 @@ export default async function handler(req) {
         const s = await getSettings();
         const items = await db()`select coalesce(sum(price * qty), 0) as subtotal from order_items where order_id = ${id}`;
         const subtotal = Number(items[0].subtotal);
-        const discount = Math.min(subtotal, Math.max(0, num(body.discount, 0)));
+        // A discount the customer already earned online stays on the order when the
+        // cashier collects, so the site price is what they are charged. It is only
+        // used when no coupon is being resolved, so the coupon is never counted twice.
+        let manual = Math.max(0, num(body.discount, 0));
+        let coupon = null;
+        let couponDiscount = 0;
+        if (!body.coupon && o.coupon_id) {
+          const [c0] = await db()`select * from coupons where id = ${o.coupon_id}`;
+          if (c0 && c0.active) {
+            coupon = c0;
+            couponDiscount = c0.kind === 'percent'
+              ? Math.round(subtotal * (Number(c0.value) / 100) * 100) / 100
+              : c0.kind === 'fixed' ? Math.min(subtotal, Number(c0.value)) : 0;
+          }
+        }
+        if (body.coupon) {
+          const v = await validateCoupon(body.coupon, subtotal, { customerId: o.customer_id, phone: o.customer_phone });
+          if (!v.valid) return json({ error: v.error }, 400);
+          coupon = v.coupon;
+          couponDiscount = v.discount;
+        }
+        if (!coupon && !manual) manual = Math.max(0, Number(o.discount || 0));
+        let pointsUsed = 0;
+        let pointsDiscount = 0;
+        let loyaltyAccount = null;
+        if (num(body.points, 0) > 0) {
+          const customerId = o.customer_id
+            || (o.customer_phone ? (await db()`select id from customers where phone = ${o.customer_phone} limit 1`)[0]?.id : null);
+          if (!customerId) return json({ error: 'لا يوجد حساب ولاء لهذا العميل' }, 400);
+          loyaltyAccount = await ensureLoyaltyAccount(customerId);
+          const { tier } = await loyaltyTierOf(loyaltyAccount.lifetime_points);
+          const rate = Number(tier.redeem_rate) || 0.05;
+          const room = Math.max(0, subtotal - manual - couponDiscount);
+          const want = Math.floor(num(body.points, 0));
+          pointsUsed = Math.max(0, Math.min(want, Number(loyaltyAccount.points), Math.floor(room / rate)));
+          pointsDiscount = Math.round(pointsUsed * rate * 100) / 100;
+        }
+        const discount = Math.min(subtotal, manual + couponDiscount + pointsDiscount);
         const net = subtotal - discount;
         // A delivery fee is revenue too: it is charged, taxed and posted with the service line.
         const fee = Number(o.delivery_fee || 0);
@@ -941,20 +1324,67 @@ export default async function handler(req) {
         const tax = Math.round((net + service + fee) * (num(s.tax_rate) / 100) * 100) / 100;
         const total = Math.round((net + service + fee + tax) * 100) / 100;
         const payment = ['cash', 'card', 'wallet'].includes(body.method) ? body.method : 'cash';
-        await db()`update orders set status = 'paid', paid_at = now(), payment_method = ${payment},
+        let giftCard = null;
+        let giftAmount = 0;
+        if (body.gift_card) {
+          giftCard = await giftCardByCode(body.gift_card);
+          if (!giftCard) return json({ error: 'بطاقة الهدايا غير موجودة' }, 404);
+          if (giftCard.status !== 'active') return json({ error: 'بطاقة الهدايا غير مفعّلة' }, 400);
+          if (giftCard.expires_at && new Date(giftCard.expires_at).getTime() < Date.now()) return json({ error: 'انتهت صلاحية بطاقة الهدايا' }, 400);
+          giftAmount = Math.min(Number(giftCard.balance), total);
+          if (giftAmount <= 0) return json({ error: 'رصيد البطاقة صفر' }, 400);
+        }
+        await db()`update orders set status = 'paid', paid_at = now(),
+            payment_method = ${giftAmount >= total && giftAmount > 0 ? 'gift_card' : payment},
             subtotal = ${subtotal}, discount = ${discount}, service = ${service}, tax = ${tax}, total = ${total},
+            coupon_id = ${coupon ? coupon.id : (o.coupon_id || null)}::int,
+            points_redeemed = ${pointsUsed}, points_discount = ${pointsDiscount},
+            gift_card_id = ${giftCard ? giftCard.id : null}::int, gift_card_amount = ${giftAmount},
             code = coalesce(code, ${orderCode(id)})
           where id = ${id}`;
         if (o.table_id) await db()`update dining_tables set status = 'free' where id = ${o.table_id}`;
         try {
-          await db()`insert into payments (order_id, method, amount, status, created_by)
-            values (${id}, ${payment}, ${total}, 'captured', ${await userIdOf(auth)})`;
+          if (giftAmount > 0) {
+            await db()`insert into payments (order_id, method, amount, status, created_by)
+              values (${id}, 'gift_card', ${giftAmount}, 'captured', ${await userIdOf(auth)})`;
+            const left = Math.round((Number(giftCard.balance) - giftAmount) * 100) / 100;
+            await db()`update gift_cards set balance = ${left}, status = ${left <= 0 ? 'used' : 'active'} where id = ${giftCard.id}`;
+            await db()`insert into gift_card_transactions (gift_card_id, order_id, amount, created_by)
+              values (${giftCard.id}, ${id}, ${-giftAmount}, ${await userIdOf(auth)})`;
+          }
+          const rest = Math.round((total - giftAmount) * 100) / 100;
+          if (rest > 0) {
+            await db()`insert into payments (order_id, method, amount, status, created_by)
+              values (${id}, ${payment}, ${rest}, 'captured', ${await userIdOf(auth)})`;
+          }
           await db()`insert into financial_transactions (branch_id, kind, ref_type, ref_id, amount, direction, description)
             values (${o.branch_id || null}, 'sale', 'order', ${id}, ${total}, 'in', ${`تحصيل ${orderCode(id)}`})`;
         } catch (e) { console.error('payment row', e.message); }
+        // A coupon is counted once, when the order it discounted is actually paid.
+        try {
+          const cid = coupon ? coupon.id : o.coupon_id;
+          if (cid && discount > 0) {
+            const [dup] = await db()`select 1 as x from coupon_redemptions where order_id = ${id}`;
+            if (!dup) {
+              await db()`insert into coupon_redemptions (coupon_id, order_id, customer_id, customer_phone, amount)
+                values (${cid}, ${id}, ${o.customer_id || null}::int, ${o.customer_phone || null}, ${couponDiscount || discount})`;
+              await db()`update coupons set used_count = used_count + 1 where id = ${cid}`;
+            }
+          }
+        } catch (e) { console.error('coupon redemption', e.message); }
+        // Points leave the balance only once the sale is recorded.
+        try {
+          if (pointsUsed > 0 && loyaltyAccount) {
+            await addLoyaltyPoints(loyaltyAccount.id, -pointsUsed, 'redeem',
+              { reason: `استبدال في ${orderCode(id)}`, orderId: id, createdBy: await userIdOf(auth) });
+          }
+        } catch (e) { console.error('points redeem', e.message); }
+        let earned = 0;
+        try { earned = await awardOrderPoints(id); } catch (e) { console.error('points earn', e.message); }
         try { await postSale(id); } catch (e) { console.error('postSale', e.message); }
         const fresh = await loadOrder(id);
-        return json({ order: { ...fresh, code: fresh.code || orderCode(fresh.id) } });
+        return json({ order: { ...fresh, code: fresh.code || orderCode(fresh.id) },
+          loyalty: { points_redeemed: pointsUsed, points_earned: earned || 0, discount } });
       }
       if (action === 'items' && method === 'POST') {
         // add item to an existing open order
@@ -3955,4 +4385,152 @@ async function myDriverId(auth) {
   } catch (err) {
     return json({ error: 'خطأ في السيرفر', detail: String(err.message || err) }, 500);
   }
+}
+
+// ---------------------------------------------------------------- loyalty
+const LOYALTY_POINT_LIFE_MONTHS = 12;
+const REFERRER_POINTS = 100;
+const REFERRED_POINTS = 50;
+
+async function loyaltyTierOf(points) {
+  const tiers = await db()`select key, name_ar, min_points, earn_per_egp, redeem_rate, benefits from loyalty_tiers order by sort`;
+  let tier = tiers[0] || { key: 'bronze', name_ar: 'برونزي', min_points: 0, earn_per_egp: 1, redeem_rate: 0.05 };
+  for (const t of tiers) if (Number(points) >= Number(t.min_points)) tier = t;
+  return { tiers, tier };
+}
+
+function randomCode(prefix, len = 5) {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = prefix;
+  for (let i = 0; i < len; i++) out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  return out;
+}
+
+async function nextReferralCode() {
+  for (let i = 0; i < 6; i++) {
+    const code = randomCode('TWL', 5);
+    const [dup] = await db()`select 1 as x from loyalty_accounts where referral_code = ${code}`;
+    if (!dup) return code;
+  }
+  return randomCode('TWL' + Date.now().toString(36).toUpperCase().slice(-3), 3);
+}
+
+async function nextPromoCode() {
+  for (let i = 0; i < 6; i++) {
+    const code = randomCode('TW', 6);
+    const [dup] = await db()`select 1 as x from coupons where upper(code) = ${code}`;
+    if (!dup) return code;
+  }
+  return randomCode('TW' + Date.now().toString(36).toUpperCase().slice(-4), 3);
+}
+
+async function nextGiftCode() {
+  for (let i = 0; i < 6; i++) {
+    const code = randomCode('GIFT-', 8);
+    const [dup] = await db()`select 1 as x from gift_cards where code = ${code}`;
+    if (!dup) return code;
+  }
+  return randomCode('GIFT-' + Date.now().toString(36).toUpperCase().slice(-6), 3);
+}
+
+async function ensureLoyaltyAccount(customerId) {
+  let [acc] = await db()`select * from loyalty_accounts where customer_id = ${customerId}`;
+  if (!acc) {
+    const code = await nextReferralCode();
+    [acc] = await db()`insert into loyalty_accounts (customer_id, points, tier, lifetime_points, referral_code)
+      values (${customerId}, 0, 'bronze', 0, ${code}) returning *`;
+    await db()`insert into loyalty_transactions (account_id, delta, kind, reason, balance_after)
+      values (${acc.id}, 0, 'signup', 'فتح حساب الولاء', 0)`;
+  } else if (!acc.referral_code) {
+    const code = await nextReferralCode();
+    [acc] = await db()`update loyalty_accounts set referral_code = ${code} where id = ${acc.id} returning *`;
+  }
+  return acc;
+}
+
+async function addLoyaltyPoints(accountId, delta, kind, { reason = null, orderId = null, note = null, createdBy = null, expiresAt = null } = {}) {
+  const [acc] = await db()`select * from loyalty_accounts where id = ${accountId}`;
+  if (!acc) return null;
+  const balance = Math.max(0, Number(acc.points) + Number(delta));
+  const lifetime = Number(delta) > 0 ? Number(acc.lifetime_points) + Number(delta) : Number(acc.lifetime_points);
+  const { tier } = await loyaltyTierOf(lifetime);
+  await db()`insert into loyalty_transactions (account_id, delta, kind, reason, order_id, note, expires_at, created_by, balance_after)
+    values (${accountId}, ${Number(delta)}, ${kind}, ${reason}, ${orderId}::int, ${note}, ${expiresAt}::timestamptz, ${createdBy}::int, ${balance})`;
+  await db()`update loyalty_accounts set points = ${balance}, lifetime_points = ${lifetime}, tier = ${tier.key}, updated_at = now()
+    where id = ${accountId}`;
+  return { account_id: accountId, points: balance, lifetime_points: lifetime, tier: tier.key, delta: Number(delta) };
+}
+
+/**
+ * Points on a paid order: one earn row per order, at the tier's earn rate on the
+ * money the customer actually paid. The first paid order of a referred customer
+ * also credits both sides of the referral, once.
+ */
+async function awardOrderPoints(orderId) {
+  const [o] = await db()`select * from orders where id = ${orderId}`;
+  if (!o || o.status !== 'paid') return 0;
+  let customerId = o.customer_id;
+  if (!customerId && o.customer_phone) {
+    const [c] = await db()`select id from customers where phone = ${o.customer_phone} limit 1`;
+    if (c) {
+      customerId = c.id;
+      await db()`update orders set customer_id = ${customerId} where id = ${orderId}`;
+    }
+  }
+  if (!customerId) return 0;
+  const [already] = await db()`select 1 as x from loyalty_transactions t
+    join loyalty_accounts a on a.id = t.account_id
+    where t.order_id = ${orderId} and t.kind = 'earn'`;
+  if (already) return 0;
+  const acc = await ensureLoyaltyAccount(customerId);
+  const { tier } = await loyaltyTierOf(acc.lifetime_points);
+  const net = Math.max(0, Number(o.subtotal || 0) - Number(o.discount || 0));
+  const points = Math.floor(net * Number(tier.earn_per_egp));
+  const expires = new Date(Date.now() + LOYALTY_POINT_LIFE_MONTHS * 30 * 24 * 3600 * 1000);
+  if (points > 0) {
+    await addLoyaltyPoints(acc.id, points, 'earn', { reason: `طلب ${o.code || orderCode(orderId)}`, orderId, expiresAt: expires });
+    await db()`update orders set points_earned = ${points} where id = ${orderId}`;
+  }
+  if (acc.referred_by) {
+    const [rewarded] = await db()`select 1 as x from loyalty_transactions where account_id = ${acc.id} and kind = 'referral'`;
+    if (!rewarded) {
+      await addLoyaltyPoints(acc.referred_by, REFERRER_POINTS, 'referral', { reason: 'إحالة عميل جديد' });
+      await addLoyaltyPoints(acc.id, REFERRED_POINTS, 'referral', { reason: 'مكافأة أول طلب بإحالة' });
+    }
+  }
+  return points;
+}
+
+/** Coupon rules live in one place: window, caps, per-customer limit, minimum spend. */
+async function validateCoupon(code, subtotal, { customerId = null, phone = null } = {}) {
+  const clean = String(code || '').trim().toUpperCase();
+  if (!clean) return { valid: false, error: 'أدخل كود الخصم' };
+  const [c] = await db()`select * from coupons where upper(code) = ${clean} and deleted_at is null`;
+  if (!c) return { valid: false, error: 'الكود غير موجود' };
+  if (!c.active) return { valid: false, error: 'الكود غير مفعّل' };
+  const now = Date.now();
+  if (c.starts_at && new Date(c.starts_at).getTime() > now) return { valid: false, error: 'الكود لم يبدأ بعد' };
+  if (c.ends_at && new Date(c.ends_at).getTime() < now) return { valid: false, error: 'انتهت صلاحية الكود' };
+  if (c.max_uses != null && Number(c.used_count) >= Number(c.max_uses)) return { valid: false, error: 'انتهى عدد مرات استخدام الكود' };
+  if (Number(subtotal) < Number(c.min_order || 0)) return { valid: false, error: `أقل مبلغ لاستخدام الكود ${Number(c.min_order)}` };
+  if (phone || customerId) {
+    const [{ n }] = await db()`select count(*)::int as n from coupon_redemptions r
+      where r.coupon_id = ${c.id}
+        and ((${phone}::text is not null and r.customer_phone = ${phone})
+          or (${customerId}::int is not null and r.customer_id = ${customerId}::int))`;
+    if (Number(c.per_customer) > 0 && Number(n) >= Number(c.per_customer)) {
+      return { valid: false, error: 'تم استخدام هذا الكود من قبل لهذا العميل' };
+    }
+  }
+  let discount = 0;
+  if (c.kind === 'percent') discount = Math.round(Number(subtotal) * (Number(c.value) / 100) * 100) / 100;
+  else if (c.kind === 'fixed') discount = Math.min(Number(subtotal), Number(c.value));
+  return { valid: true, coupon: c, discount };
+}
+
+async function giftCardByCode(code) {
+  const clean = String(code || '').trim().toUpperCase();
+  if (!clean) return null;
+  const [g] = await db()`select * from gift_cards where upper(code) = ${clean}`;
+  return g || null;
 }

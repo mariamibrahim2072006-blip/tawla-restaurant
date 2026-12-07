@@ -603,3 +603,36 @@ What is real and what is not:
 Test data created while verifying (campaigns, `campaign_sends`, campaign notifications,
 marketing opt-ins) was removed afterwards with `scripts/cleanup-campaigns.mjs`; the ledger is
 untouched by campaigns, and the trial balance stayed 93,591.37 debit = 93,591.37 credit.
+
+## Phase 10 — loyalty, coupons, gift cards (slice G, section 17)
+
+New screen **الولاء والعروض** (`src/pages/Loyalty.tsx`) with four tabs, backed by
+`loyalty_tiers`, `loyalty_accounts`, `loyalty_transactions`, `coupons`,
+`coupon_redemptions`, `gift_cards`, `gift_card_transactions` (`db/schema-v11d.sql`,
+`v11e.sql`, `v11f.sql`).
+
+- Tiers are data: برونزي (١ نقطة/ج.م، ٠٫٠٥ ج.م/نقطة)، فضي (١٫٢٥، ٠٫٠٦)، ذهبي
+  (١٫٥، ٠٫٠٧)، بلاتيني (٢، ٠٫٠٨). The tier is derived from lifetime points and moves
+  up on its own.
+- Earning happens in the pay route: one `earn` row per order at the tier rate on the
+  net paid, with a 12-month expiry. Redeeming points is part of the same call, capped
+  by the balance and the remaining bill.
+- Coupons are enforced in one function (`validateCoupon`): active flag, start/end,
+  total cap, per-customer cap, minimum spend. Applied at the cashier and on the
+  storefront; counted once when the order is paid.
+- Gift cards are a payment method (`gift_card` added to the `payments.method` check);
+  the rest of the bill goes on the chosen method.
+- Referrals: a code per account, `POST /api/loyalty/referrals/claim` with guards
+  (no self-referral, only before the invited customer's first paid order, once), and
+  both sides credited on that first paid order.
+- A daily Vercel cron hits `/api/cron/daily` (protected by `CRON_SECRET`) to grant
+  birthday points once a year and expire stale points. Both are idempotent and also
+  available from the screen.
+
+Verified end to end on the live host: a storefront order with a 10% code
+(discount 44.00 on 440.00), paid at the cashier with 100 points and a 50.00 gift
+card, produced the right discount split (44 + 6 points), a gift-card tender row, a
+cash row for the rest, 487 earned points at silver rate, one coupon redemption and
+balanced journal entries. A bad code is now rejected before the order row is
+written. All test rows were removed afterwards and the trial balance is back to
+93,591.37 debit = 93,591.37 credit.

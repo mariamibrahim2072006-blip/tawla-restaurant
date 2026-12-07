@@ -12,6 +12,7 @@ import Stock from './pages/Stock';
 import Suppliers from './pages/Suppliers';
 import Delivery from './pages/Delivery';
 import Customers from './pages/Customers';
+import Loyalty from './pages/Loyalty';
 import Finance from './pages/Finance';
 import Reports from './pages/Reports';
 import StaffPage from './pages/StaffPage';
@@ -52,6 +53,7 @@ export default function App() {
       {safePage === 'suppliers' && <Suppliers />}
       {safePage === 'delivery' && <Delivery />}
       {safePage === 'customers' && <Customers />}
+      {safePage === 'loyalty' && <Loyalty />}
       {safePage === 'finance' && <Finance />}
       {safePage === 'reports' && <Reports />}
       {safePage === 'staff' && <StaffPage />}
