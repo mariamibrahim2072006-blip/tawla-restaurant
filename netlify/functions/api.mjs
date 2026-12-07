@@ -1763,8 +1763,10 @@ Sitemap: ${base}/sitemap.xml
       const ids = items.map((i) => num(i.item_id));
       const menu = await db()`select id, name, price from menu_items where id = any(${ids}::int[])`;
       const byId = new Map(menu.map((m) => [Number(m.id), m]));
-      const [order] = await db()`insert into orders (type, table_id, status, notes, customer_name, customer_phone, staff_id)
-        values (${type}, ${tableId}, 'open', ${body.notes || null}, ${body.customer_name || null}, ${body.customer_phone || null}, ${auth.id})
+      // The order belongs to the branch the person works at, so its tax and service follow that branch.
+      const orderBranch = await myBranchId(auth);
+      const [order] = await db()`insert into orders (type, table_id, status, notes, customer_name, customer_phone, staff_id, branch_id)
+        values (${type}, ${tableId}, 'open', ${body.notes || null}, ${body.customer_name || null}, ${body.customer_phone || null}, ${auth.id}, ${orderBranch}::int)
         returning id`;
       for (const i of items) {
         const m = byId.get(num(i.item_id));
