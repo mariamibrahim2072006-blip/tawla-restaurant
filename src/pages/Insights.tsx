@@ -12,7 +12,7 @@ type Forecast = {
 };
 type Summary = { summary: { today: { orders: number; revenue: string }; week: { orders: number; revenue: string }; prev_week: { orders: number; revenue: string }; delta: number | null; low_stock: number; open_orders: number; forecast_tomorrow: { orders: number; revenue: number } }; text: string };
 type Ingredient = { id: number; name: string; unit: string; stock: number; demand_7d: number; days_cover: number | null; reorder_qty: number; urgent: boolean; overstock: boolean };
-type Menu = { items: { id: number; name: string; price: string; cost: number; units: number; revenue: string; margin: number | null; no_recipe: boolean; trend: number | null; share: number }[]; best: any[]; worst: any[]; most_profitable: any[]; total_revenue: number };
+type Menu = { items: { id: number; name: string; price: string; cost: number; units: number; revenue: string; margin: number | null; no_recipe: boolean; trend: number | null; share: number }[]; best: any[]; worst: any[]; most_profitable: any[]; total_revenue: number; without_recipe: number };
 type Peak = { hours: { hour: number; orders: number; revenue: string }[]; by_dow: { dow: number; orders: number }[]; peak_hour: { hour: number; orders: number } | null };
 type Staffing = { days: { date: string; orders: number; peak_staff: number; plan: { hour: number; orders: number; staff: number }[] }[]; method: string };
 type Waste = { overstock: { name: string; unit: string; stock: number; demand_7d: number; cover_days: number | null; tied_value: number }[]; slow_items: { name: string; units_30: number }[]; advice: string };
