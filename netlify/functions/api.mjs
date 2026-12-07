@@ -4732,14 +4732,16 @@ async function myDriverId(auth) {
         const out = rows.map((r) => {
           const price = Number(r.price);
           const cost = Number(r.recipe_cost) || Number(0);
-          const margin = price > 0 ? Math.round(((price - cost) / price) * 1000) / 10 : 0;
+          const margin = price > 0 && cost > 0 ? Math.round(((price - cost) / price) * 1000) / 10 : null;
           const trend = Number(r.prev_units) > 0 ? Math.round(((Number(r.units) - Number(r.prev_units)) / Number(r.prev_units)) * 1000) / 10 : null;
-          return { ...r, cost, margin, trend, share: totalRevenue > 0 ? Math.round((Number(r.revenue) / totalRevenue) * 1000) / 10 : 0 };
+          return { ...r, cost, margin, trend, share: totalRevenue > 0 ? Math.round((Number(r.revenue) / totalRevenue) * 1000) / 10 : 0,
+            no_recipe: cost <= 0 };
         });
         return json({ items: out.sort((a, b) => Number(b.revenue) - Number(a.revenue)),
           best: out.slice().sort((a, b) => Number(b.revenue) - Number(a.revenue)).slice(0, 5),
           worst: out.filter((i) => i.trend !== null && i.trend < 0).sort((a, b) => a.trend - b.trend).slice(0, 5),
-          most_profitable: out.slice().sort((a, b) => b.margin - a.margin).slice(0, 5),
+          most_profitable: out.filter((i) => i.margin !== null).sort((a, b) => b.margin - a.margin).slice(0, 5),
+          without_recipe: out.filter((i) => i.no_recipe).length,
           total_revenue: Math.round(totalRevenue * 100) / 100 });
       }
 
@@ -5368,14 +5370,16 @@ async function answerAnalyticsQuestion(question, daily, fc) {
         coalesce((select sum(r.qty * i.cost_per_unit) from recipes r join ingredients i on i.id = r.ingredient_id where r.item_id = mi.id), 0) as cost
       from menu_items mi where mi.active = true and mi.deleted_at is null`;
     const ranked = rows.map((r) => ({ name: r.name, price: Number(r.price), cost: round2(r.cost),
-      margin: Number(r.price) > 0 ? round2(((Number(r.price) - Number(r.cost)) / Number(r.price)) * 100) : 0 }))
-      .sort((a, b) => b.margin - a.margin);
+      margin: Number(r.price) > 0 && Number(r.cost) > 0 ? round2(((Number(r.price) - Number(r.cost)) / Number(r.price)) * 100) : null }))
+      .filter((r) => r.margin !== null).sort((a, b) => b.margin - a.margin);
+    const noRecipe = rows.length - ranked.length;
     return {
       intent: 'margin',
       answer: ranked.length
         ? `أعلى هامش: ${ranked.slice(0, 3).map((r) => `${r.name} ${r.margin}%`).join('، ')}. `
           + `أقل هامش: ${ranked.slice(-3).reverse().map((r) => `${r.name} ${r.margin}%`).join('، ')}. `
           + 'الهامش محسوب من سعر البيع ناقص تكلفة مكونات الوصفة.'
+          + (noRecipe ? ` (${noRecipe} صنف من غير وصفة مسجلة، فمش محسوب في الترتيب.)` : '')
         : 'لا توجد أصناف نشطة.',
       data: { ranked },
       used,
@@ -5418,6 +5422,15 @@ async function answerAnalyticsQuestion(question, daily, fc) {
     const orderEffect = (Number(cur.orders) - Number(prev.orders)) * Number(prev.ticket);
     const ticketEffect = (Number(cur.ticket) - Number(prev.ticket)) * Number(cur.orders);
     const pct = Number(prev.revenue) > 0 ? Math.round((revDiff / Number(prev.revenue)) * 1000) / 10 : null;
+    if (Number(prev.orders) === 0) {
+      return {
+        intent: 'why_moved',
+        answer: `مفيش مبيعات مسجّلة في الأسبوع السابق للمقارنة، فمفيش انخفاض أفسّره. الأسبوع الحالي: ${fmt(cur.revenue)} ج.م من ${cur.orders} طلب. `
+          + 'لما يبقى عندك أسبوعين كاملين، أقدر أفكّك الفرق بين عدد الطلبات ومتوسط الفاتورة والأقسام.',
+        data: { current: cur, previous: prev },
+        used,
+      };
+    }
     const head = revDiff < 0
       ? `الإيراد نزل ${fmt(Math.abs(revDiff))} ج.م${pct === null ? '' : ` (${Math.abs(pct)}%)`} عن الأسبوع السابق.`
       : `الإيراد زاد ${fmt(revDiff)} ج.م${pct === null ? '' : ` (${pct}%)`} عن الأسبوع السابق.`;
@@ -5444,7 +5457,7 @@ async function answerAnalyticsQuestion(question, daily, fc) {
     };
   }
 
-  if (has('الأكثر مبيعاً', 'أكثر مبيعا', 'best seller', 'best-selling', 'الأكثر طلباً', 'أكثر طلبا')) {
+  if (has('الأكثر مبيعاً', 'أكثر مبيعا', 'مبيعاً', 'مبيعا', 'أكثر مبيع', 'الأكثر مبيع', 'best sell', 'الأكثر طلباً', 'أكثر طلبا')) {
     used.push('order_items', 'menu_items');
     const rows = await db()`select mi.name, sum(oi.qty)::int as qty, coalesce(sum(oi.qty * oi.price), 0) as revenue
       from order_items oi join orders o on o.id = oi.order_id join menu_items mi on mi.id = oi.item_id

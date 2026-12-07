@@ -12,7 +12,7 @@ type Forecast = {
 };
 type Summary = { summary: { today: { orders: number; revenue: string }; week: { orders: number; revenue: string }; prev_week: { orders: number; revenue: string }; delta: number | null; low_stock: number; open_orders: number; forecast_tomorrow: { orders: number; revenue: number } }; text: string };
 type Ingredient = { id: number; name: string; unit: string; stock: number; demand_7d: number; days_cover: number | null; reorder_qty: number; urgent: boolean; overstock: boolean };
-type Menu = { items: { id: number; name: string; price: string; cost: number; units: number; revenue: string; margin: number; trend: number | null; share: number }[]; best: any[]; worst: any[]; most_profitable: any[]; total_revenue: number };
+type Menu = { items: { id: number; name: string; price: string; cost: number; units: number; revenue: string; margin: number | null; no_recipe: boolean; trend: number | null; share: number }[]; best: any[]; worst: any[]; most_profitable: any[]; total_revenue: number };
 type Peak = { hours: { hour: number; orders: number; revenue: string }[]; by_dow: { dow: number; orders: number }[]; peak_hour: { hour: number; orders: number } | null };
 type Staffing = { days: { date: string; orders: number; peak_staff: number; plan: { hour: number; orders: number; staff: number }[] }[]; method: string };
 type Waste = { overstock: { name: string; unit: string; stock: number; demand_7d: number; cover_days: number | null; tied_value: number }[]; slow_items: { name: string; units_30: number }[]; advice: string };
@@ -268,6 +268,7 @@ export default function Insights() {
             </Card>
             <Card className="p-4"><div className="text-xs font-bold text-ink-400 mb-2">أعلى هامش</div>
               {(menu?.most_profitable || []).map((b: any, i: number) => <div key={i} className="flex justify-between text-sm py-1"><span className="font-semibold truncate">{b.name}</span><span className="text-emerald-600 font-bold">{b.margin}%</span></div>)}
+              {(menu?.without_recipe || 0) > 0 && <p className="text-[11px] text-ink-400 mt-2">{menu?.without_recipe} صنف بدون وصفة مسجلة، فهامشه غير محسوب.</p>}
             </Card>
             <Card className="p-4"><div className="text-xs font-bold text-ink-400 mb-2">تراجع</div>
               {(menu?.worst || []).length === 0 && <p className="text-sm text-ink-400">لا أصناف متراجعة.</p>}
@@ -285,7 +286,7 @@ export default function Insights() {
                       <td className="py-2 font-semibold">{m.name}</td>
                       <td>{money(m.price, currency)}</td>
                       <td className="text-ink-500">{money(m.cost, currency)}</td>
-                      <td className={m.margin >= 60 ? 'text-emerald-600 font-bold' : m.margin < 30 ? 'text-rose-600 font-bold' : ''}>{m.margin}%</td>
+                      <td className={m.margin == null ? 'text-ink-400' : m.margin >= 60 ? 'text-emerald-600 font-bold' : m.margin < 30 ? 'text-rose-600 font-bold' : ''}>{m.margin == null ? 'بدون وصفة' : `${m.margin}%`}</td>
                       <td>{m.units}</td>
                       <td>{money(m.revenue, currency)}</td>
                       <td className="text-ink-500">{m.share}%</td>
