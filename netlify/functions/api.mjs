@@ -60,6 +60,9 @@ function permissionFor(path, method) {
   // AI analytics reads the same numbers as reports; nothing here writes.
   if (path === '/insights/promotion-ideas' && method !== 'GET') return 'menu.write';
   if (path.startsWith('/insights')) return 'reports.read';
+  // Branch comparison is a report; managing branches is settings.
+  if (path === '/branches/compare') return 'reports.read';
+  if (path.startsWith('/branches')) return method === 'GET' ? 'settings.read' : 'settings.write';
   if (path.startsWith('/crm')) return method === 'GET' ? 'customers.read' : 'customers.write';
   if (path === '/staff' || path.startsWith('/staff/')) {
     return method === 'GET' ? 'staff.read' : 'staff.write';
@@ -536,6 +539,24 @@ async function hrSettings() {
 
 // Stock lives per branch. ingredients.qty stays the org total and is recomputed
 // from branch_stock on every move, so the existing screens keep working.
+/** Tax and service rates for a branch, falling back to the restaurant settings. */
+async function branchRates(branchId, st) {
+  if (branchId) {
+    const [b] = await db()`select tax_rate, service_rate from branches where id = ${Number(branchId)}`;
+    if (b) return { tax_rate: Number(b.tax_rate), service_rate: Number(b.service_rate) };
+  }
+  return { tax_rate: num(st && st.tax_rate, 14), service_rate: num(st && st.service_rate, 12) };
+}
+
+/** The branch a signed-in person belongs to; managers with no branch fall back to the first. */
+async function myBranchId(auth) {
+  const uid = await userIdOf(auth);
+  const [u] = uid ? await db()`select branch_id from users where id = ${uid}` : [null];
+  if (u && u.branch_id) return Number(u.branch_id);
+  const [first] = await db()`select id from branches where active = true order by id limit 1`;
+  return first ? Number(first.id) : null;
+}
+
 async function branchMove(ingredientId, delta, branchId = null) {
   let bId = branchId ? Number(branchId) : null;
   if (!bId) {
@@ -873,8 +894,9 @@ Sitemap: ${base}/sitemap.xml
       couponDiscount = v.discount;
     }
 
-    const [order] = await db()`insert into orders (type, status, notes, customer_name, customer_phone, delivery_address, source, source_ip)
-      values (${type}, 'open', ${body.notes ? String(body.notes).slice(0, 300) : null}, ${name.slice(0, 80)}, ${phone}, ${address || null}, 'web', ${ip})
+    const [order] = await db()`insert into orders (type, status, notes, customer_name, customer_phone, delivery_address, source, source_ip, branch_id)
+      values (${type}, 'open', ${body.notes ? String(body.notes).slice(0, 300) : null}, ${name.slice(0, 80)}, ${phone}, ${address || null}, 'web', ${ip},
+        ${webBranch ? webBranch.id : null}::int)
       returning id`;
     for (const i of items) {
       const m = byId.get(num(i.item_id));
@@ -893,8 +915,10 @@ Sitemap: ${base}/sitemap.xml
     const sitePromo = computePromotions(await listActivePromotions(), promoLines, subNum, deliveryFeePreview);
     const promoDiscount = Math.min(subNum, sitePromo.discount);
     const netSub = Math.max(0, subNum - couponDiscount - promoDiscount);
-    const service = Math.round(netSub * (num(st.service_rate, 12) / 100) * 100) / 100;
-    const tax = Math.round((netSub + service) * (num(st.tax_rate, 14) / 100) * 100) / 100;
+    const [webBranch] = await db()`select id from branches where active = true and deleted_at is null order by id limit 1`;
+    const webRates = await branchRates(webBranch ? webBranch.id : null, st);
+    const service = Math.round(netSub * (webRates.service_rate / 100) * 100) / 100;
+    const tax = Math.round((netSub + service) * (webRates.tax_rate / 100) * 100) / 100;
     const deliveryFee = sitePromo.free_delivery ? 0 : (type === 'delivery' ? num(st.delivery_fee, 0) : 0);
     const total = Math.round((netSub + service + tax + deliveryFee) * 100) / 100;
     await db()`update orders set code = ${orderCode(order.id)}, subtotal = ${subNum}, discount = ${couponDiscount + promoDiscount},
@@ -1014,11 +1038,25 @@ Sitemap: ${base}/sitemap.xml
         db()`select count(*)::int as n from orders where status in ('open','preparing','ready','served')`,
       ]);
       const low = ingredients.filter((i) => Number(i.qty) <= Number(i.low_threshold));
+      // Branch menu: a branch can hide a dish or sell it at its own price.
+      const branchId = await myBranchId(auth);
+      const [branch] = branchId ? await db()`select id, name, code, tax_rate, service_rate from branches where id = ${branchId}` : [null];
+      const overrides = branchId
+        ? await db()`select item_id, available, price_override from branch_menu_items where branch_id = ${branchId}`
+        : [];
+      const ov = new Map(overrides.map((o) => [Number(o.item_id), o]));
+      const branchItems = items
+        .filter((i) => (ov.get(Number(i.id)) ? ov.get(Number(i.id)).available !== false : true))
+        .map((i) => {
+          const o = ov.get(Number(i.id));
+          return o && o.price_override != null ? { ...i, price: o.price_override, base_price: i.price } : i;
+        });
       return json({
         settings,
         staff,
         categories,
-        items,
+        items: branchItems,
+        branch: branch || null,
         tables,
         ingredients,
         low_stock: low,
@@ -1623,8 +1661,9 @@ Sitemap: ${base}/sitemap.xml
         const net = subtotal - discount;
         // A delivery fee is revenue too: it is charged, taxed and posted with the service line.
         const fee = promo.free_delivery ? 0 : Number(o.delivery_fee || 0);
-        const service = Math.round(net * (num(s.service_rate) / 100) * 100) / 100;
-        const tax = Math.round((net + service + fee) * (num(s.tax_rate) / 100) * 100) / 100;
+        const payRates = await branchRates(o.branch_id, s);
+        const service = Math.round(net * (payRates.service_rate / 100) * 100) / 100;
+        const tax = Math.round((net + service + fee) * (payRates.tax_rate / 100) * 100) / 100;
         const total = Math.round((net + service + fee + tax) * 100) / 100;
         const payment = ['cash', 'card', 'wallet'].includes(body.method) ? body.method : 'cash';
         let giftCard = null;
@@ -2581,7 +2620,11 @@ Sitemap: ${base}/sitemap.xml
       for (const i of items) {
         const [ing] = await db()`select qty from ingredients where id = ${num(i.ingredient_id)}`;
         if (!ing) return json({ error: 'المادة غير موجودة' }, 404);
-        if (Number(ing.qty) < num(i.qty)) return json({ error: 'الكمية أكبر من المتاح في المخزون' }, 400);
+        const [atSource] = await db()`select coalesce(qty, 0) as qty from branch_stock
+          where branch_id = ${fromId} and ingredient_id = ${num(i.ingredient_id)}`;
+        if (Number(atSource ? atSource.qty : 0) < num(i.qty)) {
+          return json({ error: 'الكمية أكبر من المتاح في الفرع المُرسل' }, 400);
+        }
       }
       const userId = await userIdOf(auth);
       const [tr] = await db()`with n as (select nextval(pg_get_serial_sequence('stock_transfers','id')) as nid)
@@ -2811,8 +2854,9 @@ async function myDriverId(auth) {
         const sub = Number(o2.subtotal || 0) || (await db()`select coalesce(sum(price * qty), 0) as s from order_items where order_id = ${orderId}`)[0].s;
         const disc = Number(o2.discount || 0);
         const net = Number(sub) - disc;
-        const service = Math.round(net * (num(st.service_rate) / 100) * 100) / 100;
-        const tax = Math.round((net + service + fee) * (num(st.tax_rate) / 100) * 100) / 100;
+        const feeRates = await branchRates(o2.branch_id, st);
+        const service = Math.round(net * (feeRates.service_rate / 100) * 100) / 100;
+        const tax = Math.round((net + service + fee) * (feeRates.tax_rate / 100) * 100) / 100;
         await db()`update orders set subtotal = ${net}, service = ${service}, tax = ${tax},
             total = ${Math.round((net + service + fee + tax) * 100) / 100} where id = ${orderId}`;
       }
@@ -4669,6 +4713,150 @@ async function myDriverId(auth) {
           on conflict (key) do update set value = excluded.value`;
       }
       return json({ settings: await getSettings() });
+    }
+
+    // ---------- multi-branch management (section 22) ----------
+    if (path === '/branches' && method === 'GET') {
+      const rows = await db()`select b.*,
+          (select count(*)::int from orders o where o.branch_id = b.id and o.status = 'paid' and o.paid_at > now() - interval '30 days') as orders_30d,
+          (select coalesce(sum(o.total), 0) from orders o where o.branch_id = b.id and o.status = 'paid' and o.paid_at > now() - interval '30 days') as revenue_30d,
+          (select count(*)::int from users u where u.branch_id = b.id and u.deleted_at is null) as users_count,
+          (select count(*)::int from employees e where e.branch_id = b.id and e.deleted_at is null) as staff_count,
+          (select count(*)::int from branch_menu_items m where m.branch_id = b.id) as menu_overrides,
+          (select coalesce(sum(bs.qty * i.cost_per_unit), 0) from branch_stock bs join ingredients i on i.id = bs.ingredient_id where bs.branch_id = b.id) as stock_value,
+          (select count(*)::int from branch_stock bs join ingredients i on i.id = bs.ingredient_id where bs.branch_id = b.id and bs.qty <= i.low_threshold) as low_stock
+        from branches b where b.deleted_at is null order by b.id`;
+      const my = await myBranchId(auth);
+      return json({ branches: rows, my_branch_id: my });
+    }
+
+    if (path === '/branches' && method === 'POST') {
+      const name = String(body.name || '').trim();
+      const code = String(body.code || '').trim().toUpperCase();
+      if (name.length < 2) return json({ error: 'اسم الفرع مطلوب' }, 400);
+      if (!/^[A-Z0-9-]{2,20}$/.test(code)) return json({ error: 'كود الفرع بحروف إنجليزية وأرقام فقط' }, 400);
+      const [dup] = await db()`select id from branches where code = ${code} and deleted_at is null`;
+      if (dup) return json({ error: 'الكود مستخدم في فرع آخر' }, 409);
+      const [org] = await db()`select org_id from branches order by id limit 1`;
+      const [row] = await db()`insert into branches (org_id, name, code, phone, address, city, timezone, tax_rate, service_rate, active)
+        values (${org ? org.org_id : 1}, ${name.slice(0, 120)}, ${code}, ${body.phone || null}, ${body.address || null},
+          ${body.city || null}, ${body.timezone || TZ}, ${num(body.tax_rate, 14)}, ${num(body.service_rate, 12)}, true)
+        returning *`;
+      // A new branch starts with the menu available at standard prices and the main branch's hours.
+      await db()`insert into branch_menu_items (branch_id, item_id, available, price_override)
+        select ${row.id}, mi.id, true, null from menu_items mi where mi.deleted_at is null
+        on conflict do nothing`;
+      await db()`insert into branch_hours (branch_id, dow, opens, closes, closed)
+        select ${row.id}, g, h.opens, h.closes, h.closed
+        from generate_series(0, 6) g
+        left join (select dow, opens, closes, closed from branch_hours where branch_id = (select id from branches order by id limit 1)) h on h.dow = g
+        on conflict do nothing`;
+      await audit(req, 'branch.create', { actor: auth.id, entity: 'branch', entityId: row.id, meta: { code } });
+      return json({ branch: row }, 201);
+    }
+
+    if (path === '/branches/compare' && method === 'GET') {
+      const days = Math.min(365, Math.max(1, num(url.searchParams.get('days'), 30)));
+      const rows = await db()`select b.id, b.name, b.code,
+          count(o.id)::int as orders,
+          coalesce(sum(o.total), 0) as revenue,
+          coalesce(avg(o.total), 0) as avg_ticket,
+          coalesce(sum(o.discount), 0) as discounts,
+          (select coalesce(sum(bs.qty * i.cost_per_unit), 0) from branch_stock bs join ingredients i on i.id = bs.ingredient_id where bs.branch_id = b.id) as stock_value
+        from branches b
+        left join orders o on o.branch_id = b.id and o.status = 'paid' and o.paid_at > now() - (${days} || ' days')::interval
+        where b.deleted_at is null group by 1, 2, 3 order by revenue desc`;
+      const total = rows.reduce((s, r) => s + Number(r.revenue), 0);
+      return json({ days, branches: rows.map((r) => ({ ...r,
+        share: total > 0 ? Math.round((Number(r.revenue) / total) * 1000) / 10 : 0 })),
+        total_revenue: Math.round(total * 100) / 100 });
+    }
+
+    const branchMatch = path.match(/^\/branches\/(\d+)(\/[a-z-]+)?(\/\d+)?$/);
+    if (branchMatch) {
+      const id = Number(branchMatch[1]);
+      const sub = branchMatch[2] || '';
+      const subId = branchMatch[3] ? Number(branchMatch[3].slice(1)) : null;
+      const [branch] = await db()`select * from branches where id = ${id} and deleted_at is null`;
+      if (!branch) return json({ error: 'الفرع غير موجود' }, 404);
+
+      if (!sub && method === 'GET') {
+        const [hours, managers, zones, staff, stock, menu] = await Promise.all([
+          db()`select dow, opens, closes, closed from branch_hours where branch_id = ${id} order by dow`,
+          db()`select u.id, u.name, u.phone, u.role from users u where u.branch_id = ${id} and u.deleted_at is null order by u.id`,
+          db()`select id, name, fee, min_order, eta_min, active from delivery_zones where branch_id = ${id} order by id`,
+          db()`select e.id, e.full_name, e.position, e.status from employees e where e.branch_id = ${id} and e.deleted_at is null order by e.id`,
+          db()`select i.id, i.name, i.unit, bs.qty, i.low_threshold from branch_stock bs join ingredients i on i.id = bs.ingredient_id
+              where bs.branch_id = ${id} order by i.name`,
+          db()`select m.item_id, m.available, m.price_override, mi.name, mi.price
+              from branch_menu_items m join menu_items mi on mi.id = m.item_id
+              where m.branch_id = ${id} and (m.available = false or m.price_override is not null) order by mi.name`,
+        ]);
+        return json({ branch, hours, managers, zones, staff, stock, menu_overrides: menu });
+      }
+
+      if (!sub && method === 'PATCH') {
+        const [row] = await db()`update branches set
+            name = coalesce(${body.name ? String(body.name).slice(0, 120) : null}, name),
+            phone = coalesce(${body.phone ?? null}, phone),
+            address = coalesce(${body.address ?? null}, address),
+            city = coalesce(${body.city ?? null}, city),
+            timezone = coalesce(${body.timezone || null}, timezone),
+            tax_rate = coalesce(${body.tax_rate !== undefined ? num(body.tax_rate, 14) : null}, tax_rate),
+            service_rate = coalesce(${body.service_rate !== undefined ? num(body.service_rate, 12) : null}, service_rate),
+            active = coalesce(${body.active === undefined ? null : !!body.active}, active),
+            updated_at = now()
+          where id = ${id} returning *`;
+        await audit(req, 'branch.update', { actor: auth.id, entity: 'branch', entityId: id });
+        return json({ branch: row });
+      }
+
+      if (sub === '/hours' && method === 'PUT') {
+        const rows = Array.isArray(body.hours) ? body.hours : [];
+        for (const h of rows) {
+          const dow = num(h.dow, -1);
+          if (dow < 0 || dow > 6) continue;
+          await db()`insert into branch_hours (branch_id, dow, opens, closes, closed)
+            values (${id}, ${dow}, ${h.opens || null}::time, ${h.closes || null}::time, ${!!h.closed})
+            on conflict (branch_id, dow) do update set opens = excluded.opens, closes = excluded.closes, closed = excluded.closed`;
+        }
+        const hours = await db()`select dow, opens, closes, closed from branch_hours where branch_id = ${id} order by dow`;
+        await audit(req, 'branch.hours', { actor: auth.id, entity: 'branch', entityId: id });
+        return json({ hours });
+      }
+
+      if (sub === '/menu' && method === 'POST') {
+        const itemId = num(body.item_id);
+        if (!itemId) return json({ error: 'اختر صنفاً' }, 400);
+        const price = body.price_override === '' || body.price_override === null || body.price_override === undefined
+          ? null : num(body.price_override);
+        await db()`insert into branch_menu_items (branch_id, item_id, available, price_override)
+          values (${id}, ${itemId}, ${body.available !== false}, ${price})
+          on conflict (branch_id, item_id) do update set available = excluded.available,
+            price_override = excluded.price_override, updated_at = now()`;
+        await audit(req, 'branch.menu', { actor: auth.id, entity: 'branch', entityId: id, meta: { itemId, price } });
+        return json({ ok: true });
+      }
+
+      if (sub === '/menu' && method === 'DELETE' && subId) {
+        await db()`delete from branch_menu_items where branch_id = ${id} and item_id = ${subId}`;
+        return json({ ok: true });
+      }
+
+      if (sub === '/managers' && method === 'POST') {
+        const userId = num(body.user_id);
+        const [user] = await db()`select id, role from users where id = ${userId} and deleted_at is null`;
+        if (!user) return json({ error: 'المستخدم غير موجود' }, 404);
+        if (user.role !== 'manager') return json({ error: 'لازم يكون المستخدم مديراً أولاً' }, 400);
+        await db()`update users set branch_id = ${id} where id = ${userId}`;
+        await audit(req, 'branch.manager', { actor: auth.id, entity: 'branch', entityId: id, meta: { userId } });
+        return json({ ok: true });
+      }
+
+      if (sub === '/managers' && method === 'DELETE' && subId) {
+        await db()`update users set branch_id = null where id = ${subId} and branch_id = ${id}`;
+        return json({ ok: true });
+      }
     }
 
     // ---------- analytics intelligence (section 20) ----------
