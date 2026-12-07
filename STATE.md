@@ -830,7 +830,9 @@ Deployment and docs (section 30):
   and passes `/api/*` to the same API function, non-root, health-checked. Written and
   committed; **not built here** because this host has no Docker, so it stays partial.
 - `.github/workflows/ci.yml`: type-check and build on every push and PR, plus the QA suite
-  when the repo variable `QA_ENABLED` is true and `QA_DATABASE_URL` is set.
+  when the repo variable `QA_ENABLED` is true and `QA_DATABASE_URL` is set. **Written but
+  not pushed:** the GitHub token has no `workflow` scope, so GitHub rejects any commit that
+  touches `.github/workflows`. It sits in the working tree until a push with that scope.
 - Security headers live in `vercel.json` (CSP, HSTS, X-Frame-Options DENY, nosniff,
   Referrer-Policy, Permissions-Policy). Verified on the live response, and both the POS and
   the storefront were loaded in a clean browser afterwards to prove the CSP broke nothing.
