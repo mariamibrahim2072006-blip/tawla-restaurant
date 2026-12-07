@@ -58,6 +58,7 @@ function permissionFor(path, method) {
   if (path === '/bootstrap') return 'orders.read';
   if (path.startsWith('/reports')) return 'reports.read';
   // AI analytics reads the same numbers as reports; nothing here writes.
+  if (path === '/insights/promotion-ideas' && method !== 'GET') return 'menu.write';
   if (path.startsWith('/insights')) return 'reports.read';
   if (path.startsWith('/crm')) return method === 'GET' ? 'customers.read' : 'customers.write';
   if (path === '/staff' || path.startsWith('/staff/')) {
@@ -761,6 +762,14 @@ export default async function handler(req) {
       out.campaigns_fired = fired.length;
       if (fired.length) out.campaigns = fired;
     } catch (e) { out.campaign_error = String(e.message || e); }
+    // Automated business summary for the day that just closed.
+    try {
+      const y = new Date(Date.now() - 86400000).toLocaleDateString('en-CA', { timeZone: TZ });
+      const s = await buildBusinessSummary(y);
+      await db()`insert into business_summaries (day, text, data) values (${s.day}::date, ${s.text}, ${JSON.stringify(s.data)}::jsonb)
+        on conflict (day) do update set text = excluded.text, data = excluded.data`;
+      out.summary_day = s.day;
+    } catch (e) { out.summary_error = String(e.message || e); }
     return json(out);
   }
 
@@ -4760,7 +4769,8 @@ async function myDriverId(auth) {
         const top = await db()`select c.name, c.phone, count(o.id)::int as orders, coalesce(sum(o.total), 0) as spent
           from customers c join orders o on o.status = 'paid' and (o.customer_id = c.id or o.customer_phone = c.phone)
           where c.deleted_at is null group by 1, 2 order by spent desc limit 5`;
-        return json({ summary: { ...agg, repeat_rate: Number(agg.customers) > 0 ? Math.round((Number(agg.repeat_customers) / Number(agg.customers)) * 1000) / 10 : 0 }, segments, top });
+        const all = await db()`select id, name, phone from customers where deleted_at is null order by name limit 300`;
+        return json({ summary: { ...agg, repeat_rate: Number(agg.customers) > 0 ? Math.round((Number(agg.repeat_customers) / Number(agg.customers)) * 1000) / 10 : 0 }, segments, top, all });
       }
 
       if (path === '/insights/peak-hours' && method === 'GET') {
@@ -4865,6 +4875,32 @@ async function myDriverId(auth) {
         if (q.length < 3) return json({ error: 'اكتب سؤالاً' }, 400);
         const answer = await answerAnalyticsQuestion(q, daily, fc);
         return json(answer);
+      }
+
+      if (path === '/insights/summaries' && method === 'GET') {
+        const rows = await db()`select day, text, created_at from business_summaries order by day desc limit 14`;
+        return json({ summaries: rows });
+      }
+
+      if (path === '/insights/promotion-ideas' && method === 'GET') {
+        const ideas = await promotionIdeas();
+        return json({ ideas, note: 'كل فكرة مبنية على أرقامك: صنف بطيء، أو مادة راكدة، أو ساعة ميتة. أنشئها بضغطة وتظهر في الكاشير والموقع.' });
+      }
+
+      if (path === '/insights/promotion-ideas' && method === 'POST') {
+        const ideas = await promotionIdeas();
+        const idea = ideas.find((i) => i.key === String(body.key || ''));
+        if (!idea) return json({ error: 'الفكرة غير موجودة، حدّث الصفحة' }, 404);
+        const [row] = await db()`insert into promotions (name, kind, scope, target_item_id, target_category_id, value,
+            buy_qty, get_qty, min_order, days, start_time, end_time, starts_at, ends_at, active, priority, stackable, note, created_by)
+          values (${idea.title.slice(0, 120)}, ${idea.kind}, ${idea.scope},
+            ${idea.target_item_id || null}::int, ${idea.target_category_id || null}::int,
+            ${idea.value}, 0, 0, 0, ${idea.days || null}::int[],
+            ${idea.start_time || null}::time, ${idea.end_time || null}::time,
+            now(), now() + interval '14 days', true, 0, false, ${'مقترح من تحليل البيانات: ' + idea.basis}, ${await userIdOf(auth)})
+          returning *`;
+        await audit(req, 'promotion.create', { actor: auth.id, entity: 'promotion', entityId: row.id, meta: { source: 'insights', key: idea.key } });
+        return json({ promotion: row }, 201);
       }
     }
 
@@ -5362,6 +5398,52 @@ async function answerAnalyticsQuestion(question, daily, fc) {
     };
   }
 
+  if (has('أيام', 'يوم', 'days', 'أنهي يوم', 'أكثر إيراد', 'busiest')) {
+    used.push('orders paid_at (56d)');
+    const rows = await db()`select extract(dow from (o.paid_at at time zone ${TZ}))::int as dow,
+        count(*)::int as orders, coalesce(sum(o.total), 0) as revenue
+      from orders o where o.status = 'paid' and o.paid_at > now() - interval '56 days'
+      group by 1 order by revenue desc`;
+    if (!rows.length) return { intent: 'days', answer: 'لا توجد مبيعات مدفوعة كافية بعد.', data: { rows: [] }, used };
+    const names = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+    return {
+      intent: 'days',
+      answer: `أعلى الأيام إيراداً: ${rows.slice(0, 3).map((r) => `${names[Number(r.dow)]} (${fmt(r.revenue)} ج.م من ${r.orders} طلب)`).join('، ')}. `
+        + `وأقلها: ${names[Number(rows[rows.length - 1].dow)]}.`,
+      data: { rows },
+      used,
+    };
+  }
+
+  if (has('ليه', 'لماذا', 'ليه نزل', 'انخفض', 'نزل', 'قل', 'why', 'decrease', 'drop')) {
+    used.push('orders (7d vs 7d)', 'order_items by category');
+    const [cur] = await db()`select count(*)::int as orders, coalesce(sum(total), 0) as revenue, coalesce(avg(total), 0) as ticket
+      from orders where status = 'paid' and paid_at > now() - interval '7 days'`;
+    const [prev] = await db()`select count(*)::int as orders, coalesce(sum(total), 0) as revenue, coalesce(avg(total), 0) as ticket
+      from orders where status = 'paid' and paid_at between now() - interval '14 days' and now() - interval '7 days'`;
+    const cats = await db()`select coalesce(c.name, 'بدون قسم') as name,
+        coalesce(sum(case when o.paid_at > now() - interval '7 days' then oi.qty * oi.price else 0 end), 0) as now_rev,
+        coalesce(sum(case when o.paid_at <= now() - interval '7 days' then oi.qty * oi.price else 0 end), 0) as prev_rev
+      from order_items oi join orders o on o.id = oi.order_id
+      left join menu_items mi on mi.id = oi.item_id left join categories c on c.id = mi.category_id
+      where o.status = 'paid' and o.paid_at > now() - interval '14 days'
+      group by 1`;
+    const diffs = cats.map((c) => ({ name: c.name, diff: Number(c.now_rev) - Number(c.prev_rev) }))
+      .sort((a, b) => a.diff - b.diff).slice(0, 3);
+    const revDiff = Number(cur.revenue) - Number(prev.revenue);
+    const orderEffect = (Number(cur.orders) - Number(prev.orders)) * Number(prev.ticket);
+    const ticketEffect = (Number(cur.ticket) - Number(prev.ticket)) * Number(cur.orders);
+    const pct = Number(prev.revenue) > 0 ? Math.round((revDiff / Number(prev.revenue)) * 1000) / 10 : null;
+    const head = revDiff < 0
+      ? `الإيراد نزل ${fmt(Math.abs(revDiff))} ج.م${pct === null ? '' : ` (${Math.abs(pct)}%)`} عن الأسبوع السابق.`
+      : `الإيراد زاد ${fmt(revDiff)} ج.م${pct === null ? '' : ` (${pct}%)`} عن الأسبوع السابق.`;
+    const body = ` عدد الطلبات ${prev.orders} ← ${cur.orders} (أثره ${fmt(orderEffect)} ج.م)، ومتوسط الفاتورة ${fmt(prev.ticket)} ← ${fmt(cur.ticket)} ج.م (أثره ${fmt(ticketEffect)} ج.م).`;
+    const tail = diffs.length && diffs[0].diff < 0
+      ? ` أكثر ما نزل: ${diffs.filter((d) => d.diff < 0).map((d) => `${d.name} (${fmt(Math.abs(d.diff))} ج.م)`).join('، ')}.`
+      : '';
+    return { intent: 'why_moved', answer: head + body + tail, data: { current: cur, previous: prev, categories: diffs, order_effect: round2(orderEffect), ticket_effect: round2(ticketEffect) }, used };
+  }
+
   if (has('عميل', 'عملاء', 'customer', 'زبون')) {
     used.push('customers', 'orders');
     const [s] = await db()`select count(*)::int as customers,
@@ -5388,4 +5470,71 @@ async function answerAnalyticsQuestion(question, daily, fc) {
     data: { week, forecast_tomorrow: fc.days[0] },
     used,
   };
+}
+
+/** Daily business summary text + numbers, stored by the cron and shown on the insights screen. */
+async function buildBusinessSummary(dayIso) {
+  const [day] = await db()`select count(*)::int as orders, coalesce(sum(total), 0) as revenue, coalesce(avg(total), 0) as avg_ticket
+    from orders where status = 'paid' and (paid_at at time zone ${TZ})::date = ${dayIso}::date`;
+  const [sameDow] = await db()`select coalesce(sum(total), 0) as revenue from orders
+    where status = 'paid' and (paid_at at time zone ${TZ})::date = (${dayIso}::date - interval '7 days')::date`;
+  const top = await db()`select mi.name, sum(oi.qty)::int as qty from order_items oi
+    join orders o on o.id = oi.order_id join menu_items mi on mi.id = oi.item_id
+    where o.status = 'paid' and (o.paid_at at time zone ${TZ})::date = ${dayIso}::date
+    group by 1 order by 2 desc limit 3`;
+  const [low] = await db()`select count(*)::int as n from ingredients where qty <= low_threshold`;
+  const [open] = await db()`select count(*)::int as n from orders where status in ('open','preparing','ready','served')`;
+  let waste = { v: 0 };
+  try {
+    const [w] = await db()`select coalesce(sum(cost), 0) as v from waste_logs
+      where (created_at at time zone ${TZ})::date = ${dayIso}::date`;
+    if (w) waste = w;
+  } catch (e) { /* waste log is optional for the summary */ }
+  const prevRev = Number(sameDow ? sameDow.revenue : 0);
+  const delta = prevRev > 0 ? Math.round(((Number(day.revenue) - prevRev) / prevRev) * 1000) / 10 : null;
+  const parts = [
+    `إيراد ${dayIso}: ${Math.round(Number(day.revenue)).toLocaleString('ar-EG')} ج.م من ${day.orders} طلب`,
+    delta === null ? 'لا مبيعات في نفس اليوم من الأسبوع الماضي للمقارنة' : delta >= 0 ? `بزيادة ${delta}% عن نفس اليوم الأسبوع الماضي` : `بانخفاض ${Math.abs(delta)}% عن نفس اليوم الأسبوع الماضي`,
+    day.orders > 0 ? `متوسط الفاتورة ${Math.round(Number(day.avg_ticket)).toLocaleString('ar-EG')} ج.م` : '',
+    top.length ? `الأكثر مبيعاً: ${top.map((t) => `${t.name} (${t.qty})`).join('، ')}` : '',
+    waste && Number(waste.v) > 0 ? `هدر مسجل بقيمة ${Math.round(Number(waste.v))} ج.م` : '',
+    low.n ? `${low.n} مادة تحت حد التنبيه` : 'لا مواد تحت حد التنبيه',
+    open.n ? `${open.n} طلب ما زال مفتوحاً` : '',
+  ].filter(Boolean);
+  return { day: dayIso, text: parts.join(' · '), data: { orders: day.orders, revenue: day.revenue, avg_ticket: day.avg_ticket, delta, top, low_stock: low.n, open_orders: open.n } };
+}
+
+/** Concrete promotion ideas from what is actually slow, overstocked, or dead hours. */
+async function promotionIdeas() {
+  const ideas = [];
+  const slow = await db()`select mi.id, mi.name, mi.price, coalesce(sum(oi.qty), 0)::int as units
+    from menu_items mi
+    left join order_items oi on oi.item_id = mi.id
+    left join orders o on o.id = oi.order_id and o.status = 'paid' and o.paid_at > now() - interval '30 days'
+    where mi.active = true and mi.deleted_at is null
+    group by 1, 2, 3 order by units asc limit 3`;
+  for (const s of slow) {
+    ideas.push({ key: `slow-${s.id}`, title: `خصم ٢٠٪ على ${s.name}`, kind: 'percent', scope: 'item',
+      target_item_id: s.id, value: 20, days: null, start_time: null, end_time: null,
+      basis: `${s.name} اتباع ${s.units} مرة في ٣٠ يوماً فقط`, expected: 'تحريك الصنف الأبطأ وجذب طلبات جديدة عليه' });
+  }
+  const dead = await db()`select extract(hour from (paid_at at time zone ${TZ}))::int as hour, count(*)::int as orders
+    from orders where status = 'paid' and paid_at > now() - interval '56 days' group by 1 order by 2 asc limit 1`;
+  if (dead.length && Number(dead[0].orders) > 0) {
+    const h = Number(dead[0].hour);
+    ideas.push({ key: `hour-${h}`, title: `ساعة هادئة: خصم ١٥٪ من ${h}:٠٠ إلى ${h + 2}:٠٠`, kind: 'percent', scope: 'order',
+      value: 15, days: null, start_time: `${String(h).padStart(2, '0')}:00`, end_time: `${String((h + 2) % 24).padStart(2, '0')}:00`,
+      basis: `${h}:٠٠ أقل ساعة زحمة (${dead[0].orders} طلب في ٨ أسابيع)`, expected: 'توزيع الطلبات على ساعة ميتة بدل الزحمة' });
+  }
+  const over = await db()`select i.id, i.name, i.qty from ingredients i
+    where i.qty > coalesce(i.low_threshold, 0) * 5 order by i.qty desc limit 2`;
+  for (const o of over) {
+    const items = await db()`select mi.id, mi.name from recipes r join menu_items mi on mi.id = r.item_id
+      where r.ingredient_id = ${o.id} and mi.active = true and mi.deleted_at is null limit 1`;
+    if (!items.length) continue;
+    ideas.push({ key: `stock-${o.id}`, title: `عرض على ${items[0].name} لتصريف ${o.name}`, kind: 'percent', scope: 'item',
+      target_item_id: items[0].id, value: 15, days: null, start_time: null, end_time: null,
+      basis: `مخزون ${o.name} ${o.qty} وهو أعلى بكثير من حد التنبيه`, expected: 'تصريف المخزون الراكد قبل أن يهدر' });
+  }
+  return ideas;
 }

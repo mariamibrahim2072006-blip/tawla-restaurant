@@ -16,7 +16,9 @@ type Menu = { items: { id: number; name: string; price: string; cost: number; un
 type Peak = { hours: { hour: number; orders: number; revenue: string }[]; by_dow: { dow: number; orders: number }[]; peak_hour: { hour: number; orders: number } | null };
 type Staffing = { days: { date: string; orders: number; peak_staff: number; plan: { hour: number; orders: number; staff: number }[] }[]; method: string };
 type Waste = { overstock: { name: string; unit: string; stock: number; demand_7d: number; cover_days: number | null; tied_value: number }[]; slow_items: { name: string; units_30: number }[]; advice: string };
-type Customers = { summary: { customers: number; repeat_customers: number; avg_orders: string; avg_spend: string; repeat_rate: number }; segments: { segment: string; n: number }[]; top: { name: string; phone: string; orders: number; spent: string }[] };
+type Customers = { summary: { customers: number; repeat_customers: number; avg_orders: string; avg_spend: string; repeat_rate: number }; segments: { segment: string; n: number }[]; top: { name: string; phone: string; orders: number; spent: string }[]; all: { id: number; name: string; phone: string }[] };
+type Idea = { key: string; title: string; kind: string; scope: string; target_item_id?: number | null; value: number; days: number[] | null; start_time: string | null; end_time: string | null; basis: string; expected: string };
+type Reco = { customer: { name: string }; favourites: { name: string; qty: number }[]; suggestions: { name: string; qty: number }[]; method: string };
 
 const SEG: Record<string, string> = { vip: 'VIP', loyal: 'مخلص', new: 'جديد', at_risk: 'متعرض للفقد', inactive: 'غير نشط', no_orders: 'بلا طلبات' };
 
@@ -51,6 +53,10 @@ export default function Insights() {
   const [q, setQ] = useState('');
   const [answer, setAnswer] = useState<{ answer: string; used: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [summaries, setSummaries] = useState<{ day: string; text: string }[]>([]);
+  const [ideas, setIdeas] = useState<Idea[]>([]);
+  const [pick, setPick] = useState('');
+  const [reco, setReco] = useState<Reco | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -66,6 +72,8 @@ export default function Insights() {
           api<Customers>('/insights/customers'),
         ]);
         setSum(a); setFc(b); setIng(c); setMenu(d); setPeak(e); setStaff(f); setWaste(g); setCust(h);
+        const [i9, i10] = await Promise.all([api<{ summaries: { day: string; text: string }[] }>('/insights/summaries'), api<{ ideas: Idea[] }>('/insights/promotion-ideas')]);
+        setSummaries(i9.summaries); setIdeas(i10.ideas);
       } catch (err: any) {
         push(err.message, 'err');
       }
@@ -82,6 +90,26 @@ export default function Insights() {
       push(err.message, 'err');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const recommend = async (id: string) => {
+    setPick(id);
+    if (!id) return setReco(null);
+    try {
+      setReco(await api<Reco>(`/insights/recommend?customer_id=${id}`));
+    } catch (err: any) {
+      push(err.message, 'err');
+    }
+  };
+
+  const applyIdea = async (key: string) => {
+    try {
+      await api('/insights/promotion-ideas', { method: 'POST', body: { key } });
+      push('تم إنشاء العرض وتفعيله', 'ok');
+      setIdeas((prev) => prev.filter((i) => i.key !== key));
+    } catch (err: any) {
+      push(err.message, 'err');
     }
   };
 
@@ -124,6 +152,16 @@ export default function Insights() {
             <Stat label="توقع الغد" value={money(sum?.summary.forecast_tomorrow.revenue, currency)} hint={`${sum?.summary.forecast_tomorrow.orders ?? 0} طلب متوقع`} icon="clock" />
             <Stat label="مواد تحت الحد" value={String(sum?.summary.low_stock ?? 0)} hint={`${sum?.summary.open_orders ?? 0} طلب مفتوح`} icon="alert" tone={(sum?.summary.low_stock || 0) > 0 ? 'warn' : 'default'} />
           </div>
+          <Card className="p-5">
+            <SectionTitle title="ملخصات يومية محفوظة" sub="يكتبها النظام تلقائياً كل ليلة" />
+            {summaries.length === 0 && <p className="text-sm text-ink-400">لا ملخصات محفوظة بعد؛ أول ملخص يُكتب بعد منتصف الليل.</p>}
+            {summaries.map((sm) => (
+              <div key={sm.day} className="py-2 border-b border-ink-900/5">
+                <div className="text-[11px] font-bold text-ink-400 mb-0.5">{sm.day}</div>
+                <p className="text-sm leading-6 text-ink-700">{sm.text}</p>
+              </div>
+            ))}
+          </Card>
           <Card className="p-5">
             <SectionTitle title="آخر ٤ أسابيع" sub="الإيراد اليومي الفعلي" />
             <Bars rows={(fc?.history || []).slice(-28).map((h) => ({ label: h.day.slice(8), value: h.revenue }))} max={Math.max(1, ...(fc?.history || []).map((h) => h.revenue))} />
@@ -205,6 +243,20 @@ export default function Insights() {
               </div>
             </div>
           </Card>
+          <Card className="p-5">
+            <SectionTitle title="عروض مقترحة" sub="من الأصناف البطيئة والساعات الهادئة والمخزون الراكد" />
+            {ideas.length === 0 && <p className="text-sm text-ink-400">لا اقتراحات حالياً.</p>}
+            <div className="grid md:grid-cols-2 gap-3">
+              {ideas.map((i) => (
+                <div key={i.key} className="rounded-2xl ring-1 ring-ink-900/8 p-3.5">
+                  <div className="font-bold text-sm">{i.title}</div>
+                  <p className="text-xs text-ink-500 mt-1 leading-6">{i.basis}</p>
+                  <p className="text-xs text-ink-400 leading-6">{i.expected}</p>
+                  <button onClick={() => applyIdea(i.key)} className="mt-2 px-3 py-1.5 rounded-lg bg-ember-500 text-white text-xs font-bold">أنشئ العرض</button>
+                </div>
+              ))}
+            </div>
+          </Card>
         </>
       )}
 
@@ -274,6 +326,28 @@ export default function Insights() {
               ))}
             </Card>
           </div>
+          <Card className="p-5">
+            <SectionTitle title="اقتراح أصناف لعميل" sub={reco?.method || 'يختار من أصنافه المفضلة وما لم يجرّبه'} />
+            <select value={pick} onChange={(e) => recommend(e.target.value)}
+              className="w-full md:w-72 rounded-xl bg-surface/70 ring-1 ring-ink-900/10 px-3 py-2.5 text-sm font-semibold">
+              <option value="">اختر عميلاً…</option>
+              {(cust?.all || []).map((c) => <option key={c.id} value={c.id}>{c.name} · {c.phone}</option>)}
+            </select>
+            {reco && (
+              <div className="grid md:grid-cols-2 gap-4 mt-4">
+                <div>
+                  <div className="text-xs font-bold text-ink-400 mb-2">المفضلة عند {reco.customer.name}</div>
+                  {reco.favourites.length === 0 && <p className="text-sm text-ink-400">لا طلبات سابقة.</p>}
+                  {reco.favourites.map((f, i) => <div key={i} className="flex justify-between text-sm py-1 border-b border-ink-900/5"><span>{f.name}</span><span className="text-ink-500">{f.qty}</span></div>)}
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-ink-400 mb-2">جرّب تقترح عليه</div>
+                  {reco.suggestions.length === 0 && <p className="text-sm text-ink-400">جرّب كل الأصناف الرائجة بالفعل.</p>}
+                  {reco.suggestions.map((f, i) => <div key={i} className="flex justify-between text-sm py-1 border-b border-ink-900/5"><span>{f.name}</span><span className="text-ink-500">{f.qty} طلب هذا الشهر</span></div>)}
+                </div>
+              </div>
+            )}
+          </Card>
         </>
       )}
 
