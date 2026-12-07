@@ -682,3 +682,43 @@ Section 18 is closed at 14 done and 1 partial (campaign analytics has no screen)
 Phase 10 is now 56 done, 8 partial, 0 not started of 64. Test rows (banner, scheduled
 campaign, sends, notifications, the copy I wrote while testing) were removed and the
 trial balance stayed 93,591.37 = 93,591.37.
+
+## Phase 11 — AI intelligence (slice A; section 20 closed)
+
+Section 20 is closed at 20 done, 0 partial. Everything reads live data; nothing here is
+a mock. New endpoints under `/api/insights` (all `reports.read`; applying a promotion
+idea needs `menu.write`) and a new screen ذكاء الأعمال wired to all of them.
+
+- Forecast (`/insights/forecast`): each weekday's average revenue and orders over the
+  last 8 weeks, multiplied by the trend of the last two weeks, with a low/high band
+  (standard deviation, or 25% when a weekday has fewer than three samples) and a
+  confidence note. It is deliberately statistical: her 99 paid orders sit on 7 calendar
+  days, so a learned model would only look precise.
+- Ingredient demand (`/insights/ingredients`): item daily sales x recipe quantities x 7
+  days, per ingredient, in its own unit; days of cover, عاجل under 3 days, فائض over
+  21, and a suggested order of demand x 1.2 minus stock. The app recommends; the
+  purchase order is still raised in الموردين والمشتريات.
+- Menu (`/insights/menu`): units, revenue, share and trend (last 30 days against the
+  30 before) and margin from the real recipe cost. An item with no recipe shows
+  بدون وصفة and is excluded from the margin ranking instead of reading 100%.
+- Customers (`/insights/customers`, `/insights/recommend`): counts, repeat rate,
+  segments, top spenders, and per-customer favourites plus popular dishes not tried.
+- Promotion ideas (`/insights/promotion-ideas`): slowest dish, quietest hour, overstock
+  with a dish that uses it; POST creates the promotion. Verified by creating one and
+  then deleting it.
+- Peak hours and staffing (`/insights/peak-hours`, `/insights/staffing`): hourly and
+  weekday curves, and a per-hour staffing plan from the forecast (one person per 8
+  orders). Recommendations only; it does not write shifts.
+- Waste (`/insights/waste`): ingredients with over 21 days of cover and the cash tied
+  up, plus the slowest items.
+- Nightly summary: the daily cron writes the closed day's summary (revenue, orders,
+  average ticket, same-weekday comparison, best sellers, waste cost, low stock, open
+  orders) into `business_summaries`; the screen lists the stored ones.
+- Assistant (`POST /insights/ask`): free-text Arabic questions answered from live data
+  with the numbers it used. It handles the five spec questions (best sellers this
+  month, highest margin, what to restock, best revenue days, why sales moved) and says
+  plainly when there is no previous week to compare instead of inventing a cause.
+
+Verified in a clean browser session on the live host: overview, forecast, stock, menu,
+customers, peak/staffing and ask all render real numbers, and the ask box answered a
+restock question end to end. Section 20: 20 done. Phase 11 overall: 20 done of 50.

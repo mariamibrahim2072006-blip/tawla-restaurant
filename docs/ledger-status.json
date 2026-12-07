@@ -1746,5 +1746,110 @@
     "status": "partial",
     "note": "Promotions, combos, promo codes, scheduled campaigns, banners, homepage content and SEO are live; campaign analytics need their own screen",
     "phase": 10
+  },
+  "s20-1": {
+    "status": "done",
+    "note": "AI sales forecasting: GET /api/insights/forecast returns a 7-day (up to 30) revenue and order forecast built from each weekday's average over the last 8 weeks, adjusted by the trend of the last two weeks, with a low/high band and a confidence note; the التوقعات tab charts it and lists it day by day. It is a statistical forecast, not a learned model, and the screen says so, because 99 paid orders across 7 calendar days cannot train one honestly.",
+    "phase": 11
+  },
+  "s20-2": {
+    "status": "done",
+    "note": "Demand prediction: the same forecast returns expected orders per day, and every downstream number (ingredients, staffing, promotions) is driven from those predicted orders rather than from last week's actuals.",
+    "phase": 11
+  },
+  "s20-3": {
+    "status": "done",
+    "note": "Ingredient consumption forecasting: GET /api/insights/ingredients multiplies each item's average daily sales by its recipe quantities to give each ingredient's 7-day demand in its own unit (كجم، لتر، قطعة).",
+    "phase": 11
+  },
+  "s20-4": {
+    "status": "done",
+    "note": "Inventory optimization: every ingredient is scored with days of cover (stock / daily demand) and flagged عاجل under 3 days or فائض over 21 days, so over-buying is visible next to under-buying.",
+    "phase": 11
+  },
+  "s20-5": {
+    "status": "done",
+    "note": "Smart reorder recommendations: the suggested purchase quantity is forecast demand x 1.2 minus current stock, rounded, per ingredient; the manager reads the list and raises the purchase order in الموردين والمشتريات (the app recommends, it does not spend).",
+    "phase": 11
+  },
+  "s20-6": {
+    "status": "done",
+    "note": "Menu performance analysis: GET /api/insights/menu ranks every active item by units, revenue and share of the last 30 days and compares it with the 30 days before, so the الأصناف tab shows best sellers, declining items and dead weight.",
+    "phase": 11
+  },
+  "s20-7": {
+    "status": "done",
+    "note": "Dish profitability analysis: each item's margin is its price minus the real recipe cost (recipe quantity x ingredient cost_per_unit); items with no recipe are marked بدون وصفة and left out of the margin ranking instead of showing a fake 100%.",
+    "phase": 11
+  },
+  "s20-8": {
+    "status": "done",
+    "note": "Customer behavior insights: GET /api/insights/customers returns customer count, repeat rate, average orders and spend, the segment split (VIP، مخلص، جديد، متعرض للفقد، غير نشط) and the top spenders, computed from paid orders.",
+    "phase": 11
+  },
+  "s20-9": {
+    "status": "done",
+    "note": "Personalized food recommendations: GET /api/insights/recommend?customer_id= returns the customer's favourites and suggests popular dishes they have not tried; the العملاء tab has a customer picker that shows it.",
+    "phase": 11
+  },
+  "s20-10": {
+    "status": "done",
+    "note": "Smart promotions: GET /api/insights/promotion-ideas proposes concrete offers from the data (the slowest-selling dish, the quietest hour, overstocked ingredients with a dish that uses them) with the reason and the expected effect, and POST creates the promotion in one click - verified end to end, then the test promotion was deleted.",
+    "phase": 11
+  },
+  "s20-11": {
+    "status": "done",
+    "note": "Peak-hour prediction: GET /api/insights/peak-hours returns paid orders by hour and by weekday over 8 weeks and names the busiest hours; the الذروة والطاقم tab charts the hourly curve.",
+    "phase": 11
+  },
+  "s20-12": {
+    "status": "done",
+    "note": "Staff scheduling recommendations: GET /api/insights/staffing spreads the forecast orders over the opening hours using the real hourly profile and suggests how many people each hour needs (one per 8 orders), day by day. It recommends a plan; it does not write shifts.",
+    "phase": 11
+  },
+  "s20-13": {
+    "status": "done",
+    "note": "Waste reduction recommendations: GET /api/insights/waste lists ingredients with more than 21 days of cover and the cash tied up in them, plus the slowest items of the last 30 days, with advice to cut the next order or push the item in an offer.",
+    "phase": 11
+  },
+  "s20-14": {
+    "status": "done",
+    "note": "Automated business summaries: the daily cron writes a summary for the day that just closed (revenue, orders, average ticket, comparison with the same weekday last week, best sellers, waste cost, low stock, orders left open) into business_summaries, and the نظرة عامة tab lists the stored ones. Verified by a real cron run.",
+    "phase": 11
+  },
+  "s20-15": {
+    "status": "done",
+    "note": "Natural-language analytics assistant: POST /api/insights/ask answers a free-text question in Arabic from live data and returns which numbers it used; the اسأل tab has the box and the shortcut questions.",
+    "phase": 11
+  },
+  "s20-16": {
+    "status": "done",
+    "note": "What are the best-selling dishes this month: answered from paid order items since the first of the current month, with quantities and the revenue of the top dish.",
+    "phase": 11
+  },
+  "s20-17": {
+    "status": "done",
+    "note": "Which products have the highest profit margin: answered by ranking items on price minus recipe cost, lowest and highest, with the count of items that have no recipe so the gap is not hidden.",
+    "phase": 11
+  },
+  "s20-18": {
+    "status": "done",
+    "note": "Which ingredients need restocking: answered with the ingredients that cannot cover next week's forecast demand, the shortfall in each unit and the cost to cover it, plus anything already under its alert threshold.",
+    "phase": 11
+  },
+  "s20-19": {
+    "status": "done",
+    "note": "Which days generate the most revenue: answered from paid orders by weekday over 8 weeks, top three with revenue and orders and the weakest day.",
+    "phase": 11
+  },
+  "s20-20": {
+    "status": "done",
+    "note": "Why did sales decrease this week: answered by splitting the change against the previous week into the order-count effect and the average-ticket effect, then naming the categories that fell most; when there is no previous week it says so instead of inventing a cause.",
+    "phase": 11
+  },
+  "s20": {
+    "status": "done",
+    "note": "Forecasting, ingredient demand, reorders, menu margins, customer insights, recommendations, promotion ideas, peak hours, staffing, waste, nightly summaries and the plain-language assistant are live on real data",
+    "phase": 11
   }
 }
