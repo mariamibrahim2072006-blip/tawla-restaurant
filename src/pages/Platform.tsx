@@ -144,8 +144,13 @@ export default function Platform() {
             <SectionTitle title="مفاتيح الميزات" sub="إيقاف ميزة يمنعها فوراً من السيرفر" />
             {ov.flags.map((f) => (
               <div key={f.key} className="flex items-center justify-between py-1.5 border-b border-ink-900/5 text-sm">
-                <span className="font-mono text-xs">{f.key}</span>
-                <span className={f.enabled ? 'text-emerald-600 font-bold' : 'text-rose-600 font-bold'}>{f.enabled ? 'مفعّل' : 'متوقف'}</span>
+                <div className="flex items-center gap-2">
+                  <span className={`w-2.5 h-2.5 rounded-full ${f.enabled ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                  <span className="font-mono text-xs">{f.key}</span>
+                </div>
+                <span className={`text-xs font-bold px-2 py-0.5 rounded-lg ${f.enabled ? 'bg-emerald-500/12 text-emerald-700' : 'bg-rose-500/12 text-rose-600'}`}>
+                  {f.enabled ? '✓ مفعّل' : '✕ متوقف'}
+                </span>
               </div>
             ))}
           </Card>
@@ -279,7 +284,7 @@ export default function Platform() {
                 <div className="font-mono text-xs">{f.key}</div>
                 <div className="text-xs text-ink-400">{f.description}</div>
               </div>
-              <button onClick={() => toggleFlag(f)} className={`px-3 py-1.5 rounded-lg text-xs font-bold ${f.enabled ? 'bg-emerald-500/12 text-emerald-700' : 'bg-rose-500/12 text-rose-600'}`}>{f.enabled ? 'مفعّل' : 'متوقف'}</button>
+              <button onClick={() => toggleFlag(f)} className={`px-3 py-1.5 rounded-lg text-xs font-bold ${f.enabled ? 'bg-emerald-500/12 text-emerald-700' : 'bg-rose-500/12 text-rose-600'}`}>{f.enabled ? '✓ مفعّل' : '✕ متوقف'}</button>
             </div>
           ))}
         </Card>
