@@ -1,0 +1,20 @@
+import { neon } from '@neondatabase/serverless';
+import fs from 'node:fs';
+const sql = neon(fs.readFileSync('/downloads/.secrets/neon','utf8').trim());
+const [o] = await sql("select id from orders where code = 'ORD-1125'");
+const id = o.id;
+const moves = await sql("select ingredient_id, delta from stock_movements where order_id = $1", [id]);
+for (const m of moves) await sql("update branch_stock set qty = qty + $1 where branch_id = 1 and ingredient_id = $2", [Math.abs(Number(m.delta)), m.ingredient_id]);
+if (moves.length) await sql("update ingredients i set qty = (select coalesce(sum(bs.qty),0) from branch_stock bs where bs.ingredient_id = i.id) where i.id = any($1::int[])", [moves.map((m) => m.ingredient_id)]);
+const je = await sql("select id from journal_entries where ref_type = 'order' and ref_id = $1", [id]);
+for (const e of je) { await sql("delete from journal_lines where entry_id = $1", [e.id]); await sql("delete from journal_entries where id = $1", [e.id]); }
+await sql("delete from payments where order_id = $1", [id]);
+await sql("delete from financial_transactions where ref_type = 'order' and ref_id = $1", [id]);
+await sql("delete from stock_movements where order_id = $1", [id]);
+await sql("delete from order_status_history where order_id = $1", [id]);
+await sql("delete from order_items where order_id = $1", [id]);
+await sql("delete from orders where id = $1", [id]);
+await sql("delete from customers where phone = '01099998888'");
+const [tb] = await sql("select round(sum(debit),2) d, round(sum(credit),2) c from journal_lines");
+const [left] = await sql("select (select count(*) from orders)::int orders, (select count(*) from orders where status='paid')::int paid, (select count(*) from branch_stock)::int stock_rows");
+console.log(JSON.stringify({ removed: id, moves: moves.length, trial: tb, left }));
