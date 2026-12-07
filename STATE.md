@@ -722,3 +722,36 @@ idea needs `menu.write`) and a new screen ذكاء الأعمال wired to all o
 Verified in a clean browser session on the live host: overview, forecast, stock, menu,
 customers, peak/staffing and ask all render real numbers, and the ask box answered a
 restock question end to end. Section 20: 20 done. Phase 11 overall: 20 done of 50.
+
+## Phase 11 — multi-branch (slice B; section 22 mostly closed)
+
+Section 22 is 11 done, 2 partial. Branch stock already existed from phase 7; this slice
+adds the management layer around it and routes tax, menu and pricing through the branch.
+
+- Branches (`GET/POST /api/branches`, `PATCH /api/branches/:id`): profile, code, phone,
+  address, city, timezone, tax and service rate, active flag, plus 30-day revenue,
+  stock value, team size and low-stock count per branch. A new branch is seeded with the
+  full menu at standard prices and the main branch's hours.
+- Per-branch menu and pricing (`branch_menu_items`): availability and `price_override`,
+  applied in `/api/bootstrap` for the signed-in person's branch (the base price is kept
+  as `base_price`). A dish can now be sold in one branch and not another, at its own price.
+- Branch tax and service (`branchRates`): payment, storefront orders and delivery fee
+  recalculation all read the branch's rates. Verified with the main branch at 10% tax:
+  45.00 + 5.40 service charged 5.04 tax on a real paid order, then the branch went back
+  to 14% and the test order and its journal entry were deleted.
+- Hours (`branch_hours`), managers (`users.branch_id`), staff and stock per branch, and
+  delivery zones per branch (shown, not yet enforced on dispatch).
+- Transfers now check the sending branch's balance instead of the org total.
+- Comparison report (`/api/branches/compare`): orders, revenue, average ticket,
+  discounts, stock value and share per branch, with bars on the الفروع screen.
+- Orders now carry a branch: cashier orders take the staff member's branch, storefront
+  orders take the first active branch. Before this, paid orders had `branch_id` null and
+  branch rates could not apply.
+
+Still open in this section: delivery zones are not restricted to their branch when an
+order is dispatched, and the reports/insights screens do not filter by branch.
+
+Verified in a clean browser session: الفروع shows both branches with real numbers, the
+menu/pricing editor lists every item with its branch price and availability, and the
+comparison table renders (main 28,467.56 from 94 orders, المهندسين 0). Test rows removed;
+trial balance 93,591.37 = 93,591.37; 99 paid orders untouched.
