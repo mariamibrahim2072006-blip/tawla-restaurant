@@ -948,6 +948,7 @@ Sitemap: ${base}/sitemap.xml
     if (orderingFlag && orderingFlag.enabled === false) {
       return json({ error: 'الطلب من الموقع متوقف حالياً، كلّمنا على الهاتف' }, 503);
     }
+    const [webBranch] = await db()`select id from branches where active = true and deleted_at is null order by id limit 1`;
     const [order] = await db()`insert into orders (type, status, notes, customer_name, customer_phone, delivery_address, source, source_ip, branch_id)
       values (${type}, 'open', ${body.notes ? String(body.notes).slice(0, 300) : null}, ${name.slice(0, 80)}, ${phone}, ${address || null}, 'web', ${ip},
         ${webBranch ? webBranch.id : null}::int)
@@ -969,7 +970,6 @@ Sitemap: ${base}/sitemap.xml
     const sitePromo = computePromotions(await listActivePromotions(), promoLines, subNum, deliveryFeePreview);
     const promoDiscount = Math.min(subNum, sitePromo.discount);
     const netSub = Math.max(0, subNum - couponDiscount - promoDiscount);
-    const [webBranch] = await db()`select id from branches where active = true and deleted_at is null order by id limit 1`;
     const webRates = await branchRates(webBranch ? webBranch.id : null, st);
     const service = Math.round(netSub * (webRates.service_rate / 100) * 100) / 100;
     const tax = Math.round((netSub + service) * (webRates.tax_rate / 100) * 100) / 100;
