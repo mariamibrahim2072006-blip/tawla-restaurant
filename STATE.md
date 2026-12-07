@@ -755,3 +755,35 @@ Verified in a clean browser session: الفروع shows both branches with real 
 menu/pricing editor lists every item with its branch price and availability, and the
 comparison table renders (main 28,467.56 from 94 orders, المهندسين 0). Test rows removed;
 trial balance 93,591.37 = 93,591.37; 99 paid orders untouched.
+
+## Phase 11 — super admin (slice C; section 23 closed)
+
+Section 23 is 17 done, 0 partial. Phase 11 overall: 48 done, 2 partial (the two section 22
+gaps: delivery zones not enforced on dispatch, reports and insights not branch-filtered),
+0 not started. A new إدارة المنصة screen holds the console.
+
+- Accounts: list every restaurant account with its branches, users, orders, plan and
+  subscription, rename it, or suspend it (stops its branches, marks the subscription
+  suspended). One org today, but the machinery is real.
+- Plans and subscriptions (`plans`, `subscriptions`): three seeded plans with price,
+  branch and user limits and a feature map; a subscription with its status and renewal.
+- Users: the console manages the real login accounts (the `staff` table the PIN login
+  reads). Verified end to end - a created cashier could sign in and did not get the
+  platform permission, and after suspension the same PIN returned 401.
+- Roles and permissions: the built-in matrix is now adjustable per permission in
+  `role_permission_overrides`, merged on every request before authorization runs.
+  Verified: cashier cut from 13 permissions to 5 lost `menu.write`, then restored.
+- Feature flags (`feature_flags`) are enforced in the API, not the UI: with
+  `storefront.ordering` off a real storefront order returned 503 with the message to
+  call, then it was switched back on.
+- Audit viewer, system health (real DB round trip, size, counts, region, commit),
+  API monitoring (`api_events`: every write and error, 10% of reads), logical snapshots
+  (`system_snapshots`, with Neon's continuous point-in-time restore stated as the real
+  backup), and integration status read from the environment keys that actually exist.
+- `super_admin` is now a role, and the owner's manager role carries `platform.admin`
+  because this is a single-restaurant install and she is the platform owner.
+
+Verified in a clean browser session: overview with real totals and the current plan, the
+users table with the real accounts, and the health panel (DB connected, 6 ms, 15 MB,
+region iad1, last snapshot 3:53). Test user, role overrides and flag changes cleaned up;
+trial balance 93,591.37 = 93,591.37; 99 paid orders untouched.

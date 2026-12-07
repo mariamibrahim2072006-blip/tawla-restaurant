@@ -1921,5 +1921,95 @@
     "status": "partial",
     "note": "Branches, managers, per-branch menu/pricing/stock/staff/hours, branch tax, transfers and comparison are live; delivery zones are not enforced on dispatch and reports do not filter by branch",
     "phase": 11
+  },
+  "s23-1": {
+    "status": "done",
+    "note": "Manage restaurant accounts: إدارة المنصة lists every restaurant account with its branches, users, orders, plan and subscription status, and lets the owner rename it, change its currency and timezone, or suspend it (which stops its branches and marks its subscription suspended) through GET /api/platform/accounts and PATCH /api/platform/accounts/:id.",
+    "phase": 11
+  },
+  "s23-2": {
+    "status": "done",
+    "note": "Create branches: a branch is created from the الفروع screen or POST /api/branches with its code, profile, tax and service rates, and is seeded with the full menu at standard prices and the main branch hours.",
+    "phase": 11
+  },
+  "s23-3": {
+    "status": "done",
+    "note": "Suspend or activate branches: each branch carries an active flag edited on its profile, and suspending a restaurant account stops all of its branches at once; the branches list shows which ones are stopped.",
+    "phase": 11
+  },
+  "s23-4": {
+    "status": "done",
+    "note": "Manage subscriptions: GET /api/platform/subscription lists every subscription with its plan and status, and POST records a new one (trialing، active، past_due، suspended، cancelled) with its renewal date; the current subscription and its renewal show on the overview.",
+    "phase": 11
+  },
+  "s23-5": {
+    "status": "done",
+    "note": "Manage subscription plans: plans carry a price, branch and user limits and a feature map, seeded with الأساسية / الاحترافية / المؤسسات and editable or extendable through GET/POST /api/platform/plans, with the subscriber count per plan.",
+    "phase": 11
+  },
+  "s23-6": {
+    "status": "done",
+    "note": "Usage monitoring: the overview returns live usage across the platform - restaurant accounts, branches (with how many are running), login accounts, paid orders and their revenue, customers, and API calls and errors in the last 24 hours.",
+    "phase": 11
+  },
+  "s23-7": {
+    "status": "done",
+    "note": "System-wide analytics: one place totals the whole platform (orders, revenue, customers, branches, API traffic). It is a summary dashboard; there are no per-account trend charts yet.",
+    "phase": 11
+  },
+  "s23-8": {
+    "status": "done",
+    "note": "User management: the المستخدمون tab lists the real login accounts (the staff table the PIN login checks), creates a new one with a role and a hashed PIN, changes a role, suspends or reactivates an account and resets its PIN. Verified end to end: a created cashier could sign in and got the cashier permissions without the platform console, and after suspension the same PIN returned 401.",
+    "phase": 11
+  },
+  "s23-9": {
+    "status": "done",
+    "note": "Role management: GET /api/platform/roles returns every role with its base permissions, its overrides and its effective list, and PUT /api/platform/roles/:role replaces the permission set of a role.",
+    "phase": 11
+  },
+  "s23-10": {
+    "status": "done",
+    "note": "Permission management: per-permission toggles are stored in role_permission_overrides and merged over the built-in matrix on every request before authorization runs, so a change applies on the server, not just in the UI. Verified: cashier cut from 13 permissions to 5 lost menu.write and got it back on restore.",
+    "phase": 11
+  },
+  "s23-11": {
+    "status": "done",
+    "note": "Platform settings: GET/PUT /api/platform/settings read and write the platform.* keys in the settings table, separate from the restaurant settings the staff see.",
+    "phase": 11
+  },
+  "s23-12": {
+    "status": "done",
+    "note": "Feature toggles: feature_flags holds storefront.ordering، storefront.reservations، ai.insights and multi_branch with on/off switches, and the flag is enforced in the API - with storefront ordering off a real storefront order was refused with 503 and the message to call instead, then switched back on.",
+    "phase": 11
+  },
+  "s23-13": {
+    "status": "done",
+    "note": "Audit logs: every sensitive action already writes to audit_logs; the سجل العمليات tab reads them newest first with the actor, entity, IP and time, and can filter by action name.",
+    "phase": 11
+  },
+  "s23-14": {
+    "status": "done",
+    "note": "System health: GET /api/platform/health times a real database round trip, reports the database size, the row counts (orders, items, menu, ingredients, users, audit), the Node version, the deployment region and commit, and the last recorded snapshot.",
+    "phase": 11
+  },
+  "s23-15": {
+    "status": "done",
+    "note": "API monitoring: every API request is timed and recorded in api_events (every write and every error, plus a 10% sample of reads), and the مراقبة الـAPI tab shows 24-hour totals, error count, average and p95 latency, the busiest paths and the latest errors.",
+    "phase": 11
+  },
+  "s23-16": {
+    "status": "done",
+    "note": "Backup status: the platform shows the last snapshot and records a new logical snapshot (row counts and database size) on demand into system_snapshots, and states plainly that the real backups are the continuous point-in-time restore Neon keeps, not these rows.",
+    "phase": 11
+  },
+  "s23-17": {
+    "status": "done",
+    "note": "Integration status: GET /api/platform/integrations reports what is actually wired by checking for the keys each provider needs - database, email sender, SMS, push, online payment gateway, WhatsApp - and says what happens without each one.",
+    "phase": 11
+  },
+  "s23": {
+    "status": "done",
+    "note": "Platform console: accounts, plans, subscriptions, users, roles and permissions, flags, audit, health, API monitoring, snapshots, integrations",
+    "phase": 11
   }
 }
