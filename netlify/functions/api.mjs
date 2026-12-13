@@ -1483,6 +1483,311 @@ Sitemap: ${base}/sitemap.xml
     return json({ token, staff: { id: staff.id, name: staff.name, role: staff.role, permissions: permissionsOf(staff.role) } });
   }
 
+// ---------------------------------------------------------------- customer accounts
+// A customer password is scrypt-hashed with its own salt, the same shape as a staff PIN.
+function hashCustomerPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `scrypt$${salt}$${hash}`;
+}
+
+function checkCustomerPassword(password, stored) {
+  if (!stored || !String(stored).startsWith('scrypt$')) return false;
+  const parts = String(stored).split('$');
+  if (parts.length !== 3) return false;
+  const test = crypto.scryptSync(password, parts[1], 64);
+  const known = Buffer.from(parts[2], 'hex');
+  return known.length === test.length && crypto.timingSafeEqual(known, test);
+}
+
+function publicCustomer(c) {
+  return {
+    id: c.id, name: c.name, phone: c.phone, email: c.email || '', birthday: c.birthday || null,
+    accepts_marketing: !!c.accepts_marketing, preferences: c.preferences || {},
+    created_at: c.created_at, last_login_at: c.last_login_at || null,
+  };
+}
+
+async function issueCustomerToken(req, customer) {
+  const token = sign({ kind: 'customer', id: customer.id, exp: Date.now() + 1000 * 60 * 60 * 24 * 30 });
+  const hash = crypto.createHash('sha256').update(token).digest('hex');
+  await db()`insert into customer_sessions (customer_id, token_hash, user_agent, ip, expires_at)
+    values (${customer.id}, ${hash}, ${(req.headers.get('user-agent') || '').slice(0, 300)}, ${clientIp(req)},
+            now() + interval '30 days')`;
+  return token;
+}
+
+async function currentCustomer(req) {
+  const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  const payload = verify(token);
+  if (!payload || payload.kind !== 'customer') return null;
+  const hash = crypto.createHash('sha256').update(token).digest('hex');
+  const [session] = await db()`select id from customer_sessions
+    where token_hash = ${hash} and revoked_at is null and expires_at > now() limit 1`;
+  if (!session) return null;
+  const [customer] = await db()`select * from customers where id = ${payload.id} and deleted_at is null limit 1`;
+  return customer || null;
+}
+
+  // ------------------------------------------------------------ customer portal (section 4)
+  // An account is a `customers` row with a password. The token has the same signed
+  // shape as a staff token but carries kind: 'customer', and a row in
+  // customer_sessions makes logout a real revocation rather than a client-side wish.
+  if (path === '/public/account/signup' && method === 'POST') {
+    const ip = clientIp(req);
+    const [{ recent }] = await db()`select count(*)::int as recent from audit_logs
+      where action = 'customer.signup' and ip = ${ip} and created_at > now() - interval '10 minutes'`;
+    if (recent >= 5) return json({ error: 'محاولات كثيرة من نفس الجهاز، حاول بعد قليل' }, 429);
+    const name = String(body.name || '').trim();
+    const phone = String(body.phone || '').trim();
+    const password = String(body.password || '');
+    const email = String(body.email || '').trim();
+    if (name.length < 2) return json({ error: 'الاسم مطلوب' }, 400);
+    if (!/^[0-9+\s-]{8,20}$/.test(phone)) return json({ error: 'رقم الهاتف غير صحيح' }, 400);
+    if (password.length < 6) return json({ error: 'كلمة السر ٦ حروف على الأقل' }, 400);
+    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: 'البريد غير صحيح' }, 400);
+
+    const [existing] = await db()`select * from customers where phone = ${phone} and deleted_at is null limit 1`;
+    let customer = existing;
+    if (existing) {
+      if (existing.password_hash) return json({ error: 'الرقم ده عليه حساب بالفعل، سجّل الدخول' }, 409);
+      // Claiming a phone that already ordered needs proof: one of its order codes.
+      const [{ orders }] = await db()`select count(*)::int as orders from orders where customer_phone = ${phone}`;
+      if (orders > 0) {
+        const code = String(body.last_order_code || '').trim().toUpperCase();
+        if (!code) return json({ error: 'الرقم ده عليه طلبات قبل كده — اكتب رقم آخر طلب لإثبات إنه رقمك', needs_order_code: true }, 400);
+        const [own] = await db()`select id from orders where customer_phone = ${phone} and upper(code) = ${code} limit 1`;
+        if (!own) return json({ error: 'رقم الطلب مش مطابق للرقم ده' }, 400);
+      }
+      await db()`update customers set name = ${name.slice(0, 80)}, email = ${email || existing.email},
+          password_hash = ${hashCustomerPassword(password)}, updated_at = now() where id = ${existing.id}`;
+      customer = { ...existing, name: name.slice(0, 80), password_hash: 'set' };
+    } else {
+      [customer] = await db()`insert into customers (org_id, name, phone, email, password_hash)
+        values ((select id from orgs order by id limit 1), ${name.slice(0, 80)}, ${phone}, ${email || null},
+                ${hashCustomerPassword(password)}) returning *`;
+    }
+    const token = await issueCustomerToken(req, customer);
+    await audit(req, 'customer.signup', { actorKind: 'customer', entity: 'customer', entityId: customer.id });
+    return json({ token, customer: publicCustomer(customer) }, 201);
+  }
+
+  if (path === '/public/account/login' && method === 'POST') {
+    const ip = clientIp(req);
+    const phone = String(body.phone || '').trim();
+    const password = String(body.password || '');
+    const [{ fails }] = await db()`select count(*)::int as fails from audit_logs
+      where action = 'customer.login.failed' and ip = ${ip} and created_at > now() - interval '10 minutes'`;
+    if (fails >= 10) return json({ error: 'محاولات دخول كثيرة، استنى ١٠ دقايق' }, 429);
+    const [customer] = await db()`select * from customers where phone = ${phone} and deleted_at is null limit 1`;
+    if (!customer || !customer.password_hash || !checkCustomerPassword(password, customer.password_hash)) {
+      await audit(req, 'customer.login.failed', { actorKind: 'customer', meta: { phone: phone.slice(0, 6) } });
+      return json({ error: 'الرقم أو كلمة السر غير صحيحة' }, 401);
+    }
+    await db()`update customers set last_login_at = now() where id = ${customer.id}`;
+    const token = await issueCustomerToken(req, customer);
+    await audit(req, 'customer.login', { actorKind: 'customer', entity: 'customer', entityId: customer.id });
+    return json({ token, customer: publicCustomer(customer) });
+  }
+
+  if (path === '/public/account/logout' && method === 'POST') {
+    const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+    const hash = crypto.createHash('sha256').update(token).digest('hex');
+    await db()`update customer_sessions set revoked_at = now() where token_hash = ${hash}`;
+    return json({ ok: true });
+  }
+
+  if (path.startsWith('/public/account')) {
+    const customer = await currentCustomer(req);
+    if (!customer) return json({ error: 'الجلسة منتهية، سجّل الدخول من جديد' }, 401);
+
+    if (path === '/public/account' && method === 'GET') {
+      const [stats] = await db()`select * from customer_stats where customer_id = ${customer.id}`;
+      const [loyalty] = await db()`select points, tier, lifetime_points, referral_code from loyalty_accounts where customer_id = ${customer.id}`;
+      const [favs] = await db()`select count(*)::int as n from customer_favorites where customer_id = ${customer.id}`;
+      return json({
+        customer: publicCustomer(customer),
+        stats: stats || { orders_count: 0, spent_total: 0, reservations_count: 0 },
+        loyalty: loyalty || null,
+        favorites: favs.n,
+      });
+    }
+
+    if (path === '/public/account' && method === 'PATCH') {
+      const tags = Array.isArray(body.dietary) ? body.dietary.slice(0, 8).map((t) => String(t).slice(0, 30)) : null;
+      const prefs = tags ? JSON.stringify({ dietary: tags }) : null;
+      const [row] = await db()`update customers set
+          name = coalesce(${body.name ?? null}, name),
+          email = coalesce(${body.email ?? null}, email),
+          birthday = coalesce(${body.birthday || null}::date, birthday),
+          accepts_marketing = coalesce(${body.accepts_marketing != null ? !!body.accepts_marketing : null}::boolean, accepts_marketing),
+          preferences = coalesce(${prefs}::jsonb, preferences),
+          updated_at = now()
+        where id = ${customer.id} returning *`;
+      return json({ customer: publicCustomer(row) });
+    }
+
+    if (path === '/public/account/addresses' && method === 'GET') {
+      const rows = await db()`select * from addresses where customer_id = ${customer.id} order by is_default desc, id desc`;
+      return json({ addresses: rows });
+    }
+    if (path === '/public/account/addresses' && method === 'POST') {
+      const line1 = String(body.line1 || '').trim();
+      if (line1.length < 5) return json({ error: 'العنوان قصير جداً' }, 400);
+      const [row] = await db()`insert into addresses (customer_id, label, line1, line2, area, city, notes, is_default)
+        values (${customer.id}, ${body.label || null}, ${line1.slice(0, 160)}, ${body.line2 || null}, ${body.area || null},
+                ${body.city || null}, ${body.notes || null}, ${!!body.is_default}) returning *`;
+      if (body.is_default) await db()`update addresses set is_default = false where customer_id = ${customer.id} and id <> ${row.id}`;
+      return json({ address: row }, 201);
+    }
+    const addrMatch = path.match(/^\/public\/account\/addresses\/(\d+)$/);
+    if (addrMatch) {
+      const id = Number(addrMatch[1]);
+      const [own] = await db()`select id from addresses where id = ${id} and customer_id = ${customer.id}`;
+      if (!own) return json({ error: 'العنوان غير موجود' }, 404);
+      if (method === 'PATCH') {
+        const [row] = await db()`update addresses set
+            label = coalesce(${body.label ?? null}, label),
+            line1 = coalesce(${body.line1 ?? null}, line1),
+            line2 = coalesce(${body.line2 ?? null}, line2),
+            area = coalesce(${body.area ?? null}, area),
+            city = coalesce(${body.city ?? null}, city),
+            notes = coalesce(${body.notes ?? null}, notes),
+            is_default = coalesce(${body.is_default != null ? !!body.is_default : null}::boolean, is_default)
+          where id = ${id} returning *`;
+        if (body.is_default) await db()`update addresses set is_default = false where customer_id = ${customer.id} and id <> ${id}`;
+        return json({ address: row });
+      }
+      if (method === 'DELETE') {
+        await db()`delete from addresses where id = ${id}`;
+        return json({ ok: true });
+      }
+    }
+
+    if (path === '/public/account/orders' && method === 'GET') {
+      const rows = await db()`select id, code, status, total, type, created_at, delivery_address,
+          (select count(*)::int from order_items oi where oi.order_id = orders.id) as items
+        from orders where customer_phone = ${customer.phone} and deleted_at is null
+        order by created_at desc limit 30`;
+      return json({ orders: rows });
+    }
+    const reorderMatch = path.match(/^\/public\/account\/orders\/(\d+)\/reorder$/);
+    if (reorderMatch && method === 'POST') {
+      const id = Number(reorderMatch[1]);
+      const [order] = await db()`select id from orders where id = ${id} and customer_phone = ${customer.phone}`;
+      if (!order) return json({ error: 'الطلب غير موجود' }, 404);
+      const lines = await db()`select oi.item_id, oi.qty, mi.name, mi.price, mi.active, mi.sold_out
+        from order_items oi left join menu_items mi on mi.id = oi.item_id where oi.order_id = ${id}`;
+      return json({
+        items: lines.filter((l) => l.item_id && l.active && !l.sold_out)
+          .map((l) => ({ item_id: l.item_id, qty: l.qty, name: l.name, price: Number(l.price) })),
+        skipped: lines.filter((l) => !l.item_id || !l.active || l.sold_out).length,
+      });
+    }
+
+    if (path === '/public/account/reservations' && method === 'GET') {
+      const rows = await db()`select id, code, reserved_at, party_size, status, table_id, notes
+        from reservations where phone = ${customer.phone} order by reserved_at desc limit 30`;
+      return json({ reservations: rows });
+    }
+
+    if (path === '/public/account/favorites' && method === 'GET') {
+      const rows = await db()`select mi.id, mi.name, mi.price, mi.description, mi.image_url, f.created_at
+        from customer_favorites f join menu_items mi on mi.id = f.item_id
+        where f.customer_id = ${customer.id} and mi.deleted_at is null order by f.created_at desc`;
+      return json({ favorites: rows });
+    }
+    if (path === '/public/account/favorites' && method === 'POST') {
+      const itemId = num(body.item_id);
+      const [item] = await db()`select id from menu_items where id = ${itemId} and deleted_at is null`;
+      if (!item) return json({ error: 'الصنف غير موجود' }, 404);
+      await db()`insert into customer_favorites (customer_id, item_id) values (${customer.id}, ${itemId}) on conflict do nothing`;
+      return json({ ok: true }, 201);
+    }
+    if (path === '/public/account/favorites' && method === 'DELETE') {
+      await db()`delete from customer_favorites where customer_id = ${customer.id} and item_id = ${num(body.item_id)}`;
+      return json({ ok: true });
+    }
+
+    if (path === '/public/account/loyalty' && method === 'GET') {
+      const [account] = await db()`select * from loyalty_accounts where customer_id = ${customer.id}`;
+      const tx = account
+        ? await db()`select delta, reason, kind, created_at, expires_at from loyalty_transactions
+            where account_id = ${account.id} order by created_at desc limit 30`
+        : [];
+      return json({ account: account || null, transactions: tx });
+    }
+
+    if (path === '/public/account/coupons' && method === 'GET') {
+      const rows = await db()`select c.code, c.kind, c.value, c.min_order, c.ends_at, c.description
+        from coupons c
+        where c.active and c.deleted_at is null
+          and (c.starts_at is null or c.starts_at <= now())
+          and (c.ends_at is null or c.ends_at >= now())
+          and not exists (select 1 from coupon_redemptions r where r.coupon_id = c.id and r.customer_id = ${customer.id})
+        order by c.created_at desc limit 20`;
+      return json({ coupons: rows });
+    }
+
+    if (path === '/public/account/notifications' && method === 'GET') {
+      const rows = await db()`select id, kind, title, body, channel, read_at, created_at from notifications
+        where customer_id = ${customer.id} order by created_at desc limit 50`;
+      const [{ unread }] = await db()`select count(*)::int as unread from notifications where customer_id = ${customer.id} and read_at is null`;
+      return json({ notifications: rows, unread });
+    }
+    if (path === '/public/account/notifications/read' && method === 'POST') {
+      await db()`update notifications set read_at = now() where customer_id = ${customer.id} and read_at is null`;
+      return json({ ok: true });
+    }
+
+    if (path === '/public/account/dish-reviews' && method === 'POST') {
+      const itemId = num(body.item_id);
+      const rating = Number(body.rating);
+      if (!(rating >= 1 && rating <= 5)) return json({ error: 'التقييم من ١ لـ ٥' }, 400);
+      const [bought] = await db()`select o.id from orders o join order_items oi on oi.order_id = o.id
+        where o.customer_phone = ${customer.phone} and oi.item_id = ${itemId} and o.status = 'paid'
+        order by o.created_at desc limit 1`;
+      if (!bought) return json({ error: 'تقدر تقيّم الأصناف اللي طلبتها ودفعت تمنها' }, 400);
+      await db()`insert into dish_reviews (customer_id, item_id, order_id, rating, comment)
+        values (${customer.id}, ${itemId}, ${bought.id}, ${rating}, ${String(body.comment || '').slice(0, 500) || null})
+        on conflict (customer_id, item_id, order_id) do update set rating = excluded.rating, comment = excluded.comment`;
+      return json({ ok: true }, 201);
+    }
+    if (path === '/public/account/delivery-reviews' && method === 'POST') {
+      const orderId = num(body.order_id);
+      const rating = Number(body.rating);
+      if (!(rating >= 1 && rating <= 5)) return json({ error: 'التقييم من ١ لـ ٥' }, 400);
+      const [own] = await db()`select id from orders where id = ${orderId} and customer_phone = ${customer.phone}`;
+      if (!own) return json({ error: 'الطلب غير موجود' }, 404);
+      await db()`insert into delivery_reviews (customer_id, order_id, rating, comment)
+        values (${customer.id}, ${orderId}, ${rating}, ${String(body.comment || '').slice(0, 500) || null})
+        on conflict (customer_id, order_id) do update set rating = excluded.rating, comment = excluded.comment`;
+      return json({ ok: true }, 201);
+    }
+
+    if (path === '/public/account/support' && method === 'GET') {
+      const rows = await db()`select t.id, t.subject, t.status, t.created_at, t.category,
+          (select json_agg(json_build_object('author', m.author_kind, 'body', m.body, 'at', m.created_at) order by m.created_at)
+             from ticket_messages m where m.ticket_id = t.id) as messages
+        from support_tickets t where t.customer_id = ${customer.id} order by t.created_at desc limit 20`;
+      return json({ tickets: rows });
+    }
+    if (path === '/public/account/support' && method === 'POST') {
+      const subject = String(body.subject || '').trim();
+      const message = String(body.body || '').trim();
+      if (subject.length < 3) return json({ error: 'اكتب موضوع الشكوى' }, 400);
+      if (message.length < 10) return json({ error: 'اكتب تفاصيل الشكوى' }, 400);
+      const kind = ['complaint', 'support', 'feedback'].includes(body.category) ? body.category : 'complaint';
+      const [ticket] = await db()`insert into support_tickets (customer_id, subject, status, priority, category)
+        values (${customer.id}, ${subject.slice(0, 140)}, 'open', 'normal', ${kind}) returning id`;
+      await db()`insert into ticket_messages (ticket_id, author_kind, author_id, body)
+        values (${ticket.id}, 'customer', ${customer.id}, ${message.slice(0, 2000)})`;
+      return json({ ticket: { id: ticket.id } }, 201);
+    }
+
+    return json({ error: 'المسار غير موجود' }, 404);
+  }
+
   // everything below needs a token
   const auth = verify((req.headers.get('authorization') || '').replace(/^Bearer\s+/i, ''));
   if (!auth) return json({ error: 'الجلسة منتهية، سجّل الدخول من جديد' }, 401);

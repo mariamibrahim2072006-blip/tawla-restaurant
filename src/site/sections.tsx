@@ -21,6 +21,7 @@ export function Icon({ name, className = 'w-4 h-4' }: { name: string; className?
   if (name === 'pin') return <svg {...common}><path d="M12 21s6.5-6 6.5-11a6.5 6.5 0 10-13 0C5.5 15 12 21 12 21z" /><circle cx="12" cy="10" r="2.3" /></svg>;
   if (name === 'arrow') return <svg {...common}><path d="M14 6l-6 6 6 6" /></svg>;
   if (name === 'play') return <svg {...common}><path d="M9 6.5l8 5.5-8 5.5z" /></svg>;
+  if (name === 'user') return <svg {...common}><circle cx="12" cy="8.5" r="3.6" /><path d="M5 20c.8-3.5 3.6-5.3 7-5.3s6.2 1.8 7 5.3" /></svg>;
   if (name === 'close') return <svg {...common}><path d="M6 6l12 12M18 6L6 18" /></svg>;
   if (name === 'instagram') return <svg {...common}><rect x="4" y="4" width="16" height="16" rx="4.5" /><circle cx="12" cy="12" r="3.6" /><circle cx="16.6" cy="7.4" r=".9" fill="currentColor" /></svg>;
   if (name === 'facebook') return <svg {...common}><path d="M14.5 8.5h2.2V5.6h-2.6c-2 0-3.3 1.3-3.3 3.4v1.7H8.5v3h2.3V21h3.1v-7.3h2.3l.4-3h-2.7V9.4c0-.6.2-.9.6-.9z" /></svg>;

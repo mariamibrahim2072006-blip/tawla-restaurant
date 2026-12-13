@@ -3,6 +3,7 @@ import { Chefs, Featured, Gallery, Hero, Icon, Journal, Lightbox, Newsletter, Of
 import { SiteFooter, Visit } from './visit';
 import { ItemDialog } from './ItemDialog';
 import { ArticleView } from './ArticleView';
+import Account from './Account';
 import type { Article, ArticleSummary, CartLine, Category, Chef, DayHours, GalleryImage, Item, Review, Settings, SiteContent } from './types';
 import { DIET_LABEL, money } from './types';
 
@@ -38,6 +39,7 @@ export default function Storefront() {
   const [diet, setDiet] = useState<string | null>(null);
   const [sort, setSort] = useState<'default' | 'price_asc' | 'price_desc' | 'popular'>('default');
   const [dialogItem, setDialogItem] = useState<Item | null>(null);
+  const [accountOpen, setAccountOpen] = useState(false);
   const [lightbox, setLightbox] = useState<number | null>(null);
 
   const [lines, setLines] = useState<CartLine[]>([]);
@@ -400,7 +402,7 @@ export default function Storefront() {
     <div className="min-h-screen bg-bg">
       <style>{SITE_CSS}</style>
 
-      <SiteHeader content={site} count={count} onCart={() => setDrawer('cart')} />
+      <SiteHeader content={site} count={count} onCart={() => setDrawer('cart')} onAccount={() => setAccountOpen(true)} />
 
       {article && site ? (
         <ArticleView article={article} content={site} />
@@ -731,6 +733,28 @@ export default function Storefront() {
         </div>
       )}
 
+      {accountOpen && (
+        <Account
+          currency={currency}
+          items={items}
+          onClose={() => setAccountOpen(false)}
+          onReorder={(rows) => {
+            setLines((prev) => {
+              const next = [...prev];
+              for (const row of rows) {
+                const item = items.find((i) => i.id === row.item_id);
+                if (!item) continue;
+                const key = `${item.id}|0|`;
+                const found = next.find((l) => l.key === key);
+                if (found) found.qty = Math.min(20, found.qty + row.qty);
+                else next.push({ key, item, qty: Math.min(20, row.qty), variant: null, addons: [], unit: item.price });
+              }
+              return next;
+            });
+            setDrawer('cart');
+          }}
+        />
+      )}
       {dialogItem && <ItemDialog item={dialogItem} currency={currency} onClose={() => setDialogItem(null)} onAdd={addLine} />}
       {lightbox !== null && <Lightbox images={gallery} index={lightbox} onClose={() => setLightbox(null)} onMove={(d) => setLightbox((i) => (i === null ? 0 : (i + d + gallery.length) % gallery.length))} />}
 
@@ -743,7 +767,7 @@ export default function Storefront() {
   );
 }
 
-function SiteHeader({ content, count, onCart }: { content: SiteContent | null; count: number; onCart: () => void }) {
+function SiteHeader({ content, count, onCart, onAccount }: { content: SiteContent | null; count: number; onCart: () => void; onAccount: () => void }) {
   const links = [
     ['#menu', 'المنيو'], ['#story', 'قصتنا'], ['#chefs', 'الشيف'], ['#gallery', 'المعرض'],
     ['#reviews', 'آراء الضيوف'], ['#journal', 'المدونة'], ['#book', 'حجز'], ['#visit', 'تواصل'],
@@ -763,6 +787,7 @@ function SiteHeader({ content, count, onCart }: { content: SiteContent | null; c
         </nav>
         <div className="flex-1" />
         {content?.phone && <a href={`tel:${content.phone.replace(/\s/g, '')}`} className="hidden sm:inline-flex num text-[12px] font-bold text-ink-600 hover:text-ember-600" dir="ltr">{content.phone}</a>}
+        <button onClick={onAccount} className="hidden sm:inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-[13px] font-bold text-ink-600 hover:text-ember-600"><Icon name="user" className="w-4 h-4" />حسابي</button>
         <button onClick={onCart} className="relative btn-primary">
           السلة
           {count > 0 && <span className="absolute -top-2 -left-2 min-w-[20px] h-5 px-1 rounded-full bg-gold-400 text-ember-900 text-[11px] font-extrabold grid place-items-center">{count}</span>}
