@@ -700,8 +700,8 @@ Section status: 🟡 partially working — Dine-in and takeaway orders with item
 - [x] `s6-6` — ✅ done and working — extra groups from modifier_groups
 - [ ] `s6-7` — 🟡 partially working — one notes field per order; no per-line instructions
 - [x] `s6-8` — ✅ done and working — coupon code checked against the real coupon before the order is sent
-- [ ] `s6-9` — 🟡 partially working — gift cards can be redeemed at the counter; the storefront does not take a card code yet
-- [ ] `s6-10` — 🟡 partially working — points are redeemed at the counter and shown in the portal; not in the cart
+- [x] `s6-9` — ✅ done and working — a gift card code at checkout pays part of the bill: the balance is spent, a captured payment row is written, and the counter collects only the rest
+- [x] `s6-10` — ✅ done and working — loyalty points can be spent at checkout for a signed-in customer, with the tier rate and the balance checked on the server
 - [x] `s6-11` — ✅ done and working — tax computed on net + service, from the branch rates
 - [x] `s6-12` — ✅ done and working — service charge from the branch rate
 - [x] `s6-13` — ✅ done and working — delivery fee from the chosen zone

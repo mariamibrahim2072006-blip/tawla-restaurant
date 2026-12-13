@@ -3014,12 +3014,12 @@
   "note": "coupon code checked against the real coupon before the order is sent"
  },
  "s6-9": {
-  "status": "partial",
-  "note": "gift cards can be redeemed at the counter; the storefront does not take a card code yet"
+  "status": "done",
+  "note": "a gift card code at checkout pays part of the bill: the balance is spent, a captured payment row is written, and the counter collects only the rest"
  },
  "s6-10": {
-  "status": "partial",
-  "note": "points are redeemed at the counter and shown in the portal; not in the cart"
+  "status": "done",
+  "note": "loyalty points can be spent at checkout for a signed-in customer, with the tier rate and the balance checked on the server"
  },
  "s6-11": {
   "status": "done",
