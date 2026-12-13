@@ -71,8 +71,8 @@
   "note": "type=takeaway"
  },
  "s5-3": {
-  "status": "partial",
-  "note": "takeaway is the same flow today; pickup is not separated"
+  "status": "done",
+  "note": "pickup is a takeaway order with a collection time the customer picks at checkout"
  },
  "s5-11": {
   "status": "done",
@@ -127,11 +127,11 @@
  },
  "s5-33": {
   "status": "partial",
-  "note": "receipt view exists; no invoice document or numbering"
+  "note": "a receipt view exists; there is no numbered invoice document"
  },
  "s5-34": {
   "status": "partial",
-  "note": "receipt dialog; printing is the browser's, no thermal layout"
+  "note": "the receipt can be printed by the browser; no thermal layout"
  },
  "s8-2": {
   "status": "done"
@@ -2924,5 +2924,145 @@
  "s4-31": {
   "status": "done",
   "note": "support tickets list with the thread and status"
+ },
+ "s5-4": {
+  "status": "done",
+  "note": "home delivery end to end: zones, fees, driver assignment, statuses"
+ },
+ "s5-5": {
+  "status": "done",
+  "note": "scheduled orders: checkout offers real half-hour slots inside branch hours and the order stores scheduled_for"
+ },
+ "s5-6": {
+  "status": "partial",
+  "note": "a scheduled order covers a pre-order; there is no separate deposit or pre-order menu"
+ },
+ "s5-7": {
+  "status": "partial",
+  "note": "catering is a large order with notes; no package or per-head pricing"
+ },
+ "s5-8": {
+  "status": "partial",
+  "note": "corporate orders use the same large-order path; no invoicing per company"
+ },
+ "s5-9": {
+  "status": "done",
+  "note": "delivery status picked_up shows as في الطريق on the tracking card"
+ },
+ "s5-10": {
+  "status": "done",
+  "note": "delivery status delivered stamps the time and closes the run"
+ },
+ "s5-12": {
+  "status": "done",
+  "note": "refunds are recorded against the payment with a method and a status"
+ },
+ "s5-13": {
+  "status": "partial",
+  "note": "an order can be cancelled with a reason; a separate rejected status is not modelled"
+ },
+ "s5-18": {
+  "status": "done",
+  "note": "sizes and add-ons are chosen in the item sheet and stored on the order line"
+ },
+ "s5-19": {
+  "status": "partial",
+  "note": "order-level notes are stored; per-item notes are not offered on the site"
+ },
+ "s5-23": {
+  "status": "done",
+  "note": "the customer picks a delivery or pickup time at checkout and it is stored on the order"
+ },
+ "s5-28": {
+  "status": "done",
+  "note": "delivery fee comes from the chosen zone, and a promotion can make it free"
+ },
+ "s5-31": {
+  "status": "done",
+  "note": "refund management on the finance screen, with cash and card refunds"
+ },
+ "s6-1": {
+  "status": "done",
+  "note": "the cart survives a reload in localStorage; prices are re-read from the menu"
+ },
+ "s6-2": {
+  "status": "done",
+  "note": "add and remove lines in the cart drawer"
+ },
+ "s6-3": {
+  "status": "done",
+  "note": "quantity stepper per line, capped at 20"
+ },
+ "s6-4": {
+  "status": "partial",
+  "note": "add-ons are offered; removing an ingredient is not"
+ },
+ "s6-5": {
+  "status": "done",
+  "note": "sizes come from product_variants with their price deltas"
+ },
+ "s6-6": {
+  "status": "done",
+  "note": "extra groups from modifier_groups"
+ },
+ "s6-7": {
+  "status": "partial",
+  "note": "one notes field per order; no per-line instructions"
+ },
+ "s6-8": {
+  "status": "done",
+  "note": "coupon code checked against the real coupon before the order is sent"
+ },
+ "s6-9": {
+  "status": "partial",
+  "note": "gift cards can be redeemed at the counter; the storefront does not take a card code yet"
+ },
+ "s6-10": {
+  "status": "partial",
+  "note": "points are redeemed at the counter and shown in the portal; not in the cart"
+ },
+ "s6-11": {
+  "status": "done",
+  "note": "tax computed on net + service, from the branch rates"
+ },
+ "s6-12": {
+  "status": "done",
+  "note": "service charge from the branch rate"
+ },
+ "s6-13": {
+  "status": "done",
+  "note": "delivery fee from the chosen zone"
+ },
+ "s6-14": {
+  "status": "done",
+  "note": "each delivery zone carries a minimum order and checkout refuses below it"
+ },
+ "s6-15": {
+  "status": "done",
+  "note": "saved addresses from the customer account appear at checkout"
+ },
+ "s6-16": {
+  "status": "done",
+  "note": "delivery scheduling: half-hour slots inside branch hours, validated on the server"
+ },
+ "s6-17": {
+  "status": "done",
+  "note": "pickup scheduling: same slots, and a past or out-of-hours time is refused"
+ },
+ "s6-18": {
+  "status": "done",
+  "note": "order summary with items, discount, delivery, service, tax and total"
+ },
+ "s6-19": {
+  "status": "done",
+  "note": "name, phone, address, zone minimum, coupon and schedule are all validated"
+ },
+ "s6-20": {
+  "status": "partial",
+  "note": "payment is cash on delivery or at the counter; no online payment gateway"
+ },
+ "s6-21": {
+  "status": "done",
+  "note": "order tracking with status, delivery progress and the review card"
  }
 }

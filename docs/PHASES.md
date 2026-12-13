@@ -657,62 +657,62 @@ Section status: 🟡 partially working — Dine-in and takeaway orders with item
 
 - [x] `s5-1` Dine-in. — ✅ done and working — type=dine_in with table assignment
 - [x] `s5-2` Takeaway. — ✅ done and working — type=takeaway
-- [ ] `s5-3` Pickup. — 🟡 partially working — takeaway is the same flow today; pickup is not separated
-- [ ] `s5-4` Home delivery. — 🟡 partially working
-- [ ] `s5-5` Scheduled orders. — 🟡 partially working
-- [ ] `s5-6` Pre-orders. — 🟡 partially working
-- [ ] `s5-7` Catering orders. — 🟡 partially working
-- [ ] `s5-8` Corporate orders. — 🟡 partially working
-- [ ] `s5-9` Out for Delivery. — 🟡 partially working
-- [ ] `s5-10` Delivered. — 🟡 partially working
+- [x] `s5-3` — ✅ done and working — pickup is a takeaway order with a collection time the customer picks at checkout
+- [x] `s5-4` — ✅ done and working — home delivery end to end: zones, fees, driver assignment, statuses
+- [x] `s5-5` — ✅ done and working — scheduled orders: checkout offers real half-hour slots inside branch hours and the order stores scheduled_for
+- [ ] `s5-6` — 🟡 partially working — a scheduled order covers a pre-order; there is no separate deposit or pre-order menu
+- [ ] `s5-7` — 🟡 partially working — catering is a large order with notes; no package or per-head pricing
+- [ ] `s5-8` — 🟡 partially working — corporate orders use the same large-order path; no invoicing per company
+- [x] `s5-9` — ✅ done and working — delivery status picked_up shows as في الطريق on the tracking card
+- [x] `s5-10` — ✅ done and working — delivery status delivered stamps the time and closes the run
 - [x] `s5-11` Cancelled. — ✅ done and working — POST /api/orders/:id/cancel
-- [ ] `s5-12` Refunded. — 🟡 partially working
-- [ ] `s5-13` Rejected. — 🟡 partially working
+- [x] `s5-12` — ✅ done and working — refunds are recorded against the payment with a method and a status
+- [ ] `s5-13` — 🟡 partially working — an order can be cancelled with a reason; a separate rejected status is not modelled
 - [x] `s5-14` Order creation. — ✅ done and working — POST /api/orders
 - [x] `s5-15` Unique order number. — ✅ done and working — ORD-1080 style codes from a sequence
 - [x] `s5-16` Order details. — ✅ done and working — GET /api/orders/:id returns items, table, staff, totals
 - [x] `s5-17` Multiple products. — ✅ done and working
-- [ ] `s5-18` Product modifiers. — 🟡 partially working
-- [ ] `s5-19` Special instructions. — 🟡 partially working
+- [x] `s5-18` — ✅ done and working — sizes and add-ons are chosen in the item sheet and stored on the order line
+- [ ] `s5-19` — 🟡 partially working — order-level notes are stored; per-item notes are not offered on the site
 - [x] `s5-20` Customer information. — ✅ done and working — customer_name and customer_phone stored on the order
 - [x] `s5-21` Table assignment. — ✅ done and working — table_id with zone and label
 - [ ] `s5-22` Delivery address. — 🟡 partially working
-- [ ] `s5-23` Delivery time. — 🟡 partially working
+- [x] `s5-23` — ✅ done and working — the customer picks a delivery or pickup time at checkout and it is stored on the order
 - [ ] `s5-24` Order notes. — 🟡 partially working
 - [x] `s5-25` Discounts. — ✅ done and working — fixed discount amount, validated server-side
 - [x] `s5-26` Taxes. — ✅ done and working — 14% tax from settings
 - [x] `s5-27` Service charges. — ✅ done and working — 12% service from settings
-- [ ] `s5-28` Delivery charges. — 🟡 partially working
+- [x] `s5-28` — ✅ done and working — delivery fee comes from the chosen zone, and a promotion can make it free
 - [x] `s5-29` Automatic totals. — ✅ done and working — subtotal, service, tax and total computed in SQL on create and pay
 - [x] `s5-30` Order cancellation rules. — ✅ done and working — paid orders cannot be cancelled
-- [ ] `s5-31` Refund management. — 🟡 partially working
+- [x] `s5-31` — ✅ done and working — refund management on the finance screen, with cash and card refunds
 - [x] `s5-32` Order history. — ✅ done and working — order list with status and date filters
-- [ ] `s5-33` Invoice generation. — 🟡 partially working — receipt view exists; no invoice document or numbering
-- [ ] `s5-34` Printable receipts. — 🟡 partially working — receipt dialog; printing is the browser's, no thermal layout
+- [ ] `s5-33` — 🟡 partially working — a receipt view exists; there is no numbered invoice document
+- [ ] `s5-34` — 🟡 partially working — the receipt can be printed by the browser; no thermal layout
 
 ### §6 ADVANCED SHOPPING CART & CHECKOUT
 
-- [ ] `s6-1` Persistent shopping cart. — ⬜ not started
-- [ ] `s6-2` Add and remove products. — ⬜ not started
-- [ ] `s6-3` Change quantities. — ⬜ not started
-- [ ] `s6-4` Customize ingredients. — ⬜ not started
-- [ ] `s6-5` Select size. — ⬜ not started
-- [ ] `s6-6` Add extras. — ⬜ not started
-- [ ] `s6-7` Special instructions. — ⬜ not started
-- [ ] `s6-8` Promo codes. — ⬜ not started
-- [ ] `s6-9` Gift cards. — ⬜ not started
-- [ ] `s6-10` Loyalty points. — ⬜ not started
-- [ ] `s6-11` Tax calculation. — ⬜ not started
-- [ ] `s6-12` Service fees. — ⬜ not started
-- [ ] `s6-13` Delivery fees. — ⬜ not started
-- [ ] `s6-14` Minimum order rules. — ⬜ not started
-- [ ] `s6-15` Multiple addresses. — ⬜ not started
-- [ ] `s6-16` Delivery scheduling. — ⬜ not started
-- [ ] `s6-17` Pickup scheduling. — ⬜ not started
-- [ ] `s6-18` Order summary. — ⬜ not started
-- [ ] `s6-19` Checkout validation. — ⬜ not started
-- [ ] `s6-20` Payment confirmation. — ⬜ not started
-- [ ] `s6-21` Order tracking. — ⬜ not started
+- [x] `s6-1` — ✅ done and working — the cart survives a reload in localStorage; prices are re-read from the menu
+- [x] `s6-2` — ✅ done and working — add and remove lines in the cart drawer
+- [x] `s6-3` — ✅ done and working — quantity stepper per line, capped at 20
+- [ ] `s6-4` — 🟡 partially working — add-ons are offered; removing an ingredient is not
+- [x] `s6-5` — ✅ done and working — sizes come from product_variants with their price deltas
+- [x] `s6-6` — ✅ done and working — extra groups from modifier_groups
+- [ ] `s6-7` — 🟡 partially working — one notes field per order; no per-line instructions
+- [x] `s6-8` — ✅ done and working — coupon code checked against the real coupon before the order is sent
+- [ ] `s6-9` — 🟡 partially working — gift cards can be redeemed at the counter; the storefront does not take a card code yet
+- [ ] `s6-10` — 🟡 partially working — points are redeemed at the counter and shown in the portal; not in the cart
+- [x] `s6-11` — ✅ done and working — tax computed on net + service, from the branch rates
+- [x] `s6-12` — ✅ done and working — service charge from the branch rate
+- [x] `s6-13` — ✅ done and working — delivery fee from the chosen zone
+- [x] `s6-14` — ✅ done and working — each delivery zone carries a minimum order and checkout refuses below it
+- [x] `s6-15` — ✅ done and working — saved addresses from the customer account appear at checkout
+- [x] `s6-16` — ✅ done and working — delivery scheduling: half-hour slots inside branch hours, validated on the server
+- [x] `s6-17` — ✅ done and working — pickup scheduling: same slots, and a past or out-of-hours time is refused
+- [x] `s6-18` — ✅ done and working — order summary with items, discount, delivery, service, tax and total
+- [x] `s6-19` — ✅ done and working — name, phone, address, zone minimum, coupon and schedule are all validated
+- [ ] `s6-20` — 🟡 partially working — payment is cash on delivery or at the counter; no online payment gateway
+- [x] `s6-21` — ✅ done and working — order tracking with status, delivery progress and the review card
 
 ## Phase 5 — Reservations, tables, POS, waiter app
 

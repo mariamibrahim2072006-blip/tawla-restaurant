@@ -1187,6 +1187,53 @@ async function handleRequest(req) {
     return json({ ok: true }, 201);
   }
 
+  // Checkout options for the storefront: delivery zones with their fee and
+  // minimum, and the next two days of pickup/delivery slots inside branch hours.
+  if (path === '/public/checkout-options' && method === 'GET') {
+    const [branch] = await db()`select id, name from branches where active = true and deleted_at is null order by id limit 1`;
+    const branchId = branch ? branch.id : null;
+    const zones = (branchId
+      ? await db()`select id, name, fee, min_order, eta_min, free_over from delivery_zones
+          where active = true and branch_id = ${branchId} order by id`.catch(() => [])
+      : await db()`select id, name, fee, min_order, eta_min, free_over from delivery_zones
+          where active = true order by id`.catch(() => []));
+    const slots = [];
+    const now = Date.now();
+    for (let day = 0; day < 2; day += 1) {
+      const d = new Date(now + day * 86400000);
+      const dateStr = d.toLocaleDateString('en-CA', { timeZone: TZ });
+      const h = await hoursFor(branchId, dateStr);
+      if (h.closed) continue;
+      const [openH, openM] = String(h.opens).split(':').map(Number);
+      const [closeH, closeM] = String(h.closes).split(':').map(Number);
+      let cursor = new Date(`${dateStr}T00:00:00`);
+      cursor.setHours(openH, openM, 0, 0);
+      const end = new Date(`${dateStr}T00:00:00`);
+      end.setHours(closeH, closeM, 0, 0);
+      if (end <= cursor) end.setDate(end.getDate() + 1);   // closes after midnight
+      // Slots are every half hour, at least 30 minutes from now.
+      while (cursor < end) {
+        if (cursor.getTime() > now + 30 * 60000) {
+          slots.push({
+            at: cursor.toISOString(),
+            label: cursor.toLocaleString('ar-EG', { timeZone: TZ, weekday: 'short', hour: '2-digit', minute: '2-digit' }),
+            day: dateStr,
+          });
+        }
+        cursor = new Date(cursor.getTime() + 30 * 60000);
+        if (slots.length >= 96) break;
+      }
+      if (slots.length >= 96) break;
+    }
+    const st = await getSettings();
+    return json({
+      zones: zones.map((z) => ({ id: z.id, name: z.name, fee: Number(z.fee), min_order: Number(z.min_order || 0), eta_min: z.eta_min, free_over: z.free_over ? Number(z.free_over) : null })),
+      slots,
+      default_fee: num(st.delivery_fee, 25),
+      branch: branch ? branch.name : null,
+    });
+  }
+
   // A sitemap and a robots file for the storefront, so the site can be indexed.
   if (path === '/sitemap.xml' && method === 'GET') {
     const base = 'https://' + (req.headers.get('host') || 'tawla-restaurant.vercel.app');
@@ -1251,6 +1298,32 @@ Sitemap: ${base}/sitemap.xml
     const address = type === 'delivery' ? String(body.address || '').trim() : '';
     if (type === 'delivery' && address.length < 8) return json({ error: 'العنوان مطلوب للتوصيل' }, 400);
 
+    // A scheduled order must be in the future and inside the branch's opening hours.
+    let scheduledFor = null;
+    if (body.scheduled_for) {
+      const when = new Date(String(body.scheduled_for));
+      if (Number.isNaN(when.getTime())) return json({ error: 'ميعاد الطلب غير صحيح' }, 400);
+      if (when.getTime() < Date.now() + 15 * 60000) return json({ error: 'اختار ميعاد بعد ربع ساعة على الأقل' }, 400);
+      if (when.getTime() > Date.now() + 7 * 86400000) return json({ error: 'التسليم المجدول لحد أسبوع قدام' }, 400);
+      const [webBranchRow] = await db()`select id from branches where active = true and deleted_at is null order by id limit 1`;
+      const hours = await hoursFor(webBranchRow ? webBranchRow.id : null, when.toLocaleDateString('en-CA', { timeZone: TZ }));
+      if (hours.closed) return json({ error: 'المطعم مقفول في اليوم ده' }, 400);
+      const minutes = Number(when.toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).replace(':', ''));
+      const open = Number(String(hours.opens).replace(':', '').slice(0, 4));
+      const close = Number(String(hours.closes).replace(':', '').slice(0, 4));
+      const inside = close > open ? minutes >= open && minutes <= close : minutes >= open || minutes <= close;
+      if (!inside) return json({ error: `المواعيد من ${String(hours.opens).slice(0, 5)} لـ ${String(hours.closes).slice(0, 5)}` }, 400);
+      scheduledFor = when.toISOString();
+    }
+
+    // Delivery zones carry their own fee and minimum order; the storefront cannot
+    // pick a zone that does not cover the basket.
+    let zone = null;
+    if (type === 'delivery' && body.zone_id) {
+      [zone] = await db()`select id, name, fee, min_order from delivery_zones where id = ${num(body.zone_id)} and active = true`;
+      if (!zone) return json({ error: 'منطقة التوصيل غير متاحة' }, 400);
+    }
+
     // The cart may choose a size and add-ons; every price is read from the database.
     const priced = await pricePublicCart(items);
     if (priced.error) return json({ error: priced.error }, 400);
@@ -1258,7 +1331,7 @@ Sitemap: ${base}/sitemap.xml
 
     // The coupon is checked before anything is written, so a bad code never leaves
     // an empty order behind.
-    const deliveryFeePreview = type === 'delivery' ? num((await getSettings()).delivery_fee, 0) : 0;
+    const deliveryFeePreview = type === 'delivery' ? (zone ? Number(zone.fee) : num((await getSettings()).delivery_fee, 0)) : 0;
     const preSub = lines.reduce((sum, l) => sum + l.unit * l.qty, 0);
     let coupon = null;
     let couponDiscount = 0;
@@ -1274,9 +1347,14 @@ Sitemap: ${base}/sitemap.xml
       return json({ error: 'الطلب من الموقع متوقف حالياً، كلّمنا على الهاتف' }, 503);
     }
     const [webBranch] = await db()`select id from branches where active = true and deleted_at is null order by id limit 1`;
-    const [order] = await db()`insert into orders (type, status, notes, customer_name, customer_phone, delivery_address, source, source_ip, branch_id)
+    if (type === 'delivery' && zone && Number(zone.min_order) > 0 && preSub < Number(zone.min_order)) {
+      return json({ error: `أقل قيمة للتوصيل في ${zone.name} هي ${Number(zone.min_order)} ج.م` }, 400);
+    }
+    // A signed-in customer's order is linked to the account, so the portal shows it.
+    const webCustomer = await currentCustomer(req).catch(() => null);
+    const [order] = await db()`insert into orders (type, status, notes, customer_name, customer_phone, delivery_address, source, source_ip, branch_id, scheduled_for, customer_id)
       values (${type}, 'open', ${body.notes ? String(body.notes).slice(0, 300) : null}, ${name.slice(0, 80)}, ${phone}, ${address || null}, 'web', ${ip},
-        ${webBranch ? webBranch.id : null}::int)
+        ${webBranch ? webBranch.id : null}::int, ${scheduledFor}::timestamptz, ${webCustomer ? webCustomer.id : null}::int)
       returning id`;
     for (const l of lines) {
       await db()`insert into order_items (order_id, item_id, name, price, qty, variant_name, options)
@@ -1294,7 +1372,7 @@ Sitemap: ${base}/sitemap.xml
     const netSub = Math.max(0, subNum - couponDiscount - promoDiscount);
     const webRates = await branchRates(webBranch ? webBranch.id : null, st);
     const service = Math.round(netSub * (webRates.service_rate / 100) * 100) / 100;
-    const deliveryFee = sitePromo.free_delivery ? 0 : (type === 'delivery' ? num(st.delivery_fee, 0) : 0);
+    const deliveryFee = sitePromo.free_delivery ? 0 : (type === 'delivery' ? (zone ? Number(zone.fee) : num(st.delivery_fee, 0)) : 0);
     const tax = Math.round((netSub + service + deliveryFee) * (webRates.tax_rate / 100) * 100) / 100;
     const total = Math.round((netSub + service + tax + deliveryFee) * 100) / 100;
     await db()`update orders set code = ${orderCode(order.id)}, subtotal = ${subNum}, discount = ${couponDiscount + promoDiscount},

@@ -52,6 +52,11 @@ export default function Storefront() {
   const [coupon, setCoupon] = useState('');
   const [couponInfo, setCouponInfo] = useState<{ valid?: boolean; discount?: number; error?: string } | null>(null);
   const [couponBusy, setCouponBusy] = useState(false);
+  const [zones, setZones] = useState<{ id: number; name: string; fee: number; min_order: number; eta_min: number | null }[]>([]);
+  const [slots, setSlots] = useState<{ at: string; label: string }[]>([]);
+  const [zoneId, setZoneId] = useState<number | null>(null);
+  const [scheduledFor, setScheduledFor] = useState('');
+  const [savedAddresses, setSavedAddresses] = useState<{ id: number; label: string | null; line1: string; area: string | null; city: string | null; is_default: boolean }[]>([]);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [placed, setPlaced] = useState<{ code: string; total: string; status: string } | null>(null);
@@ -97,6 +102,9 @@ export default function Storefront() {
         setHours(siteRes.hours || []);
         setReviews(rev.reviews || []);
         setRating({ average: rev.average || 0, count: rev.count || 0 });
+        const opts = await get<{ zones: any[]; slots: any[] }>('/public/checkout-options').catch(() => ({ zones: [], slots: [] }));
+        setZones(opts.zones || []);
+        setSlots(opts.slots || []);
         const [off, bn] = await Promise.all([
           get<{ offers: { name: string; message: string }[] }>('/public/offers').catch(() => ({ offers: [] })),
           get<{ banners: any[] }>('/public/banners').catch(() => ({ banners: [] })),
@@ -135,6 +143,21 @@ export default function Storefront() {
     }
     setLines(restored);
   }, [items]);
+
+  useEffect(() => {
+    if (drawer !== 'checkout') return;
+    const token = (() => { try { return localStorage.getItem('tawla-customer-token') || ''; } catch { return ''; } })();
+    if (!token) { setSavedAddresses([]); return; }
+    fetch(`${apiBase}/public/account/addresses`, { headers: { authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : { addresses: [] }))
+      .then((b) => {
+        const list = b.addresses || [];
+        setSavedAddresses(list);
+        const def = list.find((a: any) => a.is_default) || list[0];
+        if (def && !address) setAddress([def.line1, def.area, def.city].filter(Boolean).join('، '));
+      })
+      .catch(() => setSavedAddresses([]));
+  }, [drawer]);
 
   useEffect(() => {
     const saved: SavedLine[] = lines.map((l) => ({
@@ -248,7 +271,8 @@ export default function Storefront() {
   const netSub = Math.max(0, subtotal - couponDiscount);
   const service = settings ? (netSub * Number(settings.service_rate)) / 100 : 0;
   const tax = settings ? ((netSub + service) * Number(settings.tax_rate)) / 100 : 0;
-  const delivery = type === 'delivery' ? Number(settings?.delivery_fee || 0) : 0;
+  const chosenZone = zones.find((z) => z.id === zoneId) || null;
+  const delivery = type === 'delivery' ? (chosenZone ? chosenZone.fee : Number(settings?.delivery_fee || 0)) : 0;
   const total = netSub + service + tax + delivery;
   const count = lines.reduce((s, l) => s + l.qty, 0);
 
@@ -282,6 +306,8 @@ export default function Storefront() {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           type, customer_name: name, customer_phone: phone, address, notes,
+          zone_id: type === 'delivery' && zoneId ? zoneId : undefined,
+          scheduled_for: scheduledFor || undefined,
           items: lines.map((l) => ({
             item_id: l.item.id, qty: l.qty,
             variant_id: l.variant ? l.variant.id : undefined,
@@ -699,10 +725,49 @@ export default function Storefront() {
                   <label className="label">رقم الهاتف</label>
                   <input value={phone} onChange={(e) => setPhone(e.target.value)} className="field num" dir="ltr" placeholder="01xxxxxxxxx" />
                 </div>
+                {type === 'delivery' && zones.length > 0 && (
+                  <div>
+                    <label className="label">منطقة التوصيل</label>
+                    <select className="field" value={zoneId ?? ''} onChange={(e) => setZoneId(e.target.value ? Number(e.target.value) : null)}>
+                      <option value="">اختار المنطقة</option>
+                      {zones.map((z) => (
+                        <option key={z.id} value={z.id}>{z.name} · {money(z.fee, currency)}{z.min_order > 0 ? ` · أقل طلب ${money(z.min_order, currency)}` : ''}</option>
+                      ))}
+                    </select>
+                    {chosenZone && chosenZone.min_order > 0 && subtotal < chosenZone.min_order && (
+                      <p className="text-[11px] font-bold text-rose-600 mt-1">أقل قيمة للطلب في {chosenZone.name}: {money(chosenZone.min_order, currency)}</p>
+                    )}
+                  </div>
+                )}
+                {type === 'delivery' && savedAddresses.length > 0 && (
+                  <div>
+                    <label className="label">عناوينك المحفوظة</label>
+                    <select
+                      className="field"
+                      defaultValue=""
+                      onChange={(e) => {
+                        const a = savedAddresses.find((x) => String(x.id) === e.target.value);
+                        if (a) setAddress([a.line1, a.area, a.city].filter(Boolean).join('، '));
+                      }}
+                    >
+                      <option value="">اختار عنوان</option>
+                      {savedAddresses.map((a) => <option key={a.id} value={a.id}>{a.label || a.line1} — {a.line1}</option>)}
+                    </select>
+                  </div>
+                )}
                 {type === 'delivery' && (
                   <div>
                     <label className="label">العنوان</label>
                     <textarea value={address} onChange={(e) => setAddress(e.target.value)} className="field" rows={2} />
+                  </div>
+                )}
+                {slots.length > 0 && (
+                  <div>
+                    <label className="label">ميعاد {type === 'delivery' ? 'التوصيل' : 'الاستلام'}</label>
+                    <select className="field" value={scheduledFor} onChange={(e) => setScheduledFor(e.target.value)}>
+                      <option value="">في أقرب وقت</option>
+                      {slots.map((sl) => <option key={sl.at} value={sl.at}>{sl.label}</option>)}
+                    </select>
                   </div>
                 )}
                 <div>

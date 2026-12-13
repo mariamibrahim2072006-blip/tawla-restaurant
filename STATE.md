@@ -927,3 +927,17 @@ Section 3 is built: 51 items, 47 done and 4 partial, all recorded in
 
 Next: section 4 (the customer portal) — accounts, addresses, favourites, order and
 reservation history, loyalty, coupons, notifications, complaints.
+
+## Phase 4 — ordering, checkout and tracking (13 December 2026)
+
+- `GET /api/public/checkout-options`: delivery zones with fee and minimum, plus the
+  next two days of half-hour pickup/delivery slots computed from branch hours.
+- `POST /api/public/orders` now accepts `scheduled_for` (validated: at least 15
+  minutes ahead, inside branch hours, at most a week ahead) and `zone_id` (fee and
+  minimum order come from the zone), and links the order to the signed-in customer.
+- Storefront checkout: delivery zone picker with its fee and minimum, saved
+  addresses from the customer account, and a schedule picker (في أقرب وقت or a
+  real slot).
+- Verified against the live database: options return 3 zones and 34 slots; a past
+  time and a date a month out are both refused with Arabic messages; a real slot
+  creates ORD-1193 with its scheduled time (test order deleted afterwards).
