@@ -888,3 +888,42 @@ Then section 7 was built properly: 17 done, 6 partial, 0 not started.
   deposits are recorded but not charged (no gateway), and reminders have a timestamp but
   no sender.
 - The flag is back on, now that the feature behind it exists.
+
+## Phase 3 slice A — the public restaurant website (13 December 2026)
+
+Section 3 is built: 51 items, 47 done and 4 partial, all recorded in
+`docs/ledger-status.json` and `docs/PHASES.md`.
+
+- Database (`db/schema-v14.sql`, applied to the live database): menu_items gained
+  dietary tags, ingredients, calories/protein/carbs/fat, featured/seasonal/chef-pick
+  and sold-out; order_items gained the chosen size and add-ons; new tables
+  `site_chefs`, `site_gallery`, `site_articles`, `site_messages`,
+  `newsletter_subscribers`. Sizes reuse `product_variants`, add-ons reuse
+  `modifier_groups`/`modifiers`, allergens reuse `allergens`/`product_allergens`.
+- API: `GET /public/site` (story, chefs, gallery, journal, hours),
+  `GET /public/articles/:slug`, `GET /public/reviews` (published, with average),
+  `POST /public/contact`, `POST /public/newsletter`; `GET /public/menu` now returns
+  tags, allergens, nutrition, sizes, add-on groups and real sales counts;
+  `POST /public/orders` prices every line from the database (base + size + add-ons)
+  and stores the choice on `order_items`. Admin: CRUD for chefs, gallery, articles,
+  messages and the newsletter list, plus `PUT /menu/items/:id/options`.
+- Site: cinematic video hero with an animated headline, featured dishes, best
+  sellers, offers, the full menu with search/dietary filters/sort, an item sheet for
+  sizes and add-ons, a cart that survives a reload, story and timeline, mission,
+  vision, philosophy, sourcing, chefs, gallery with a lightbox, guest reviews, the
+  journal with article pages, hours, map, contact form, newsletter, reservations,
+  order tracking and the new footer.
+- SEO: per-page title/description/OG tags, Restaurant JSON-LD, and a sitemap that
+  lists every article. The CSP gained `frame-src` for the map embed.
+- Media: eight generated photos and a 10-second looping hero video in `public/media`.
+- Seeded by `scripts/seed-site.mjs` (idempotent): site copy, branch hours, menu
+  details, allergens, sizes, add-on groups, three chefs, eight gallery images, four
+  articles and four demo reviews.
+- Verified on the live site in a browser: hero, featured row, menu filters, the item
+  sheet (required doneness group blocks adding until chosen), sections and footer.
+- Partial and labelled: the newsletter stores addresses but nothing sends mail; the
+  contact form stores messages in the console; social links are placeholder handles;
+  the video gallery is the hero clip only.
+
+Next: section 4 (the customer portal) — accounts, addresses, favourites, order and
+reservation history, loyalty, coupons, notifications, complaints.

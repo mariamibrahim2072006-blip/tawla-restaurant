@@ -563,57 +563,57 @@ Section status: ⬜ not started — Acceptance checklist; each line is re-tested
 
 ### §3 PUBLIC RESTAURANT WEBSITE
 
-- [ ] `s3-1` Cinematic hero section. — ⬜ not started
-- [ ] `s3-2` Background video. — ⬜ not started
-- [ ] `s3-3` Animated headline. — ⬜ not started
-- [ ] `s3-4` Featured dishes. — ⬜ not started
-- [ ] `s3-5` Best sellers. — ⬜ not started
-- [ ] `s3-6` Special offers. — ⬜ not started
-- [ ] `s3-7` Seasonal collections. — ⬜ not started
-- [ ] `s3-8` Chef recommendations. — ⬜ not started
-- [ ] `s3-9` Restaurant story. — ⬜ not started
-- [ ] `s3-10` Food gallery. — ⬜ not started
-- [ ] `s3-11` Customer reviews. — ⬜ not started
-- [ ] `s3-12` Opening hours. — ⬜ not started
-- [ ] `s3-13` Location map. — ⬜ not started
-- [ ] `s3-14` Newsletter. — ⬜ not started
-- [ ] `s3-15` Social media links. — ⬜ not started
-- [ ] `s3-16` Footer. — ⬜ not started
-- [ ] `s3-17` Restaurant history. — ⬜ not started
-- [ ] `s3-18` Brand story. — ⬜ not started
-- [ ] `s3-19` Mission and vision. — ⬜ not started
-- [ ] `s3-20` Chef profiles. — ⬜ not started
-- [ ] `s3-21` Restaurant philosophy. — ⬜ not started
-- [ ] `s3-22` Food quality and sourcing. — ⬜ not started
-- [ ] `s3-23` Dynamic categories. — ⬜ not started
-- [ ] `s3-24` Food cards. — ⬜ not started
-- [ ] `s3-25` Product search. — ⬜ not started
-- [ ] `s3-26` Advanced filtering. — ⬜ not started
-- [ ] `s3-27` Dietary preferences. — ⬜ not started
-- [ ] `s3-28` Allergens. — ⬜ not started
-- [ ] `s3-29` Ingredients. — ⬜ not started
-- [ ] `s3-30` Food customization. — ⬜ not started
-- [ ] `s3-31` Multiple sizes. — ⬜ not started
-- [ ] `s3-32` Add-ons. — ⬜ not started
-- [ ] `s3-33` Prices. — ⬜ not started
-- [ ] `s3-34` Availability. — ⬜ not started
-- [ ] `s3-35` Recommendations. — ⬜ not started
-- [ ] `s3-36` Nutritional information. — ⬜ not started
-- [ ] `s3-37` Food photography. — ⬜ not started
-- [ ] `s3-38` Restaurant interior. — ⬜ not started
-- [ ] `s3-39` Chef gallery. — ⬜ not started
-- [ ] `s3-40` Videos. — ⬜ not started
-- [ ] `s3-41` Interactive lightbox. — ⬜ not started
-- [ ] `s3-42` Contact form. — ⬜ not started
-- [ ] `s3-43` Google Maps integration. — ⬜ not started
-- [ ] `s3-44` Phone and email. — ⬜ not started
-- [ ] `s3-45` Social media. — ⬜ not started
-- [ ] `s3-46` Business hours. — ⬜ not started
-- [ ] `s3-47` Articles. — ⬜ not started
-- [ ] `s3-48` Food stories. — ⬜ not started
-- [ ] `s3-49` Recipes. — ⬜ not started
-- [ ] `s3-50` Restaurant news. — ⬜ not started
-- [ ] `s3-51` SEO-friendly pages. — ⬜ not started
+- [x] `s3-1` — ✅ done and working — cinematic hero with the restaurant video, dark gradient and the brand mark
+- [x] `s3-2` — ✅ done and working — a 10-second looping hero video (three scenes, cross-faded) served from /media/hero.mp4 with a poster
+- [x] `s3-3` — ✅ done and working — the headline rises in on load (CSS animation, respects prefers-reduced-motion)
+- [x] `s3-4` — ✅ done and working — featured dishes section reads is_featured and chef_pick from the menu
+- [x] `s3-5` — ✅ done and working — best sellers ordered by real paid sales from order_items
+- [x] `s3-6` — ✅ done and working — live in-app campaigns show above the menu
+- [x] `s3-7` — ✅ done and working — seasonal dishes carry is_seasonal and show a موسم chip and section
+- [x] `s3-8` — ✅ done and working — chef picks carry chef_pick and appear in the featured row
+- [x] `s3-9` — ✅ done and working — story section from settings brand_story/about_text with the interior photo
+- [x] `s3-10` — ✅ done and working — gallery grid from site_gallery with food, interior and chef photos
+- [x] `s3-11` — ✅ done and working — published guest reviews with the real average and count
+- [x] `s3-12` — ✅ done and working — opening hours from branch_hours, today highlighted
+- [x] `s3-13` — ✅ done and working — Google Maps embed from the address (frame-src added to the CSP)
+- [x] `s3-14` — 🟡 partially working — email stored in newsletter_subscribers; nothing is sent (no mail provider)
+- [x] `s3-15` — 🟡 partially working — instagram, facebook, tiktok and whatsapp links from settings (placeholder handles to replace)
+- [x] `s3-16` — ✅ done and working — four-column footer with the menu, contact, social and allergy notice
+- [x] `s3-17` — ✅ done and working — history timeline from settings history_text
+- [x] `s3-18` — ✅ done and working — brand story from settings brand_story
+- [x] `s3-19` — ✅ done and working — mission and vision cards from settings
+- [x] `s3-20` — ✅ done and working — chef profiles from site_chefs (name, role, bio, photo)
+- [x] `s3-21` — ✅ done and working — philosophy card from settings
+- [x] `s3-22` — ✅ done and working — sourcing strip from settings sourcing_text
+- [x] `s3-23` — ✅ done and working — categories come from the categories table
+- [x] `s3-24` — ✅ done and working — food cards show price, tags, calories and prep time, sold-out state
+- [x] `s3-25` — ✅ done and working — search over name, description and ingredients
+- [x] `s3-26` — ✅ done and working — category, dietary and sort filters (default, popular, price)
+- [x] `s3-27` — ✅ done and working — dietary tags on the item and filter chips
+- [x] `s3-28` — ✅ done and working — allergens per dish from product_allergens, shown in the item sheet
+- [x] `s3-29` — ✅ done and working — ingredients per dish from menu_items.ingredients
+- [x] `s3-30` — ✅ done and working — item sheet for sizes and add-ons before adding to the cart
+- [x] `s3-31` — ✅ done and working — sizes from product_variants with price deltas
+- [x] `s3-32` — ✅ done and working — add-on groups from modifier_groups/modifiers
+- [x] `s3-33` — ✅ done and working — prices are base + size + add-ons, recomputed on the server from the rows
+- [x] `s3-34` — ✅ done and working — sold_out hides ordering and shows غير متاح
+- [x] `s3-35` — ✅ done and working — يناسب طلبك suggests dishes from the cart categories by sales
+- [x] `s3-36` — ✅ done and working — calories, protein, carbs and fat per dish in the item sheet
+- [x] `s3-37` — ✅ done and working — food photography generated for the hero, featured dishes and gallery
+- [x] `s3-38` — ✅ done and working — interior photo in the story and gallery
+- [x] `s3-39` — ✅ done and working — chef photos in the chefs section and gallery
+- [x] `s3-40` — 🟡 partially working — the hero video plays on the site; a gallery of video clips is not built
+- [x] `s3-41` — ✅ done and working — gallery lightbox with next/previous
+- [x] `s3-42` — 🟡 partially working — contact form writes site_messages; nothing is emailed (no provider)
+- [x] `s3-43` — ✅ done and working — map embed from the address
+- [x] `s3-44` — ✅ done and working — phone and email in the header, visit section and footer
+- [x] `s3-45` — 🟡 partially working — social links in the visit section and footer
+- [x] `s3-46` — ✅ done and working — business hours table with today marked
+- [x] `s3-47` — ✅ done and working — journal section lists published articles
+- [x] `s3-48` — ✅ done and working — story articles open on their own page with meta and structured data
+- [x] `s3-49` — ✅ done and working — recipe articles (kind=recipe) render the same way
+- [x] `s3-50` — ✅ done and working — news articles (kind=news) render the same way
+- [x] `s3-51` — ✅ done and working — per-page title/description/OG tags, Restaurant JSON-LD, sitemap with article URLs
 
 ### §4 CUSTOMER MANAGEMENT PORTAL
 

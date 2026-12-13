@@ -4,3 +4,5 @@ dist
 .netlify
 *.log
 backups/
+.vercel
+.env*

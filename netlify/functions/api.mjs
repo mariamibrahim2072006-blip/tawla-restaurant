@@ -240,6 +240,56 @@ async function getSettings() {
   return out;
 }
 
+// Prices a storefront cart from the database: base price + chosen size + add-ons.
+// Only ids are read from the request; every price comes from a row.
+async function pricePublicCart(lines) {
+  const ids = [...new Set(lines.map((l) => num(l.item_id)).filter(Boolean))];
+  if (!ids.length) return { error: 'أضف صنفاً واحداً على الأقل' };
+  const menu = await db()`select id, name, price, category_id, active, sold_out from menu_items
+    where id = any(${ids}::int[]) and deleted_at is null`;
+  if (menu.length !== ids.length) return { error: 'أحد الأصناف غير متاح' };
+  const byId = new Map(menu.map((m) => [Number(m.id), m]));
+  if (menu.some((m) => m.active === false)) return { error: 'أحد الأصناف غير متاح' };
+  if (menu.some((m) => m.sold_out === true)) return { error: 'أحد الأصناف خلص النهارده' };
+  const variantIds = [...new Set(lines.map((l) => num(l.variant_id)).filter(Boolean))];
+  const modIds = [...new Set(lines.flatMap((l) => (Array.isArray(l.modifiers) ? l.modifiers.map(num) : [])).filter(Boolean))];
+  const variants = variantIds.length
+    ? await db()`select id, product_id, name, price_delta from product_variants where id = any(${variantIds}::int[]) and active = true`
+    : [];
+  const mods = modIds.length
+    ? await db()`select m.id, m.group_id, m.name, m.price_delta, g.name as group_name, pg.product_id
+        from modifiers m join modifier_groups g on g.id = m.group_id
+        join product_modifier_groups pg on pg.group_id = g.id
+        where m.id = any(${modIds}::int[]) and m.active = true`
+    : [];
+  const vById = new Map(variants.map((v) => [Number(v.id), v]));
+  const mById = new Map(mods.map((m) => [Number(m.id), m]));
+  const out = [];
+  for (const l of lines) {
+    const m = byId.get(num(l.item_id));
+    if (!m) return { error: 'أحد الأصناف غير متاح' };
+    const qty = Math.max(1, Math.min(20, num(l.qty, 1)));
+    let unit = Number(m.price);
+    let variantName = null;
+    const addons = [];
+    if (l.variant_id) {
+      const v = vById.get(num(l.variant_id));
+      if (!v || Number(v.product_id) !== Number(m.id)) return { error: 'الحجم المختار غير متاح' };
+      unit += Number(v.price_delta);
+      variantName = v.name;
+    }
+    for (const id of (Array.isArray(l.modifiers) ? l.modifiers : [])) {
+      const md = mById.get(num(id));
+      if (!md || Number(md.product_id) !== Number(m.id)) return { error: 'الإضافة المختارة غير متاحة' };
+      if (addons.some((a) => a.group === md.group_name)) return { error: 'اختر إضافة واحدة من كل نوع' };
+      unit += Number(md.price_delta);
+      addons.push({ group: md.group_name, name: md.name, price: Number(md.price_delta) });
+    }
+    out.push({ item: m, qty, unit: Math.round(unit * 100) / 100, variant_name: variantName, addons });
+  }
+  return { lines: out };
+}
+
 // The token carries a staff id, but the accounting tables reference users. The
 // two rows are linked by name at login, so resolve the users row once per call.
 async function userIdOf(auth) {
@@ -901,13 +951,61 @@ async function handleRequest(req) {
     });
   }
 
+  // The public menu carries everything the site shows: dietary tags, allergens,
+  // ingredients, nutrition, sizes, add-ons and how often a dish has been ordered.
   if (path === '/public/menu' && method === 'GET') {
-    const [categories, items] = await Promise.all([
+    const [categories, items, variants, groups, mods, allergens, sales] = await Promise.all([
       db()`select id, name from categories order by sort, id`,
-      db()`select id, category_id, name, description, price, image_url, prep_minutes
+      db()`select id, category_id, name, description, price, image_url, prep_minutes,
+               dietary_tags, ingredients, calories, protein, carbs, fat,
+               is_featured, is_seasonal, chef_pick, sold_out
              from menu_items where active = true and deleted_at is null order by sort, id`,
+      db()`select id, product_id, name, price_delta from product_variants where active = true order by price_delta, id`,
+      db()`select g.id, g.name, g.min_select, g.max_select, g.required, pg.product_id
+             from product_modifier_groups pg join modifier_groups g on g.id = pg.group_id order by g.id`,
+      db()`select id, group_id, name, price_delta from modifiers where active = true order by id`,
+      db()`select pa.product_id, a.name from product_allergens pa join allergens a on a.id = pa.allergen_id order by a.name`,
+      db()`select oi.item_id, sum(oi.qty)::int as sold from order_items oi
+             join orders o on o.id = oi.order_id where o.status = 'paid' group by oi.item_id`,
     ]);
-    return json({ categories, items });
+    const soldOf = new Map(sales.map((r) => [Number(r.item_id), Number(r.sold)]));
+    const vByItem = new Map();
+    for (const v of variants) {
+      const k = Number(v.product_id);
+      if (!vByItem.has(k)) vByItem.set(k, []);
+      vByItem.get(k).push({ id: v.id, name: v.name, price_delta: Number(v.price_delta) });
+    }
+    const modsByGroup = new Map();
+    for (const m of mods) {
+      const k = Number(m.group_id);
+      if (!modsByGroup.has(k)) modsByGroup.set(k, []);
+      modsByGroup.get(k).push({ id: m.id, name: m.name, price_delta: Number(m.price_delta) });
+    }
+    const groupsByItem = new Map();
+    for (const g of groups) {
+      const k = Number(g.product_id);
+      if (!groupsByItem.has(k)) groupsByItem.set(k, []);
+      groupsByItem.get(k).push({
+        id: g.id, name: g.name, required: g.required, min: g.min_select, max: g.max_select,
+        options: modsByGroup.get(Number(g.id)) || [],
+      });
+    }
+    const allergensByItem = new Map();
+    for (const a of allergens) {
+      const k = Number(a.product_id);
+      if (!allergensByItem.has(k)) allergensByItem.set(k, []);
+      allergensByItem.get(k).push(a.name);
+    }
+    const out = items.map((it) => ({
+      ...it,
+      price: Number(it.price),
+      dietary_tags: it.dietary_tags || [],
+      allergens: allergensByItem.get(Number(it.id)) || [],
+      variants: vByItem.get(Number(it.id)) || [],
+      modifier_groups: groupsByItem.get(Number(it.id)) || [],
+      sold: soldOf.get(Number(it.id)) || 0,
+    }));
+    return json({ categories, items: out });
   }
 
   // Offers a campaign puts on the storefront. This is the one channel that really delivers
@@ -987,11 +1085,115 @@ async function handleRequest(req) {
     return json({ banners: rows });
   }
 
+  // Everything the public site needs in one call: the story, the people, the
+  // gallery and the journal. Settings hold the copy, the tables hold the lists.
+  if (path === '/public/site' && method === 'GET') {
+    const st = await getSettings();
+    const [chefs, gallery, articles, hours] = await Promise.all([
+      db()`select id, name, role, bio, image_url from site_chefs where active = true order by sort, id`,
+      db()`select id, title, kind, image_url, caption from site_gallery where active = true order by sort, id`,
+      db()`select slug, title, kind, excerpt, image_url, published_at from site_articles
+           where active = true order by published_at desc limit 12`,
+      db()`select dow, opens, closes, closed from branch_hours order by dow`,
+    ]);
+    return json({
+      content: {
+        restaurant_name: st.restaurant_name || 'طاولة',
+        tagline: st.tagline || '',
+        hero_title: st.hero_title || '',
+        hero_subtitle: st.hero_subtitle || '',
+        about_text: st.about_text || '',
+        brand_story: st.brand_story || '',
+        history_text: st.history_text || '',
+        mission_text: st.mission_text || '',
+        vision_text: st.vision_text || '',
+        philosophy_text: st.philosophy_text || '',
+        sourcing_text: st.sourcing_text || '',
+        phone: st.phone || '',
+        email: st.email || '',
+        address: st.address || '',
+        hours: st.hours || '',
+        map_query: st.map_query || st.address || '',
+        currency: st.currency || 'ج.م',
+        social: {
+          instagram: st.instagram || '',
+          facebook: st.facebook || '',
+          tiktok: st.tiktok || '',
+          whatsapp: st.whatsapp || '',
+        },
+      },
+      chefs, gallery, articles, hours,
+    });
+  }
+
+  if (path.startsWith('/public/articles/') && method === 'GET') {
+    const slug = decodeURIComponent(path.replace('/public/articles/', '')).slice(0, 120);
+    const [article] = await db()`select slug, title, kind, excerpt, body, image_url, published_at
+      from site_articles where slug = ${slug} and active = true limit 1`;
+    return article ? json({ article }) : json({ error: 'المقال غير موجود' }, 404);
+  }
+
+  // Published guest reviews, newest first, with the average the site shows.
+  if (path === '/public/reviews' && method === 'GET') {
+    const [rows, agg] = await Promise.all([
+      db()`select r.id, r.rating, r.comment, r.created_at, r.reply, c.name as customer_name
+        from reviews r left join customers c on c.id = r.customer_id
+        where r.published = true order by r.created_at desc limit 9`,
+      db()`select count(*)::int as count, coalesce(round(avg(rating)::numeric, 1), 0) as average
+        from reviews where published = true`,
+    ]);
+    return json({
+      reviews: rows.map((r) => ({
+        id: r.id,
+        rating: Number(r.rating),
+        comment: r.comment,
+        reply: r.reply,
+        created_at: r.created_at,
+        name: (r.customer_name || 'ضيف').trim().split(/\s+/)[0],
+      })),
+      count: agg[0].count,
+      average: Number(agg[0].average),
+    });
+  }
+
+  // Contact form: the message lands in the console for the manager to answer.
+  if (path === '/public/contact' && method === 'POST') {
+    const ip = clientIp(req);
+    const [{ recent }] = await db()`select count(*)::int as recent from audit_logs
+      where action = 'public.contact' and ip = ${ip} and created_at > now() - interval '10 minutes'`;
+    if (recent >= 5) return json({ error: 'تم إرسال عدة رسائل من نفس الجهاز، حاول بعد قليل' }, 429);
+    const name = String(body.name || '').trim();
+    const message = String(body.body || '').trim();
+    const phone = String(body.phone || '').trim();
+    const email = String(body.email || '').trim();
+    if (name.length < 2) return json({ error: 'الاسم مطلوب' }, 400);
+    if (message.length < 10) return json({ error: 'اكتب رسالتك بالتفصيل' }, 400);
+    if (!phone && !email) return json({ error: 'سيب لنا رقم أو بريد للرد' }, 400);
+    if (phone && !/^[0-9+\s-]{8,20}$/.test(phone)) return json({ error: 'رقم الهاتف غير صحيح' }, 400);
+    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: 'البريد غير صحيح' }, 400);
+    const [row] = await db()`insert into site_messages (name, phone, email, subject, body)
+      values (${name.slice(0, 80)}, ${phone || null}, ${email.slice(0, 120) || null},
+              ${String(body.subject || '').slice(0, 120) || null}, ${message.slice(0, 2000)})
+      returning id`;
+    await audit(req, 'public.contact', { actorKind: 'customer', entity: 'site_message', entityId: row.id });
+    return json({ ok: true, id: row.id }, 201);
+  }
+
+  if (path === '/public/newsletter' && method === 'POST') {
+    const email = String(body.email || '').trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: 'البريد غير صحيح' }, 400);
+    await db()`insert into newsletter_subscribers (email) values (${email.slice(0, 160)})
+      on conflict (email) do update set active = true`;
+    return json({ ok: true }, 201);
+  }
+
   // A sitemap and a robots file for the storefront, so the site can be indexed.
   if (path === '/sitemap.xml' && method === 'GET') {
     const base = 'https://' + (req.headers.get('host') || 'tawla-restaurant.vercel.app');
     const [items] = await db()`select count(*)::int as n from menu_items where active = true and deleted_at is null`;
-    const urls = [`${base}/site`, `${base}/site?view=menu`, `${base}/site?view=track`];
+    const posts = await db()`select slug from site_articles where active = true order by published_at desc limit 200`;
+    const urls = [`${base}/site`, `${base}/site?view=menu`, `${base}/site?view=track`,
+      ...posts.map((p) => `${base}/site?article=${encodeURIComponent(p.slug)}`)];
     const body = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urls.map((u) => `  <url><loc>${u}</loc><changefreq>daily</changefreq><priority>0.8</priority></url>`).join('\n')}
@@ -1049,19 +1251,15 @@ Sitemap: ${base}/sitemap.xml
     const address = type === 'delivery' ? String(body.address || '').trim() : '';
     if (type === 'delivery' && address.length < 8) return json({ error: 'العنوان مطلوب للتوصيل' }, 400);
 
-    const ids = [...new Set(items.map((i) => num(i.item_id)))];
-    const menu = await db()`select id, name, price from menu_items
-      where id = any(${ids}::int[]) and active = true and deleted_at is null`;
-    if (menu.length !== ids.length) return json({ error: 'أحد الأصناف غير متاح' }, 400);
-    const byId = new Map(menu.map((m) => [Number(m.id), m]));
+    // The cart may choose a size and add-ons; every price is read from the database.
+    const priced = await pricePublicCart(items);
+    if (priced.error) return json({ error: priced.error }, 400);
+    const lines = priced.lines;
 
     // The coupon is checked before anything is written, so a bad code never leaves
     // an empty order behind.
     const deliveryFeePreview = type === 'delivery' ? num((await getSettings()).delivery_fee, 0) : 0;
-    const preSub = items.reduce((sum, i) => {
-      const m = byId.get(num(i.item_id));
-      return sum + (m ? Number(m.price) * num(i.qty, 1) : 0);
-    }, 0);
+    const preSub = lines.reduce((sum, l) => sum + l.unit * l.qty, 0);
     let coupon = null;
     let couponDiscount = 0;
     if (body.coupon) {
@@ -1080,20 +1278,17 @@ Sitemap: ${base}/sitemap.xml
       values (${type}, 'open', ${body.notes ? String(body.notes).slice(0, 300) : null}, ${name.slice(0, 80)}, ${phone}, ${address || null}, 'web', ${ip},
         ${webBranch ? webBranch.id : null}::int)
       returning id`;
-    for (const i of items) {
-      const m = byId.get(num(i.item_id));
-      await db()`insert into order_items (order_id, item_id, name, price, qty)
-        values (${order.id}, ${m.id}, ${m.name}, ${m.price}, ${num(i.qty, 1)})`;
+    for (const l of lines) {
+      await db()`insert into order_items (order_id, item_id, name, price, qty, variant_name, options)
+        values (${order.id}, ${l.item.id}, ${l.item.name}, ${l.unit}, ${l.qty}, ${l.variant_name},
+                ${l.addons.length ? JSON.stringify({ addons: l.addons }) : null}::jsonb)`;
     }
     const st = await getSettings();
     const [{ sub }] = await db()`select coalesce(sum(price * qty), 0) as sub from order_items where order_id = ${order.id}`;
     const subNum = Number(sub);
-    const promoMenu = await db()`select id, price, category_id from menu_items where id = any(${ids}::int[])`;
-    const promoById = new Map(promoMenu.map((m) => [Number(m.id), m]));
-    const promoLines = items.map((i) => {
-      const m = promoById.get(num(i.item_id));
-      return m ? { item_id: m.id, category_id: m.category_id, price: Number(m.price), qty: num(i.qty, 1) } : null;
-    }).filter(Boolean);
+    const promoLines = lines.map((l) => ({
+      item_id: Number(l.item.id), category_id: l.item.category_id, price: l.unit, qty: l.qty,
+    }));
     const sitePromo = computePromotions(await listActivePromotions(), promoLines, subNum, deliveryFeePreview);
     const promoDiscount = Math.min(subNum, sitePromo.discount);
     const netSub = Math.max(0, subNum - couponDiscount - promoDiscount);
@@ -1108,7 +1303,7 @@ Sitemap: ${base}/sitemap.xml
         coupon_id = ${coupon ? coupon.id : null}::int,
         service = ${service}, tax = ${tax}, delivery_fee = ${deliveryFee}, total = ${total}
       where id = ${order.id}`;
-    await deductStock(order.id, items.map((i) => ({ item_id: num(i.item_id), qty: num(i.qty, 1) })));
+    await deductStock(order.id, lines.map((l) => ({ item_id: Number(l.item.id), qty: l.qty })));
 
     // A web customer becomes a customer record, so the POS can recognise them next time.
     try {
@@ -1399,6 +1594,19 @@ Sitemap: ${base}/sitemap.xml
         hero_title: st.hero_title || '',
         hero_subtitle: st.hero_subtitle || '',
         about_text: st.about_text || '',
+        tagline: st.tagline || '',
+        brand_story: st.brand_story || '',
+        history_text: st.history_text || '',
+        mission_text: st.mission_text || '',
+        vision_text: st.vision_text || '',
+        philosophy_text: st.philosophy_text || '',
+        sourcing_text: st.sourcing_text || '',
+        email: st.email || '',
+        instagram: st.instagram || '',
+        facebook: st.facebook || '',
+        tiktok: st.tiktok || '',
+        whatsapp: st.whatsapp || '',
+        map_query: st.map_query || '',
         phone: st.phone || '',
         address: st.address || '',
         hours: st.hours || '',
@@ -1411,15 +1619,148 @@ Sitemap: ${base}/sitemap.xml
 
     if (path === '/site/content' && method === 'PATCH') {
       const allowed = ['restaurant_name', 'hero_title', 'hero_subtitle', 'about_text', 'phone', 'address', 'hours',
-        'seo_title', 'seo_description', 'seo_keywords', 'og_image'];
+        'seo_title', 'seo_description', 'seo_keywords', 'og_image',
+        // section 3: the story, the people and the ways to reach the restaurant
+        'tagline', 'brand_story', 'history_text', 'mission_text', 'vision_text', 'philosophy_text',
+        'sourcing_text', 'email', 'instagram', 'facebook', 'tiktok', 'whatsapp', 'map_query'];
+      const longKeys = new Set(['seo_description', 'about_text', 'brand_story', 'history_text', 'mission_text',
+        'vision_text', 'philosophy_text', 'sourcing_text']);
       for (const k of allowed) {
         if (body[k] === undefined) continue;
-        const v = String(body[k] ?? '').slice(0, k === 'seo_description' || k === 'about_text' ? 500 : 200);
+        const v = String(body[k] ?? '').slice(0, longKeys.has(k) ? 2000 : 200);
         await db()`insert into settings (key, value) values (${k}, ${v})
           on conflict (key) do update set value = excluded.value`;
       }
       await audit(req, 'site.content.update', { actor: auth.id, meta: { keys: Object.keys(body || {}) } });
       return json({ ok: true });
+    }
+
+    // ---------- site content: chefs, gallery, journal, messages (section 3) ----------
+    if (path === '/site/chefs' && method === 'GET') {
+      const rows = await db()`select * from site_chefs order by sort, id`;
+      return json({ chefs: rows, count: rows.length });
+    }
+    if (path === '/site/chefs' && method === 'POST') {
+      const name = String(body.name || '').trim();
+      if (name.length < 2) return json({ error: 'اسم الشيف مطلوب' }, 400);
+      const [row] = await db()`insert into site_chefs (name, role, bio, image_url, sort, active)
+        values (${name.slice(0, 80)}, ${body.role || null}, ${body.bio || null}, ${body.image_url || null},
+                ${num(body.sort, 0)}, ${body.active !== false})
+        returning *`;
+      await audit(req, 'site.chef.create', { actor: auth.id, entity: 'site_chef', entityId: row.id });
+      return json({ chef: row }, 201);
+    }
+    const chefMatch = path.match(/^\/site\/chefs\/(\d+)$/);
+    if (chefMatch) {
+      const id = Number(chefMatch[1]);
+      if (method === 'PATCH') {
+        const [row] = await db()`update site_chefs set
+            name = coalesce(${body.name ?? null}, name),
+            role = coalesce(${body.role ?? null}, role),
+            bio = coalesce(${body.bio ?? null}, bio),
+            image_url = coalesce(${body.image_url ?? null}, image_url),
+            sort = coalesce(${body.sort != null ? num(body.sort) : null}::int, sort),
+            active = coalesce(${body.active != null ? !!body.active : null}::boolean, active)
+          where id = ${id} returning *`;
+        return row ? json({ chef: row }) : json({ error: 'الشيف غير موجود' }, 404);
+      }
+      if (method === 'DELETE') {
+        await db()`delete from site_chefs where id = ${id}`;
+        return json({ ok: true });
+      }
+    }
+
+    if (path === '/site/gallery' && method === 'GET') {
+      const rows = await db()`select * from site_gallery order by sort, id`;
+      return json({ gallery: rows, count: rows.length });
+    }
+    if (path === '/site/gallery' && method === 'POST') {
+      const image = String(body.image_url || '').trim();
+      if (!image) return json({ error: 'رابط الصورة مطلوب' }, 400);
+      const kind = ['food', 'interior', 'chef', 'video'].includes(body.kind) ? body.kind : 'food';
+      const [row] = await db()`insert into site_gallery (title, kind, image_url, caption, sort, active)
+        values (${String(body.title || '').slice(0, 120) || null}, ${kind}, ${image.slice(0, 400)},
+                ${body.caption || null}, ${num(body.sort, 0)}, ${body.active !== false})
+        returning *`;
+      return json({ image: row }, 201);
+    }
+    const galleryMatch = path.match(/^\/site\/gallery\/(\d+)$/);
+    if (galleryMatch) {
+      const id = Number(galleryMatch[1]);
+      if (method === 'PATCH') {
+        const [row] = await db()`update site_gallery set
+            title = coalesce(${body.title ?? null}, title),
+            kind = coalesce(${body.kind || null}, kind),
+            image_url = coalesce(${body.image_url ?? null}, image_url),
+            caption = coalesce(${body.caption ?? null}, caption),
+            sort = coalesce(${body.sort != null ? num(body.sort) : null}::int, sort),
+            active = coalesce(${body.active != null ? !!body.active : null}::boolean, active)
+          where id = ${id} returning *`;
+        return row ? json({ image: row }) : json({ error: 'الصورة غير موجودة' }, 404);
+      }
+      if (method === 'DELETE') {
+        await db()`delete from site_gallery where id = ${id}`;
+        return json({ ok: true });
+      }
+    }
+
+    if (path === '/site/articles' && method === 'GET') {
+      const rows = await db()`select * from site_articles order by published_at desc, id desc`;
+      return json({ articles: rows, count: rows.length });
+    }
+    if (path === '/site/articles' && method === 'POST') {
+      const title = String(body.title || '').trim();
+      if (title.length < 3) return json({ error: 'عنوان المقال مطلوب' }, 400);
+      const kind = ['story', 'recipe', 'news'].includes(body.kind) ? body.kind : 'story';
+      const slug = (String(body.slug || '').trim() || title)
+        .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 80) || `post-${Date.now()}`;
+      const [row] = await db()`insert into site_articles (slug, title, kind, excerpt, body, image_url, active)
+        values (${slug}, ${title.slice(0, 160)}, ${kind}, ${body.excerpt || null}, ${body.body || null},
+                ${body.image_url || null}, ${body.active !== false})
+        on conflict (slug) do nothing returning *`;
+      return row ? json({ article: row }, 201) : json({ error: 'الرابط مستخدم بالفعل' }, 409);
+    }
+    const articleMatch = path.match(/^\/site\/articles\/(\d+)$/);
+    if (articleMatch) {
+      const id = Number(articleMatch[1]);
+      if (method === 'PATCH') {
+        const [row] = await db()`update site_articles set
+            title = coalesce(${body.title ?? null}, title),
+            kind = coalesce(${body.kind || null}, kind),
+            excerpt = coalesce(${body.excerpt ?? null}, excerpt),
+            body = coalesce(${body.body ?? null}, body),
+            image_url = coalesce(${body.image_url ?? null}, image_url),
+            active = coalesce(${body.active != null ? !!body.active : null}::boolean, active)
+          where id = ${id} returning *`;
+        return row ? json({ article: row }) : json({ error: 'المقال غير موجود' }, 404);
+      }
+      if (method === 'DELETE') {
+        await db()`delete from site_articles where id = ${id}`;
+        return json({ ok: true });
+      }
+    }
+
+    if (path === '/site/messages' && method === 'GET') {
+      const only = url.searchParams.get('handled');
+      const rows = only === '0'
+        ? await db()`select * from site_messages where handled = false order by created_at desc limit 100`
+        : only === '1'
+          ? await db()`select * from site_messages where handled = true order by created_at desc limit 100`
+          : await db()`select * from site_messages order by created_at desc limit 100`;
+      const [open] = await db()`select count(*)::int as n from site_messages where handled = false`;
+      return json({ messages: rows, open: open.n });
+    }
+    const messageMatch = path.match(/^\/site\/messages\/(\d+)$/);
+    if (messageMatch && method === 'PATCH') {
+      const id = Number(messageMatch[1]);
+      const [row] = await db()`update site_messages set handled = coalesce(${body.handled != null ? !!body.handled : null}::boolean, handled)
+        where id = ${id} returning *`;
+      return row ? json({ message: row }) : json({ error: 'الرسالة غير موجودة' }, 404);
+    }
+    if (path === '/site/newsletter' && method === 'GET') {
+      const rows = await db()`select id, email, active, created_at from newsletter_subscribers order by created_at desc limit 200`;
+      const [agg] = await db()`select count(*)::int as total, count(*) filter (where active)::int as active from newsletter_subscribers`;
+      return json({ subscribers: rows, total: agg.total, active: agg.active });
     }
 
     // ---------- promotions, combos and bundles (section 18) ----------
@@ -2750,12 +3091,60 @@ Sitemap: ${base}/sitemap.xml
             description = coalesce(${body.description ?? null}, description),
             price = coalesce(${body.price != null ? num(body.price) : null}::numeric, price),
             category_id = coalesce(${body.category_id != null ? num(body.category_id) : null}::int, category_id),
-            active = coalesce(${body.active != null ? !!body.active : null}::boolean, active)
+            active = coalesce(${body.active != null ? !!body.active : null}::boolean, active),
+            image_url = coalesce(${body.image_url ?? null}, image_url),
+            dietary_tags = coalesce(${Array.isArray(body.dietary_tags) ? body.dietary_tags : null}::text[], dietary_tags),
+            ingredients = coalesce(${body.ingredients ?? null}, ingredients),
+            calories = coalesce(${body.calories != null ? num(body.calories) : null}::int, calories),
+            protein = coalesce(${body.protein != null ? num(body.protein) : null}::numeric, protein),
+            carbs = coalesce(${body.carbs != null ? num(body.carbs) : null}::numeric, carbs),
+            fat = coalesce(${body.fat != null ? num(body.fat) : null}::numeric, fat),
+            is_featured = coalesce(${body.is_featured != null ? !!body.is_featured : null}::boolean, is_featured),
+            is_seasonal = coalesce(${body.is_seasonal != null ? !!body.is_seasonal : null}::boolean, is_seasonal),
+            chef_pick = coalesce(${body.chef_pick != null ? !!body.chef_pick : null}::boolean, chef_pick),
+            sold_out = coalesce(${body.sold_out != null ? !!body.sold_out : null}::boolean, sold_out)
           where id = ${id} returning *`;
         return row ? json({ item: row }) : json({ error: 'الصنف غير موجود' }, 404);
       }
       if (method === 'DELETE') {
         await db()`update menu_items set active = false where id = ${id}`;
+        return json({ ok: true });
+      }
+    }
+
+    // Sizes and add-ons for one dish: the sizes live in product_variants, the
+    // add-on groups are shared and attached through product_modifier_groups.
+    const optionsMatch = path.match(/^\/menu\/items\/(\d+)\/options$/);
+    if (optionsMatch) {
+      const id = Number(optionsMatch[1]);
+      if (method === 'GET') {
+        const [variants, groups, allGroups] = await Promise.all([
+          db()`select id, name, price_delta, active from product_variants where product_id = ${id} order by price_delta, id`,
+          db()`select g.id, g.name, g.required, g.min_select, g.max_select from product_modifier_groups pg
+                 join modifier_groups g on g.id = pg.group_id where pg.product_id = ${id} order by g.id`,
+          db()`select g.id, g.name, g.required, g.min_select, g.max_select,
+                 (select json_agg(json_build_object('id', m.id, 'name', m.name, 'price_delta', m.price_delta) order by m.id)
+                    from modifiers m where m.group_id = g.id and m.active) as options
+               from modifier_groups g order by g.id`,
+        ]);
+        return json({ variants, groups, all_groups: allGroups });
+      }
+      if (method === 'PUT') {
+        const variants = Array.isArray(body.variants) ? body.variants.slice(0, 12) : [];
+        const groupIds = Array.isArray(body.group_ids) ? body.group_ids.map(num).filter(Boolean).slice(0, 12) : [];
+        await db()`delete from product_variants where product_id = ${id}`;
+        for (const v of variants) {
+          const name = String(v.name || '').trim();
+          if (!name) continue;
+          await db()`insert into product_variants (product_id, name, price_delta, active)
+            values (${id}, ${name.slice(0, 60)}, ${num(v.price_delta, 0)}, true)`;
+        }
+        await db()`delete from product_modifier_groups where product_id = ${id}`;
+        for (const gid of groupIds) {
+          await db()`insert into product_modifier_groups (product_id, group_id) values (${id}, ${gid}) on conflict do nothing`;
+        }
+        await audit(req, 'menu.options.update', { actor: auth.id, entity: 'menu_item', entityId: id,
+          meta: { variants: variants.length, groups: groupIds.length } });
         return json({ ok: true });
       }
     }
