@@ -57,9 +57,12 @@ export default function Storefront() {
   const [zoneId, setZoneId] = useState<number | null>(null);
   const [scheduledFor, setScheduledFor] = useState('');
   const [savedAddresses, setSavedAddresses] = useState<{ id: number; label: string | null; line1: string; area: string | null; city: string | null; is_default: boolean }[]>([]);
+  const [giftCode, setGiftCode] = useState('');
+  const [pointsBalance, setPointsBalance] = useState(0);
+  const [usePoints, setUsePoints] = useState(false);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [placed, setPlaced] = useState<{ code: string; total: string; status: string } | null>(null);
+  const [placed, setPlaced] = useState<{ code: string; total: string; status: string; gift_card_amount?: number; points_discount?: number } | null>(null);
 
   const [trackCode, setTrackCode] = useState('');
   const [trackPhone, setTrackPhone] = useState('');
@@ -148,6 +151,10 @@ export default function Storefront() {
     if (drawer !== 'checkout') return;
     const token = (() => { try { return localStorage.getItem('tawla-customer-token') || ''; } catch { return ''; } })();
     if (!token) { setSavedAddresses([]); return; }
+    fetch(`${apiBase}/public/account/loyalty`, { headers: { authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : { account: null }))
+      .then((b) => setPointsBalance(Number(b.account?.points || 0)))
+      .catch(() => setPointsBalance(0));
     fetch(`${apiBase}/public/account/addresses`, { headers: { authorization: `Bearer ${token}` } })
       .then((r) => (r.ok ? r.json() : { addresses: [] }))
       .then((b) => {
@@ -308,6 +315,8 @@ export default function Storefront() {
           type, customer_name: name, customer_phone: phone, address, notes,
           zone_id: type === 'delivery' && zoneId ? zoneId : undefined,
           scheduled_for: scheduledFor || undefined,
+          gift_card: giftCode.trim() ? giftCode.trim().toUpperCase() : undefined,
+          points: usePoints && pointsBalance > 0 ? pointsBalance : undefined,
           items: lines.map((l) => ({
             item_id: l.item.id, qty: l.qty,
             variant_id: l.variant ? l.variant.id : undefined,
@@ -484,6 +493,13 @@ export default function Storefront() {
                   <div>
                     <div className="font-extrabold">تم إرسال طلبك {placed.code}</div>
                     <div className="text-[12px] text-ink-500">الإجمالي {money(placed.total, currency)} — وصل إلى الكاشير، وتقدر تتابعه برقم الطلب تحت.</div>
+                    {(Number(placed.gift_card_amount) > 0 || Number(placed.points_discount) > 0) && (
+                      <div className="text-[12px] text-emerald-700 mt-1 space-y-0.5">
+                        {Number(placed.gift_card_amount) > 0 && <div>مدفوع ببطاقة الهدايا: <span className="num">{money(Number(placed.gift_card_amount), currency)}</span></div>}
+                        {Number(placed.points_discount) > 0 && <div>خصم النقاط: <span className="num">{money(Number(placed.points_discount), currency)}</span></div>}
+                        <div className="font-bold">المطلوب عند الاستلام: <span className="num">{money(Number(placed.total) - Number(placed.gift_card_amount || 0), currency)}</span></div>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -783,6 +799,16 @@ export default function Storefront() {
                   {couponInfo?.valid && <p className="text-[11px] font-bold text-emerald-600 mt-1">تم تطبيق الخصم: {money(Number(couponInfo.discount || 0), currency)}</p>}
                   {couponInfo?.error && <p className="text-[11px] font-bold text-rose-600 mt-1">{couponInfo.error}</p>}
                 </div>
+                <div>
+                  <label className="label">بطاقة هدايا (اختياري)</label>
+                  <input value={giftCode} onChange={(e) => setGiftCode(e.target.value.toUpperCase())} className="field num" placeholder="GC-XXXXXX" dir="ltr" />
+                </div>
+                {pointsBalance > 0 && (
+                  <label className="flex items-center justify-between rounded-xl bg-gold-100/50 border border-gold-300/60 px-3 py-2.5 text-[12px] text-ink-700">
+                    <span>استخدم نقاطي ({pointsBalance} نقطة)</span>
+                    <input type="checkbox" checked={usePoints} onChange={(e) => setUsePoints(e.target.checked)} />
+                  </label>
+                )}
                 <div className="rounded-xl bg-ink-50 p-3 text-[13px]">
                   <div className="flex justify-between"><span>الأصناف</span><span className="num">{count}</span></div>
                   {couponDiscount > 0 && <div className="flex justify-between text-emerald-600 font-bold"><span>خصم الكود</span><span className="num">- {money(couponDiscount, currency)}</span></div>}

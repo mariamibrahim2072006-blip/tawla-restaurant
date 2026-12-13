@@ -941,3 +941,17 @@ reservation history, loyalty, coupons, notifications, complaints.
 - Verified against the live database: options return 3 zones and 34 slots; a past
   time and a date a month out are both refused with Arabic messages; a real slot
   creates ORD-1193 with its scheduled time (test order deleted afterwards).
+
+## Phase 4 follow-up — gift cards and points at checkout (13 December 2026)
+
+- The storefront takes a gift card code and, for a signed-in customer, spends loyalty
+  points. Both are priced on the server: the tier's redeem rate caps the points, the
+  card balance caps the card, and neither can exceed the bill.
+- A gift card is a payment, not a discount: the order keeps its full total, records
+  `gift_card_amount` and a captured `gift_card` payment row, and the counter collects
+  only the difference. The pay route carries that amount forward instead of charging
+  it twice, and it no longer loses the card when it recomputes the total.
+- Verified end to end against the live database: a 220 EGP order with a 150 card and
+  200 points stored total 268.13 with discount 10, points 200, gift 150; paying it at
+  the counter recorded gift 150 + cash 118.13 and the card and points were spent once
+  (test customer, card and order deleted afterwards).

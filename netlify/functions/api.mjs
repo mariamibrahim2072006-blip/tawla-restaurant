@@ -1369,19 +1369,57 @@ Sitemap: ${base}/sitemap.xml
     }));
     const sitePromo = computePromotions(await listActivePromotions(), promoLines, subNum, deliveryFeePreview);
     const promoDiscount = Math.min(subNum, sitePromo.discount);
-    const netSub = Math.max(0, subNum - couponDiscount - promoDiscount);
+    // Gift card and points chosen at checkout reduce the bill before service and tax,
+    // exactly like the counter does, so the site total and the till agree to the piaster.
+    let giftRow = null;
+    let giftApplied = 0;
+    if (body.gift_card) {
+      giftRow = await giftCardByCode(body.gift_card);
+      if (!giftRow) return json({ error: 'بطاقة الهدايا غير موجودة' }, 400);
+      if (giftRow.status !== 'active') return json({ error: 'بطاقة الهدايا غير مفعّلة' }, 400);
+      if (giftRow.expires_at && new Date(giftRow.expires_at).getTime() < Date.now()) return json({ error: 'انتهت صلاحية بطاقة الهدايا' }, 400);
+    }
+    let pointsUsed = 0;
+    let pointsDiscount = 0;
+    let pointsAcc = null;
+    if (webCustomer && num(body.points, 0) > 0) {
+      pointsAcc = await ensureLoyaltyAccount(webCustomer.id);
+      const { tier } = await loyaltyTierOf(pointsAcc.lifetime_points);
+      const rate = Number(tier.redeem_rate) || 0.05;
+      const room = Math.max(0, subNum - couponDiscount - promoDiscount);
+      pointsUsed = Math.max(0, Math.min(Math.floor(num(body.points, 0)), Number(pointsAcc.points), Math.floor(room / rate)));
+      pointsDiscount = Math.round(pointsUsed * rate * 100) / 100;
+    }
+    const netSub = Math.max(0, subNum - couponDiscount - promoDiscount - pointsDiscount);
     const webRates = await branchRates(webBranch ? webBranch.id : null, st);
     const service = Math.round(netSub * (webRates.service_rate / 100) * 100) / 100;
     const deliveryFee = sitePromo.free_delivery ? 0 : (type === 'delivery' ? (zone ? Number(zone.fee) : num(st.delivery_fee, 0)) : 0);
     const tax = Math.round((netSub + service + deliveryFee) * (webRates.tax_rate / 100) * 100) / 100;
     const total = Math.round((netSub + service + tax + deliveryFee) * 100) / 100;
-    await db()`update orders set code = ${orderCode(order.id)}, subtotal = ${subNum}, discount = ${couponDiscount + promoDiscount},
+    // A gift card is a payment, not a discount: it pays part of the bill and leaves
+    // the rest to be collected, so the tax and the recorded total stay the same.
+    if (giftRow) giftApplied = Math.min(Number(giftRow.balance), total);
+    await db()`update orders set code = ${orderCode(order.id)}, subtotal = ${subNum},
+        discount = ${couponDiscount + promoDiscount + pointsDiscount},
         promotion_id = ${sitePromo.applied.length ? sitePromo.applied[0].id : null}::int,
         promotion_discount = ${promoDiscount},
         coupon_id = ${coupon ? coupon.id : null}::int,
+        points_redeemed = ${pointsUsed}, points_discount = ${pointsDiscount},
+        gift_card_id = ${giftRow ? giftRow.id : null}::int, gift_card_amount = ${giftApplied},
         service = ${service}, tax = ${tax}, delivery_fee = ${deliveryFee}, total = ${total}
       where id = ${order.id}`;
     await deductStock(order.id, lines.map((l) => ({ item_id: Number(l.item.id), qty: l.qty })));
+
+    // The card balance and the points are spent only after the order row exists.
+    if (giftRow && giftApplied > 0) {
+      const left = Math.round((Number(giftRow.balance) - giftApplied) * 100) / 100;
+      await db()`update gift_cards set balance = ${left}, status = ${left <= 0 ? 'used' : 'active'} where id = ${giftRow.id}`;
+      await db()`insert into gift_card_transactions (gift_card_id, order_id, amount) values (${giftRow.id}, ${order.id}, ${-giftApplied})`;
+      await db()`insert into payments (order_id, method, amount, status) values (${order.id}, 'gift_card', ${giftApplied}, 'captured')`;
+    }
+    if (pointsUsed > 0 && pointsAcc) {
+      await addLoyaltyPoints(pointsAcc.id, -pointsUsed, 'redeem', { reason: 'استخدام نقاط في طلب أونلاين', orderId: order.id });
+    }
 
     // A web customer becomes a customer record, so the POS can recognise them next time.
     try {
@@ -1391,7 +1429,8 @@ Sitemap: ${base}/sitemap.xml
 
     const fresh = await loadOrder(order.id);
     await audit(req, 'public.order', { actorKind: 'customer', entity: 'order', entityId: order.id, meta: { total: fresh.total, type } });
-    return json({ order: { id: fresh.id, code: fresh.code, total: fresh.total, status: fresh.status } }, 201);
+    return json({ order: { id: fresh.id, code: fresh.code, total: fresh.total, status: fresh.status,
+      gift_card_amount: Number(fresh.gift_card_amount || 0), points_discount: Number(fresh.points_discount || 0) } }, 201);
   }
 
   // A customer rates a paid order from the tracking card. One review per order.
@@ -2644,7 +2683,14 @@ async function currentCustomer(req) {
         const promoDiscount = Math.min(subtotal, promo.discount);
         // A discount stored on the order only counts when nothing else reproduced it,
         // so a promotion or coupon is never charged twice.
-        if (!coupon && !manual && !promo.applied.length) manual = Math.max(0, Number(o.discount || 0));
+        // A gift card and points already spent online are money that left the
+        // customer's pocket before the counter saw the order: always carry them.
+        const prepaidOnOrder = Math.max(0, Number(o.points_discount || 0));
+        if (!coupon && !manual && !promo.applied.length) {
+          manual = Math.max(0, Number(o.discount || 0) - prepaidOnOrder) + prepaidOnOrder;
+        } else if (prepaidOnOrder > 0) {
+          manual = Math.max(0, manual) + prepaidOnOrder;
+        }
         let pointsUsed = 0;
         let pointsDiscount = 0;
         let loyaltyAccount = null;
@@ -2671,6 +2717,11 @@ async function currentCustomer(req) {
         const payment = ['cash', 'card', 'wallet'].includes(body.method) ? body.method : 'cash';
         let giftCard = null;
         let giftAmount = 0;
+        let giftAlreadyPaid = false;
+        if (!body.gift_card && Number(o.gift_card_amount || 0) > 0) {
+          giftAmount = Number(o.gift_card_amount);
+          giftAlreadyPaid = true;
+        }
         if (body.gift_card) {
           giftCard = await giftCardByCode(body.gift_card);
           if (!giftCard) return json({ error: 'بطاقة الهدايا غير موجودة' }, 404);
@@ -2688,13 +2739,14 @@ async function currentCustomer(req) {
             promotion_id = ${promo.applied.length ? promo.applied[0].id : null}::int,
             promotion_discount = ${promoDiscount},
             points_redeemed = ${pointsUsed}, points_discount = ${pointsDiscount},
-            gift_card_id = ${giftCard ? giftCard.id : null}::int, gift_card_amount = ${giftAmount},
+            gift_card_id = ${giftCard ? giftCard.id : (o.gift_card_id || null)}::int,
+            gift_card_amount = ${giftAmount > 0 ? giftAmount : Number(o.gift_card_amount || 0)},
             code = coalesce(code, ${orderCode(id)})
           where id = ${id} and status <> 'paid' returning id`;
         if (!claimed.length) return json({ error: 'تم دفع الطلب بالفعل' }, 400);
         if (o.table_id) await db()`update dining_tables set status = 'free' where id = ${o.table_id}`;
         try {
-          if (giftAmount > 0) {
+          if (giftAmount > 0 && !giftAlreadyPaid) {
             await db()`insert into payments (order_id, method, amount, status, created_by)
               values (${id}, 'gift_card', ${giftAmount}, 'captured', ${await userIdOf(auth)})`;
             const left = Math.round((Number(giftCard.balance) - giftAmount) * 100) / 100;
