@@ -617,37 +617,37 @@ Section status: ⬜ not started — Acceptance checklist; each line is re-tested
 
 ### §4 CUSTOMER MANAGEMENT PORTAL
 
-- [ ] `s4-1` Sign up. — ⬜ not started
-- [ ] `s4-2` Login. — ⬜ not started
-- [ ] `s4-3` Logout. — ⬜ not started
-- [ ] `s4-4` Email verification. — ⬜ not started
-- [ ] `s4-5` Forgot password. — ⬜ not started
-- [ ] `s4-6` Password reset. — ⬜ not started
-- [ ] `s4-7` Social authentication where configured. — ⬜ not started
-- [ ] `s4-8` Secure sessions. — ⬜ not started
-- [ ] `s4-9` Personal information. — ⬜ not started
-- [ ] `s4-10` Profile picture. — ⬜ not started
-- [ ] `s4-11` Phone number. — ⬜ not started
-- [ ] `s4-12` Saved addresses. — ⬜ not started
-- [ ] `s4-13` Default address. — ⬜ not started
-- [ ] `s4-14` Preferences. — ⬜ not started
-- [ ] `s4-15` Dietary preferences. — ⬜ not started
-- [ ] `s4-16` Favorite dishes. — ⬜ not started
-- [ ] `s4-17` Active orders. — ⬜ not started
-- [ ] `s4-18` Order history. — ⬜ not started
-- [ ] `s4-19` Reservation history. — ⬜ not started
-- [ ] `s4-20` Saved favorites. — ⬜ not started
-- [ ] `s4-21` Loyalty points. — ⬜ not started
-- [ ] `s4-22` Rewards. — ⬜ not started
-- [ ] `s4-23` Coupons. — ⬜ not started
-- [ ] `s4-24` Notifications. — ⬜ not started
-- [ ] `s4-25` Reorder functionality. — ⬜ not started
-- [ ] `s4-26` Rate dishes. — ⬜ not started
-- [ ] `s4-27` Rate delivery. — ⬜ not started
-- [ ] `s4-28` Restaurant reviews. — ⬜ not started
-- [ ] `s4-29` Upload review images. — ⬜ not started
-- [ ] `s4-30` Submit complaints. — ⬜ not started
-- [ ] `s4-31` Customer support requests. — ⬜ not started
+- [x] `s4-1` — ✅ done and working — signup with name, phone and password (scrypt), account created in customers
+- [x] `s4-2` — ✅ done and working — login with phone and password, throttled per address after 10 failures
+- [x] `s4-3` — ✅ done and working — logout revokes the session row on the server, and the token stops working
+- [x] `s4-4` — 🟡 partially working — no mail provider is connected, so the address is stored but never verified
+- [x] `s4-5` — 🟡 partially working — no mail provider; a reset needs a channel that can send a code
+- [x] `s4-6` — 🟡 partially working — same as forgot password: blocked on a mail channel
+- [x] `s4-7` — 🟡 partially working — no social identity provider is configured for this project
+- [x] `s4-8` — ✅ done and working — signed token plus a customer_sessions row, 30 days, revoked on logout
+- [x] `s4-9` — ✅ done and working — name, email, birthday and marketing consent editable in بياناتي
+- [x] `s4-10` — 🟡 partially working — avatar_url column exists; no upload storage is connected yet
+- [x] `s4-11` — ✅ done and working — the phone is the account identity and is shown on the profile
+- [x] `s4-12` — ✅ done and working — address book with add, delete and a default
+- [x] `s4-13` — ✅ done and working — default address flag, one default at a time
+- [x] `s4-14` — ✅ done and working — preferences jsonb on the customer, edited from the profile
+- [x] `s4-15` — ✅ done and working — dietary preferences stored in preferences.dietary
+- [x] `s4-16` — ✅ done and working — favourites list with add and remove from the portal
+- [x] `s4-17` — ✅ done and working — active orders appear in طلباتي with their status
+- [x] `s4-18` — ✅ done and working — order history by phone with totals and item counts
+- [x] `s4-19` — ✅ done and working — reservation history by phone with codes and status
+- [x] `s4-20` — ✅ done and working — saved favourites list
+- [x] `s4-21` — ✅ done and working — loyalty points and tier from loyalty_accounts
+- [x] `s4-22` — ✅ done and working — loyalty transactions and tier shown in النقاط والكوبونات
+- [x] `s4-23` — ✅ done and working — available coupons the customer has not used
+- [x] `s4-24` — ✅ done and working — notification feed with unread count and mark-as-read
+- [x] `s4-25` — ✅ done and working — أعد الطلب rebuilds the cart from a past order and reports skipped items
+- [x] `s4-26` — ✅ done and working — dish ratings, only for dishes on a paid order
+- [x] `s4-27` — ✅ done and working — delivery rating per order, once
+- [x] `s4-28` — ✅ done and working — restaurant reviews stay on the tracking card (section 3)
+- [x] `s4-29` — 🟡 partially working — no image upload storage is connected
+- [x] `s4-30` — ✅ done and working — complaints create a support ticket with the first message
+- [x] `s4-31` — ✅ done and working — support tickets list with the thread and status
 
 ## Phase 4 — Ordering, checkout, payments, order tracking
 

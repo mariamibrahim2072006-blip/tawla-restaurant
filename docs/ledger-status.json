@@ -2800,5 +2800,129 @@
  "s3-51": {
   "status": "done",
   "note": "per-page title/description/OG tags, Restaurant JSON-LD, sitemap with article URLs"
+ },
+ "s4-1": {
+  "status": "done",
+  "note": "signup with name, phone and password (scrypt), account created in customers"
+ },
+ "s4-2": {
+  "status": "done",
+  "note": "login with phone and password, throttled per address after 10 failures"
+ },
+ "s4-3": {
+  "status": "done",
+  "note": "logout revokes the session row on the server, and the token stops working"
+ },
+ "s4-4": {
+  "status": "partial",
+  "note": "no mail provider is connected, so the address is stored but never verified"
+ },
+ "s4-5": {
+  "status": "partial",
+  "note": "no mail provider; a reset needs a channel that can send a code"
+ },
+ "s4-6": {
+  "status": "partial",
+  "note": "same as forgot password: blocked on a mail channel"
+ },
+ "s4-7": {
+  "status": "partial",
+  "note": "no social identity provider is configured for this project"
+ },
+ "s4-8": {
+  "status": "done",
+  "note": "signed token plus a customer_sessions row, 30 days, revoked on logout"
+ },
+ "s4-9": {
+  "status": "done",
+  "note": "name, email, birthday and marketing consent editable in بياناتي"
+ },
+ "s4-10": {
+  "status": "partial",
+  "note": "avatar_url column exists; no upload storage is connected yet"
+ },
+ "s4-11": {
+  "status": "done",
+  "note": "the phone is the account identity and is shown on the profile"
+ },
+ "s4-12": {
+  "status": "done",
+  "note": "address book with add, delete and a default"
+ },
+ "s4-13": {
+  "status": "done",
+  "note": "default address flag, one default at a time"
+ },
+ "s4-14": {
+  "status": "done",
+  "note": "preferences jsonb on the customer, edited from the profile"
+ },
+ "s4-15": {
+  "status": "done",
+  "note": "dietary preferences stored in preferences.dietary"
+ },
+ "s4-16": {
+  "status": "done",
+  "note": "favourites list with add and remove from the portal"
+ },
+ "s4-17": {
+  "status": "done",
+  "note": "active orders appear in طلباتي with their status"
+ },
+ "s4-18": {
+  "status": "done",
+  "note": "order history by phone with totals and item counts"
+ },
+ "s4-19": {
+  "status": "done",
+  "note": "reservation history by phone with codes and status"
+ },
+ "s4-20": {
+  "status": "done",
+  "note": "saved favourites list"
+ },
+ "s4-21": {
+  "status": "done",
+  "note": "loyalty points and tier from loyalty_accounts"
+ },
+ "s4-22": {
+  "status": "done",
+  "note": "loyalty transactions and tier shown in النقاط والكوبونات"
+ },
+ "s4-23": {
+  "status": "done",
+  "note": "available coupons the customer has not used"
+ },
+ "s4-24": {
+  "status": "done",
+  "note": "notification feed with unread count and mark-as-read"
+ },
+ "s4-25": {
+  "status": "done",
+  "note": "أعد الطلب rebuilds the cart from a past order and reports skipped items"
+ },
+ "s4-26": {
+  "status": "done",
+  "note": "dish ratings, only for dishes on a paid order"
+ },
+ "s4-27": {
+  "status": "done",
+  "note": "delivery rating per order, once"
+ },
+ "s4-28": {
+  "status": "done",
+  "note": "restaurant reviews stay on the tracking card (section 3)"
+ },
+ "s4-29": {
+  "status": "partial",
+  "note": "no image upload storage is connected"
+ },
+ "s4-30": {
+  "status": "done",
+  "note": "complaints create a support ticket with the first message"
+ },
+ "s4-31": {
+  "status": "done",
+  "note": "support tickets list with the thread and status"
  }
 }
