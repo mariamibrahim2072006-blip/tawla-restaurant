@@ -852,7 +852,7 @@ function SiteHeader({ content, count, onCart, onAccount }: { content: SiteConten
         </nav>
         <div className="flex-1" />
         {content?.phone && <a href={`tel:${content.phone.replace(/\s/g, '')}`} className="hidden sm:inline-flex num text-[12px] font-bold text-ink-600 hover:text-ember-600" dir="ltr">{content.phone}</a>}
-        <button onClick={onAccount} className="hidden sm:inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-[13px] font-bold text-ink-600 hover:text-ember-600"><Icon name="user" className="w-4 h-4" />حسابي</button>
+        <button onClick={onAccount} aria-label="حسابي" className="inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-[13px] font-bold text-ink-600 hover:text-ember-600"><Icon name="user" className="w-4 h-4" /><span className="hidden sm:inline">حسابي</span></button>
         <button onClick={onCart} className="relative btn-primary">
           السلة
           {count > 0 && <span className="absolute -top-2 -left-2 min-w-[20px] h-5 px-1 rounded-full bg-gold-400 text-ember-900 text-[11px] font-extrabold grid place-items-center">{count}</span>}
