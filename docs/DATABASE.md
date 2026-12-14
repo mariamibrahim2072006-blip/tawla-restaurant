@@ -32,7 +32,7 @@
 | is_default | boolean | نعم |
 | created_at | timestamp with time zone | نعم |
 
-## allergens (0 صف)
+## allergens (8 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -40,7 +40,7 @@
 | name | text | نعم |
 | icon | text |  |
 
-## api_events (570 صف)
+## api_events (904 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -83,7 +83,7 @@
 | reason | text |  |
 | created_at | timestamp with time zone | نعم |
 
-## audit_logs (361 صف)
+## audit_logs (417 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -116,7 +116,7 @@
 | created_at | timestamp with time zone | نعم |
 | deleted_at | timestamp with time zone |  |
 
-## branch_hours (0 صف)
+## branch_hours (7 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -164,7 +164,7 @@
 | updated_at | timestamp with time zone | نعم |
 | deleted_at | timestamp with time zone |  |
 
-## business_summaries (1 صف)
+## business_summaries (8 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -263,7 +263,29 @@
 | created_by | integer |  |
 | deleted_at | timestamp with time zone |  |
 
-## customers (11 صف)
+## customer_favorites (0 صف)
+
+| العمود | النوع | إلزامي |
+| --- | --- | --- |
+| customer_id | integer | نعم |
+| item_id | integer | نعم |
+| created_at | timestamp with time zone | نعم |
+
+## customer_sessions (0 صف)
+
+| العمود | النوع | إلزامي |
+| --- | --- | --- |
+| id | integer | نعم |
+| customer_id | integer | نعم |
+| token_hash | text | نعم |
+| user_agent | text |  |
+| ip | text |  |
+| created_at | timestamp with time zone | نعم |
+| last_seen_at | timestamp with time zone | نعم |
+| revoked_at | timestamp with time zone |  |
+| expires_at | timestamp with time zone | نعم |
+
+## customers (16 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -280,6 +302,10 @@
 | created_at | timestamp with time zone | نعم |
 | updated_at | timestamp with time zone | نعم |
 | deleted_at | timestamp with time zone |  |
+| preferences | jsonb | نعم |
+| avatar_url | text |  |
+| email_verified_at | timestamp with time zone |  |
+| last_login_at | timestamp with time zone |  |
 
 ## daily_closings (0 صف)
 
@@ -323,6 +349,17 @@
 | proof_note | text |  |
 | updated_at | timestamp with time zone | نعم |
 
+## delivery_reviews (0 صف)
+
+| العمود | النوع | إلزامي |
+| --- | --- | --- |
+| id | integer | نعم |
+| customer_id | integer | نعم |
+| order_id | integer | نعم |
+| rating | integer | نعم |
+| comment | text |  |
+| created_at | timestamp with time zone | نعم |
+
 ## delivery_zones (3 صف)
 
 | العمود | النوع | إلزامي |
@@ -347,6 +384,20 @@
 | seats | integer | نعم |
 | status | text | نعم |
 | branch_id | integer |  |
+| waiter_id | integer |  |
+| status_changed_at | timestamp with time zone |  |
+
+## dish_reviews (0 صف)
+
+| العمود | النوع | إلزامي |
+| --- | --- | --- |
+| id | integer | نعم |
+| customer_id | integer | نعم |
+| item_id | integer | نعم |
+| order_id | integer |  |
+| rating | integer | نعم |
+| comment | text |  |
+| created_at | timestamp with time zone | نعم |
 
 ## drivers (0 صف)
 
@@ -467,7 +518,7 @@
 | description | text |  |
 | updated_at | timestamp with time zone | نعم |
 
-## financial_transactions (18 صف)
+## financial_transactions (27 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -577,7 +628,7 @@
 | updated_at | timestamp with time zone | نعم |
 | deleted_at | timestamp with time zone |  |
 
-## journal_entries (118 صف)
+## journal_entries (127 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -591,7 +642,7 @@
 | created_by | integer |  |
 | created_at | timestamp with time zone | نعم |
 
-## journal_lines (612 صف)
+## journal_lines (633 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -619,7 +670,7 @@
 | decision_note | text |  |
 | created_at | timestamp with time zone | نعم |
 
-## login_attempts (228 صف)
+## login_attempts (257 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -690,8 +741,18 @@
 | prep_minutes | integer | نعم |
 | deleted_at | timestamp with time zone |  |
 | is_combo | boolean | نعم |
+| dietary_tags | ARRAY | نعم |
+| ingredients | text |  |
+| calories | integer |  |
+| protein | numeric |  |
+| carbs | numeric |  |
+| fat | numeric |  |
+| is_featured | boolean | نعم |
+| is_seasonal | boolean | نعم |
+| chef_pick | boolean | نعم |
+| sold_out | boolean | نعم |
 
-## modifier_groups (0 صف)
+## modifier_groups (4 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -702,7 +763,7 @@
 | max_select | integer | نعم |
 | required | boolean | نعم |
 
-## modifiers (0 صف)
+## modifiers (12 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -711,6 +772,15 @@
 | name | text | نعم |
 | price_delta | numeric | نعم |
 | active | boolean | نعم |
+
+## newsletter_subscribers (0 صف)
+
+| العمود | النوع | إلزامي |
+| --- | --- | --- |
+| id | integer | نعم |
+| email | text | نعم |
+| active | boolean | نعم |
+| created_at | timestamp with time zone | نعم |
 
 ## notifications (0 صف)
 
@@ -742,6 +812,8 @@
 | started_at | timestamp with time zone |  |
 | ready_at | timestamp with time zone |  |
 | is_combo | boolean | نعم |
+| options | jsonb |  |
+| variant_name | text |  |
 
 ## order_status_history (4 صف)
 
@@ -901,21 +973,21 @@
 | active | boolean | نعم |
 | created_at | timestamp with time zone | نعم |
 
-## product_allergens (0 صف)
+## product_allergens (18 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
 | product_id | integer | نعم |
 | allergen_id | integer | نعم |
 
-## product_modifier_groups (0 صف)
+## product_modifier_groups (21 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
 | product_id | integer | نعم |
 | group_id | integer | نعم |
 
-## product_variants (0 صف)
+## product_variants (13 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -1069,6 +1141,18 @@
 | method | text |  |
 | journal_entry_id | integer |  |
 
+## reservation_events (0 صف)
+
+| العمود | النوع | إلزامي |
+| --- | --- | --- |
+| id | integer | نعم |
+| reservation_id | integer | نعم |
+| from_status | text |  |
+| to_status | text |  |
+| actor_user_id | integer |  |
+| note | text |  |
+| created_at | timestamp with time zone | نعم |
+
 ## reservations (0 صف)
 
 | العمود | النوع | إلزامي |
@@ -1087,8 +1171,17 @@
 | source | text | نعم |
 | created_at | timestamp with time zone | نعم |
 | updated_at | timestamp with time zone | نعم |
+| code | text |  |
+| ends_at | timestamp with time zone | نعم |
+| vip | boolean | نعم |
+| deposit | numeric | نعم |
+| deposit_paid | boolean | نعم |
+| zone_pref | text |  |
+| reminder_at | timestamp with time zone |  |
+| seated_at | timestamp with time zone |  |
+| cancelled_reason | text |  |
 
-## reviews (0 صف)
+## reviews (4 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -1130,6 +1223,21 @@
 | is_system | boolean | نعم |
 | created_at | timestamp with time zone | نعم |
 
+## service_requests (0 صف)
+
+| العمود | النوع | إلزامي |
+| --- | --- | --- |
+| id | integer | نعم |
+| table_id | integer |  |
+| kind | text | نعم |
+| note | text |  |
+| status | text | نعم |
+| raised_by | integer |  |
+| acked_by | integer |  |
+| acked_at | timestamp with time zone |  |
+| done_at | timestamp with time zone |  |
+| created_at | timestamp with time zone | نعم |
+
 ## sessions (0 صف)
 
 | العمود | النوع | إلزامي |
@@ -1144,7 +1252,7 @@
 | revoked_at | timestamp with time zone |  |
 | expires_at | timestamp with time zone | نعم |
 
-## settings (7 صف)
+## settings (26 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -1177,6 +1285,60 @@
 | ends_at | time without time zone | نعم |
 | created_at | timestamp with time zone | نعم |
 
+## site_articles (4 صف)
+
+| العمود | النوع | إلزامي |
+| --- | --- | --- |
+| id | integer | نعم |
+| slug | text | نعم |
+| title | text | نعم |
+| kind | text | نعم |
+| excerpt | text |  |
+| body | text |  |
+| image_url | text |  |
+| published_at | timestamp with time zone | نعم |
+| active | boolean | نعم |
+| created_at | timestamp with time zone | نعم |
+
+## site_chefs (3 صف)
+
+| العمود | النوع | إلزامي |
+| --- | --- | --- |
+| id | integer | نعم |
+| name | text | نعم |
+| role | text |  |
+| bio | text |  |
+| image_url | text |  |
+| sort | integer | نعم |
+| active | boolean | نعم |
+| created_at | timestamp with time zone | نعم |
+
+## site_gallery (8 صف)
+
+| العمود | النوع | إلزامي |
+| --- | --- | --- |
+| id | integer | نعم |
+| title | text |  |
+| kind | text | نعم |
+| image_url | text | نعم |
+| caption | text |  |
+| sort | integer | نعم |
+| active | boolean | نعم |
+| created_at | timestamp with time zone | نعم |
+
+## site_messages (0 صف)
+
+| العمود | النوع | إلزامي |
+| --- | --- | --- |
+| id | integer | نعم |
+| name | text | نعم |
+| phone | text |  |
+| email | text |  |
+| subject | text |  |
+| body | text | نعم |
+| handled | boolean | نعم |
+| created_at | timestamp with time zone | نعم |
+
 ## staff (4 صف)
 
 | العمود | النوع | إلزامي |
@@ -1206,7 +1368,7 @@
 | assigned_by | integer |  |
 | created_at | timestamp with time zone | نعم |
 
-## stock_movements (70 صف)
+## stock_movements (88 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |

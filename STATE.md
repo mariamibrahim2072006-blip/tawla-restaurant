@@ -955,3 +955,34 @@ reservation history, loyalty, coupons, notifications, complaints.
   200 points stored total 268.13 with discount 10, points 200, gift 150; paying it at
   the counter recorded gift 150 + cash 118.13 and the card and points were spent once
   (test customer, card and order deleted afterwards).
+
+## Phase 5 — the waiter app (section 10, 14 December 2026)
+
+- `db/schema-v16.sql`: a table now records the waiter responsible for it
+  (`dining_tables.waiter_id`, `status_changed_at`) and the floor has its own call
+  queue (`service_requests`: assistance, cleaning, bill, with who raised it, who
+  acknowledged it and when it was answered).
+- `GET /api/waiter/floor` is one read for the whole floor: every table with its
+  live order, line count, running bill (subtotal plus the branch's service and tax,
+  since an open order is only priced when it is paid), its waiter, and the calls
+  still waiting for an answer.
+- `PATCH /api/tables/:id` now accepts only the six floor states and records the
+  change; it also carries the waiter assignment.
+- `POST /api/tables/:id/transfer` moves an open order, its items and its bill to a
+  free table and frees the one it left.
+- `POST /api/service-requests` raises a call from the floor; a cleaning call puts
+  the table in cleaning, a bill call puts it in waiting for payment, and answering
+  the cleaning call frees the table. `PATCH /api/service-requests/:id` acknowledges
+  or closes it.
+- Order status changes now carry the table with them: preparing or ready means
+  waiting for food, served means waiting for payment.
+- New screen `الويتر` (`src/pages/Waiter.tsx`, permission `tables.write`): floor by
+  zone, six statuses, my tables filter, a call banner the desk answers, and a table
+  sheet that opens an order, adds dishes, sends it to the kitchen, asks for the
+  bill or cleaning, takes the table for the signed-in waiter, and transfers it.
+- Verified against the live database through the real handler: floor returns 12
+  tables and 3 staff; an unknown status is refused (400); a bill call puts the table
+  in waiting_payment with one open request; ack and done both work; a two-dish
+  order opens on a table, transfers to another table, goes to preparing and the
+  table follows to waiting_food; cancelling frees the table. Every test row was
+  deleted afterwards and all twelve tables are back to free.

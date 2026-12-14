@@ -9,7 +9,8 @@ export type Ingredient = {
 };
 export type DiningTable = {
   id: number; label: string; zone: string; seats: number; status: string;
-  order_id?: number | null; order_code?: string | null;
+  waiter_id?: number | null; waiter?: string | null;
+  order_id?: number | null; order_code?: string | null; order_status?: string | null; order_total?: string | null;
 };
 export type OrderItem = {
   id: number; order_id: number; item_id: number | null; name: string; price: string; qty: number; notes: string | null; status: string;

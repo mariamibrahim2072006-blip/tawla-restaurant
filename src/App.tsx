@@ -3,6 +3,7 @@ import Layout, { type PageKey, allowedPages } from './components/Layout';
 import { ToastHost } from './components/ui';
 import { useStore } from './store';
 import Login from './pages/Login';
+import Waiter from './pages/Waiter';
 import Cashier from './pages/Cashier';
 import Kitchen from './pages/Kitchen';
 import Orders from './pages/Orders';
@@ -50,6 +51,7 @@ export default function App() {
 
   return (
     <Layout page={safePage} setPage={(p) => { setPage(p); if (p !== 'cashier') setCashierTable(null); }}>
+      {safePage === 'waiter' && <Waiter />}
       {safePage === 'cashier' && <Cashier initialTable={cashierTable} onDone={() => setCashierTable(null)} />}
       {safePage === 'kitchen' && <Kitchen />}
       {safePage === 'orders' && <Orders />}

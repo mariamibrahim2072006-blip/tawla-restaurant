@@ -115,6 +115,9 @@ function permissionFor(path, method) {
   if (path === '/stock/movements') return 'stock.movements';
   if (path.startsWith('/stock')) return method === 'GET' ? 'stock.read' : 'stock.write';
   if (path.startsWith('/reservations')) return method === 'GET' ? 'tables.read' : 'tables.write';
+  // The waiter app is the floor: it rides on the same permission pair as the tables.
+  if (path.startsWith('/waiter')) return method === 'GET' ? 'tables.read' : 'tables.write';
+  if (path.startsWith('/service-requests')) return method === 'GET' ? 'tables.read' : 'tables.write';
   if (path.startsWith('/tables')) return method === 'GET' ? 'tables.read' : 'tables.write';
   if (path === '/delivery/mine') return 'orders.read';
   if (/^\/delivery\/\d+\/status$/.test(path)) return 'orders.read';
@@ -840,6 +843,9 @@ const STATIONS = [
 ];
 const STATION_KEYS = STATIONS.map((s) => s.key);
 const KITCHEN_FLOW = ['open', 'preparing', 'ready', 'served'];
+
+// The six states a table can be in on the floor (section 10).
+const TABLE_STATUS = ['free', 'reserved', 'occupied', 'waiting_food', 'waiting_payment', 'cleaning'];
 
 function stationFor(item, categoryStation) {
   if (item.station && STATION_KEYS.includes(item.station)) return item.station;
@@ -2634,6 +2640,14 @@ async function currentCustomer(req) {
         if (!KITCHEN_FLOW.includes(status)) return json({ error: 'حالة غير معروفة' }, 400);
         const res = await moveOrderStatus(id, status, auth.id);
         if (res.error) return json({ error: res.error }, res.status);
+        // The table follows its order: sent to the kitchen means waiting for food,
+        // served means waiting for the bill.
+        const [ord] = await db()`select table_id from orders where id = ${id}`;
+        if (ord && ord.table_id) {
+          const next = status === 'preparing' || status === 'ready' ? 'waiting_food'
+            : status === 'served' ? 'waiting_payment' : null;
+          if (next) await db()`update dining_tables set status = ${next}, status_changed_at = now() where id = ${ord.table_id}`;
+        }
         const o = res.order;
         return json({ order: o && { ...o, code: o.code || orderCode(o.id) } });
       }
@@ -3710,10 +3724,12 @@ async function currentCustomer(req) {
 
     // ---------- tables ----------
     if (path === '/tables' && method === 'GET') {
-      const rows = await db()`select t.*, o.id as order_id, o.code as order_code
+      const rows = await db()`select t.*, s.name as waiter, o.id as order_id, o.code as order_code,
+          o.status as order_status, o.total as order_total
         from dining_tables t
+        left join staff s on s.id = t.waiter_id
         left join lateral (
-          select id, code from orders where table_id = t.id and status in ('open','preparing','ready','served')
+          select id, code, status, total from orders where table_id = t.id and status in ('open','preparing','ready','served')
           order by id desc limit 1
         ) o on true
         order by t.id`;
@@ -3728,13 +3744,118 @@ async function currentCustomer(req) {
     const tableMatch = path.match(/^\/tables\/(\d+)$/);
     if (tableMatch && method === 'PATCH') {
       const id = Number(tableMatch[1]);
+      // The floor has six states, and only those: anything else would leave the
+      // waiter screen with a colour it cannot draw.
+      if (body.status != null && !TABLE_STATUS.includes(String(body.status))) {
+        return json({ error: 'حالة الطاولة غير معروفة' }, 400);
+      }
       const [row] = await db()`update dining_tables set
           label = coalesce(${body.label ?? null}, label),
           zone = coalesce(${body.zone ?? null}, zone),
           seats = coalesce(${body.seats != null ? num(body.seats) : null}::int, seats),
-          status = coalesce(${body.status ?? null}, status)
+          status = coalesce(${body.status ?? null}, status),
+          status_changed_at = case when ${body.status != null} then now() else status_changed_at end,
+          waiter_id = case when ${body.waiter_id !== undefined} then ${body.waiter_id == null ? null : num(body.waiter_id)}::int else waiter_id end
         where id = ${id} returning *`;
-      return row ? json({ table: row }) : json({ error: 'الطاولة غير موجودة' }, 404);
+      if (!row) return json({ error: 'الطاولة غير موجودة' }, 404);
+      if (body.status != null) {
+        await audit(req, 'tables.status', { actor: auth.id, entity: 'dining_table', entityId: id, meta: { status: body.status } });
+      }
+      return json({ table: row });
+    }
+
+    // ---------- waiter app (section 10) ----------
+    if (path === '/waiter/floor' && method === 'GET') {
+      // Everything a waiter needs in one read: the floor with its live orders, the
+      // calls waiting to be answered, and who is on each table.
+      const tables = await db()`select t.id, t.label, t.zone, t.seats, t.status, t.waiter_id,
+          s.name as waiter, o.id as order_id, o.code as order_code, o.status as order_status,
+          o.subtotal as order_subtotal, o.total as order_total, o.notes as order_notes,
+          (select count(*)::int from order_items oi where oi.order_id = o.id) as lines,
+          (select coalesce(sum(oi.qty), 0)::int from order_items oi where oi.order_id = o.id) as items,
+          (select count(*)::int from service_requests r where r.table_id = t.id and r.status <> 'done') as open_requests
+        from dining_tables t
+        left join staff s on s.id = t.waiter_id
+        left join lateral (
+          select id, code, status, subtotal, total, notes from orders
+          where table_id = t.id and status in ('open','preparing','ready','served')
+          order by id desc limit 1
+        ) o on true
+        order by t.zone, t.label`;
+      // An open order is only priced when it is paid, so the floor shows a running
+      // bill from the subtotal at the branch's own service and tax rates.
+      const st = await getSettings();
+      const rates = await branchRates(null, st);
+      const priced = tables.map((t) => {
+        const sub = Number(t.order_subtotal || 0);
+        const service = Math.round(sub * (Number(rates.service_rate || 0) / 100) * 100) / 100;
+        const tax = Math.round((sub + service) * (Number(rates.tax_rate || 0) / 100) * 100) / 100;
+        return { ...t, order_running: t.order_id ? Math.round((sub + service + tax) * 100) / 100 : 0 };
+      });
+      const requests = await db()`select r.*, t.label as table_label, rs.name as raised_name
+        from service_requests r
+        left join dining_tables t on t.id = r.table_id
+        left join staff rs on rs.id = r.raised_by
+        where r.status <> 'done'
+        order by r.created_at desc limit 50`;
+      const staff = await db()`select id, name, role from staff where active = true and role in ('waiter','manager','cashier') order by name`;
+      return json({ tables: priced, requests, staff, me: { id: auth.id, name: auth.name, role: auth.role } });
+    }
+
+    // Moving a party to another table keeps the order, its items and its money.
+    const tableMoveMatch = path.match(/^\/tables\/(\d+)\/transfer$/);
+    if (tableMoveMatch && method === 'POST') {
+      const fromId = Number(tableMoveMatch[1]);
+      const toId = num(body.to_table_id);
+      if (!toId || toId === fromId) return json({ error: 'اختار طاولة تانية' }, 400);
+      const [to] = await db()`select id, label from dining_tables where id = ${toId}`;
+      if (!to) return json({ error: 'الطاولة غير موجودة' }, 404);
+      const [busy] = await db()`select 1 as x from orders where table_id = ${toId} and status in ('open','preparing','ready','served') limit 1`;
+      if (busy) return json({ error: 'الطاولة الجديدة فيها طلب مفتوح' }, 400);
+      const [o] = await db()`select id from orders where table_id = ${fromId} and status in ('open','preparing','ready','served') order by id desc limit 1`;
+      if (!o) return json({ error: 'مفيش طلب مفتوح على الطاولة دي' }, 400);
+      await db()`update orders set table_id = ${toId} where id = ${o.id}`;
+      await db()`update dining_tables set status = 'free', waiter_id = null, status_changed_at = now() where id = ${fromId}`;
+      await db()`update dining_tables set status = 'occupied', status_changed_at = now() where id = ${toId}`;
+      await audit(req, 'tables.transfer', { actor: auth.id, entity: 'order', entityId: o.id, meta: { from: fromId, to: toId } });
+      return json({ moved: true, order_id: o.id, to: to.label });
+    }
+
+    // A call from the floor: help, cleaning, or the bill.
+    if (path === '/service-requests' && method === 'POST') {
+      const kind = ['assistance', 'cleaning', 'bill'].includes(body.kind) ? body.kind : 'assistance';
+      const tableId = num(body.table_id) || null;
+      if (tableId) {
+        const [t] = await db()`select id from dining_tables where id = ${tableId}`;
+        if (!t) return json({ error: 'الطاولة غير موجودة' }, 404);
+      }
+      const [row] = await db()`insert into service_requests (table_id, kind, note, raised_by)
+        values (${tableId}, ${kind}, ${body.note ? String(body.note).slice(0, 300) : null}, ${auth.id}) returning *`;
+      if (tableId && kind === 'cleaning') {
+        await db()`update dining_tables set status = 'cleaning', status_changed_at = now() where id = ${tableId}`;
+      }
+      if (tableId && kind === 'bill') {
+        await db()`update dining_tables set status = 'waiting_payment', status_changed_at = now() where id = ${tableId}`;
+      }
+      await audit(req, 'service.request', { actor: auth.id, entity: 'dining_table', entityId: tableId, meta: { kind } });
+      return json({ request: row }, 201);
+    }
+    const serviceMatch = path.match(/^\/service-requests\/(\d+)$/);
+    if (serviceMatch && method === 'PATCH') {
+      const id = Number(serviceMatch[1]);
+      const status = ['ack', 'done'].includes(body.status) ? body.status : 'ack';
+      const [row] = await db()`update service_requests set status = ${status},
+          acked_by = case when ${status} = 'ack' then ${auth.id} else acked_by end,
+          acked_at = case when ${status} = 'ack' then coalesce(acked_at, now()) else acked_at end,
+          done_at = case when ${status} = 'done' then now() else done_at end
+        where id = ${id} returning *`;
+      if (!row) return json({ error: 'الطلب غير موجود' }, 404);
+      // Answering a call frees the table again: cleaning done means the table is
+      // ready, and a served bill means the cashier is closing it.
+      if (status === 'done' && row.table_id && row.kind === 'cleaning') {
+        await db()`update dining_tables set status = 'free', status_changed_at = now() where id = ${row.table_id}`;
+      }
+      return json({ request: row });
     }
 
     // ---------- stock ----------

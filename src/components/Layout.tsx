@@ -3,9 +3,10 @@ import Icon from './Icon';
 import { useStore } from '../store';
 import { arDate, ROLE_LABEL } from '../lib/format';
 
-export type PageKey = 'cashier' | 'kitchen' | 'orders' | 'tables' | 'reservations' | 'menu' | 'promotions' | 'stock' | 'suppliers' | 'delivery' | 'customers' | 'loyalty' | 'content' | 'finance' | 'reports' | 'insights' | 'branches' | 'platform' | 'staff';
+export type PageKey = 'waiter' | 'cashier' | 'kitchen' | 'orders' | 'tables' | 'reservations' | 'menu' | 'promotions' | 'stock' | 'suppliers' | 'delivery' | 'customers' | 'loyalty' | 'content' | 'finance' | 'reports' | 'insights' | 'branches' | 'platform' | 'staff';
 
 export const NAV: { key: PageKey; label: string; icon: string; perm: string }[] = [
+  { key: 'waiter', label: 'الويتر', icon: 'bell', perm: 'tables.write' },
   { key: 'cashier', label: 'الكاشير', icon: 'cashier', perm: 'orders.write' },
   { key: 'kitchen', label: 'شاشة المطبخ', icon: 'orders', perm: 'kitchen.read' },
   { key: 'orders', label: 'الطلبات', icon: 'orders', perm: 'orders.read' },
@@ -31,6 +32,7 @@ export const allowedPages = (permissions: string[] = []) =>
   NAV.filter((n) => permissions.includes(n.perm)).map((n) => n.key);
 
 const TITLES: Record<PageKey, { title: string; sub: string }> = {
+  waiter: { title: 'الويتر', sub: 'الصالة لحظة بلحظة: الطاولات، النداءات، وطلبات المطبخ' },
   cashier: { title: 'الكاشير', sub: 'أنشئ طلباً جديداً واختر الأصناف' },
   kitchen: { title: 'شاشة المطبخ', sub: 'الطلبات الواردة، المؤقتات، والمحطات' },
   orders: { title: 'الطلبات', sub: 'متابعة الطلبات النشطة وحالتها' },

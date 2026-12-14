@@ -5,7 +5,7 @@
 كل الطلبات تحت `/api`. المسارات المحمية تحتاج ترويسة `Authorization: Bearer <token>`،
 والرمز يُؤخذ من `POST /api/auth/login` بالرمز السري (PIN). الصلاحية تُفحص على الخادم حسب دور الموظف.
 
-عدد المسارات: 227
+عدد المسارات: 280
 
 | المسار | الطرق | الوصول |
 | --- | --- | --- |
@@ -147,6 +147,7 @@
 | `/menu/categories` | POST | يحتاج جلسة + صلاحية |
 | `/menu/items` | POST | يحتاج جلسة + صلاحية |
 | `/menu/items/:id` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
+| `/menu/items/:id/options` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
 | `/menu/items/:id/recipe` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
 | `/menu/items/:id/recipe/versions` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
 | `/menu/recipes` | GET | يحتاج جلسة + صلاحية |
@@ -179,14 +180,44 @@
 | `/promotions` | POST | يحتاج جلسة + صلاحية |
 | `/promotions/:id` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
 | `/promotions/preview` | POST | يحتاج جلسة + صلاحية |
+| `/public/account` | GET | عام |
+| `/public/account` | PATCH | عام |
+| `/public/account/addresses` | GET | عام |
+| `/public/account/addresses` | POST | عام |
+| `/public/account/addresses/:id` | GET\|POST\|PATCH | عام |
+| `/public/account/coupons` | GET | عام |
+| `/public/account/delivery-reviews` | POST | عام |
+| `/public/account/dish-reviews` | POST | عام |
+| `/public/account/favorites` | DELETE | عام |
+| `/public/account/favorites` | GET | عام |
+| `/public/account/favorites` | POST | عام |
+| `/public/account/login` | POST | عام |
+| `/public/account/logout` | POST | عام |
+| `/public/account/loyalty` | GET | عام |
+| `/public/account/notifications` | GET | عام |
+| `/public/account/notifications/read` | POST | عام |
+| `/public/account/orders` | GET | عام |
+| `/public/account/orders/:id/reorder` | GET\|POST\|PATCH | عام |
+| `/public/account/reservations` | GET | عام |
+| `/public/account/signup` | POST | عام |
+| `/public/account/support` | GET | عام |
+| `/public/account/support` | POST | عام |
 | `/public/banners` | GET | عام |
+| `/public/checkout-options` | GET | عام |
+| `/public/contact` | POST | عام |
 | `/public/coupon` | POST | عام |
 | `/public/menu` | GET | عام |
+| `/public/newsletter` | POST | عام |
 | `/public/offers` | GET | عام |
 | `/public/orders` | POST | عام |
 | `/public/promotions` | GET | عام |
+| `/public/reservations` | POST | عام |
+| `/public/reservations/:id` | GET\|POST\|PATCH | عام |
+| `/public/reservations/availability` | GET | عام |
+| `/public/reviews` | GET | عام |
 | `/public/reviews` | POST | عام |
 | `/public/settings` | GET | عام |
+| `/public/site` | GET | عام |
 | `/purchases` | GET | يحتاج جلسة + صلاحية |
 | `/purchases` | POST | يحتاج جلسة + صلاحية |
 | `/purchases/:id)?` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
@@ -198,14 +229,34 @@
 | `/reports/analytics` | GET | يحتاج جلسة + صلاحية |
 | `/reports/export` | GET | يحتاج جلسة + صلاحية |
 | `/reports/summary` | GET | يحتاج جلسة + صلاحية |
+| `/reservations` | GET | يحتاج جلسة + صلاحية |
+| `/reservations` | POST | يحتاج جلسة + صلاحية |
+| `/reservations/:id` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
+| `/reservations/floor` | GET | يحتاج جلسة + صلاحية |
+| `/reservations/waitlist` | GET | يحتاج جلسة + صلاحية |
+| `/reservations/waitlist` | POST | يحتاج جلسة + صلاحية |
 | `/robots.txt` | GET | عام |
+| `/service-requests` | POST | يحتاج جلسة + صلاحية |
+| `/service-requests/:id` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
 | `/settings` | GET | يحتاج جلسة + صلاحية |
 | `/settings` | PATCH | يحتاج جلسة + صلاحية |
+| `/site/articles` | GET | يحتاج جلسة + صلاحية |
+| `/site/articles` | POST | يحتاج جلسة + صلاحية |
+| `/site/articles/:id` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
 | `/site/banners` | GET | يحتاج جلسة + صلاحية |
 | `/site/banners` | POST | يحتاج جلسة + صلاحية |
 | `/site/banners/:id` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
+| `/site/chefs` | GET | يحتاج جلسة + صلاحية |
+| `/site/chefs` | POST | يحتاج جلسة + صلاحية |
+| `/site/chefs/:id` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
 | `/site/content` | GET | يحتاج جلسة + صلاحية |
 | `/site/content` | PATCH | يحتاج جلسة + صلاحية |
+| `/site/gallery` | GET | يحتاج جلسة + صلاحية |
+| `/site/gallery` | POST | يحتاج جلسة + صلاحية |
+| `/site/gallery/:id` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
+| `/site/messages` | GET | يحتاج جلسة + صلاحية |
+| `/site/messages/:id` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
+| `/site/newsletter` | GET | يحتاج جلسة + صلاحية |
 | `/sitemap.xml` | GET | عام |
 | `/staff` | GET | يحتاج جلسة + صلاحية |
 | `/staff` | POST | يحتاج جلسة + صلاحية |
@@ -234,6 +285,8 @@
 | `/tables` | GET | يحتاج جلسة + صلاحية |
 | `/tables` | POST | يحتاج جلسة + صلاحية |
 | `/tables/:id` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
+| `/tables/:id/transfer` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
+| `/waiter/floor` | GET | يحتاج جلسة + صلاحية |
 | `/waste` | GET | يحتاج جلسة + صلاحية |
 | `/waste` | POST | يحتاج جلسة + صلاحية |
 
