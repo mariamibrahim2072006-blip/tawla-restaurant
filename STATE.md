@@ -1001,3 +1001,20 @@ reservation history, loyalty, coupons, notifications, complaints.
   lines and a 220.00 subtotal, closed the source order and freed its table; splitting
   a two-line order moved one line into a new order (left 1, new 1) and refused to
   move all of them. Every test order cancelled and both tables reset to متاحة.
+
+## Phase 5 follow-up — the cash drawer (14 December 2026)
+
+- `db/schema-v17.sql`: one row per shift (`cash_shifts`) with the float it opened
+  with, who opened it, the counted cash, the expected cash and the difference.
+- `GET /api/cash/shift` returns the open shift with its live takings (captured cash
+  payments since it opened, less cash refunds), the expected drawer and the last 20
+  shifts. `POST /api/cash/shift/open` refuses a second open shift; `POST
+  /api/cash/shift/:id/close` works out the expected cash, records the counted cash
+  and the difference, and refuses to close twice. Both are audited.
+- Verified against the live database: a shift opened with a 500.00 float, a second
+  open was refused, the summary showed the expected 500.00, closing with 520.00
+  counted recorded a +20.00 difference, and closing again was refused. The test
+  shift row was deleted afterwards.
+- Still to come: the drawer panel on the cashier screen, so the cashier opens and
+  closes the shift without the API. Until that ships, rows s8-24 to s8-26 stay
+  partial in the ledger.

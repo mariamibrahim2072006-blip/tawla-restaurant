@@ -118,6 +118,8 @@ function permissionFor(path, method) {
   // The waiter app is the floor: it rides on the same permission pair as the tables.
   if (path.startsWith('/waiter')) return method === 'GET' ? 'tables.read' : 'tables.write';
   if (path.startsWith('/service-requests')) return method === 'GET' ? 'tables.read' : 'tables.write';
+  // The cash drawer belongs to whoever is taking money: the till pair, not finance.
+  if (path.startsWith('/cash')) return method === 'GET' ? 'orders.read' : 'orders.write';
   if (path.startsWith('/tables')) return method === 'GET' ? 'tables.read' : 'tables.write';
   if (path === '/delivery/mine') return 'orders.read';
   if (/^\/delivery\/\d+\/status$/.test(path)) return 'orders.read';
@@ -5985,6 +5987,63 @@ async function myDriverId(auth) {
       return json({ assets, liabilities, equity, profit: Math.round(profit * 100) / 100,
         asset_total: assetTotal, liability_total: liabilityTotal, equity_total: equityTotal,
         balanced: Math.abs(assetTotal - (liabilityTotal + equityTotal)) < 0.05 });
+    }
+
+    // ---------- cash drawer and shift (section 8) ----------
+    if (path === '/cash/shift' && method === 'GET') {
+      const branchId = await myBranchId(auth);
+      const [open] = await db()`select cs.*, o.name as opened_name
+        from cash_shifts cs left join staff o on o.id = cs.opened_by
+        where cs.closed_at is null and (cs.branch_id = ${branchId}::int or cs.branch_id is null)
+        order by cs.opened_at desc limit 1`;
+      let summary = null;
+      if (open) {
+        const [cash] = await db()`select coalesce(sum(p.amount), 0) as taken, count(*)::int as payments
+          from payments p where p.method = 'cash' and p.status = 'captured' and p.created_at >= ${open.opened_at}`;
+        const refundRows = await db()`select coalesce(sum(r.amount), 0) as out
+          from refunds r where r.method = 'cash' and r.created_at >= ${open.opened_at}`.catch(() => [{ out: 0 }]);
+        const out = Number((refundRows[0] || { out: 0 }).out);
+        const expected = Math.round((Number(open.opening_float) + Number(cash.taken) - out) * 100) / 100;
+        summary = { cash_taken: Number(cash.taken), payments: cash.payments, cash_refunded: out, expected_cash: expected };
+      }
+      const history = await db()`select cs.*, o.name as opened_name, c.name as closed_name
+        from cash_shifts cs
+        left join staff o on o.id = cs.opened_by
+        left join staff c on c.id = cs.closed_by
+        order by cs.opened_at desc limit 20`;
+      return json({ shift: open || null, summary, history });
+    }
+    if (path === '/cash/shift/open' && method === 'POST') {
+      const branchId = await myBranchId(auth);
+      const [already] = await db()`select id from cash_shifts where closed_at is null
+        and (branch_id = ${branchId}::int or branch_id is null) order by opened_at desc limit 1`;
+      if (already) return json({ error: 'في وردية مفتوحة بالفعل، اقفلها الأول' }, 400);
+      const float = Math.max(0, num(body.opening_float, 0));
+      const [row] = await db()`insert into cash_shifts (branch_id, opened_by, opening_float)
+        values (${branchId}::int, ${auth.id}, ${float}) returning *`;
+      await audit(req, 'cash.shift.open', { actor: auth.id, entity: 'cash_shift', entityId: row.id, meta: { float } });
+      return json({ shift: row }, 201);
+    }
+    const shiftCloseMatch = path.match(/^\/cash\/shift\/(\d+)\/close$/);
+    if (shiftCloseMatch && method === 'POST') {
+      const id = Number(shiftCloseMatch[1]);
+      const [shift] = await db()`select * from cash_shifts where id = ${id}`;
+      if (!shift) return json({ error: 'الوردية غير موجودة' }, 404);
+      if (shift.closed_at) return json({ error: 'الوردية مقفولة بالفعل' }, 400);
+      const [cash] = await db()`select coalesce(sum(p.amount), 0) as taken
+        from payments p where p.method = 'cash' and p.status = 'captured' and p.created_at >= ${shift.opened_at}`;
+      const refundRows = await db()`select coalesce(sum(r.amount), 0) as out
+        from refunds r where r.method = 'cash' and r.created_at >= ${shift.opened_at}`.catch(() => [{ out: 0 }]);
+      const out = Number((refundRows[0] || { out: 0 }).out);
+      const expected = Math.round((Number(shift.opening_float) + Number(cash.taken) - out) * 100) / 100;
+      const counted = Math.max(0, num(body.counted_cash, 0));
+      const difference = Math.round((counted - expected) * 100) / 100;
+      const [row] = await db()`update cash_shifts set closed_at = now(), closed_by = ${auth.id},
+          counted_cash = ${counted}, expected_cash = ${expected}, difference = ${difference},
+          notes = ${body.notes ? String(body.notes).slice(0, 300) : null}
+        where id = ${id} returning *`;
+      await audit(req, 'cash.shift.close', { actor: auth.id, entity: 'cash_shift', entityId: id, meta: { expected, counted, difference } });
+      return json({ shift: row, expected, counted, difference });
     }
 
     if (path === '/finance/cash-flow' && method === 'GET') {
