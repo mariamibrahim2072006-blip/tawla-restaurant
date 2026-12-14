@@ -986,3 +986,18 @@ reservation history, loyalty, coupons, notifications, complaints.
   order opens on a table, transfers to another table, goes to preparing and the
   table follows to waiting_food; cancelling frees the table. Every test row was
   deleted afterwards and all twelve tables are back to free.
+
+## Phase 5 follow-up — one bill, two tables; one bill, two parties (14 December 2026)
+
+- `POST /api/tables/:id/merge` moves another table's lines onto this bill, recomputes
+  the subtotal and frees the table they came from. The emptied order is closed
+  without touching stock, because the dishes never left the restaurant.
+- `POST /api/orders/:id/split` moves chosen lines to a new order on the same table so
+  each party settles its own bill. Refuses to move every line, so the original order
+  is never left empty.
+- The waiter sheet carries both: قسّم الحساب lists the order's lines with the running
+  total of what is ticked, and دمج طاولة picks another table that has an open order.
+- Verified against the live database: merging two tables left the target with both
+  lines and a 220.00 subtotal, closed the source order and freed its table; splitting
+  a two-line order moved one line into a new order (left 1, new 1) and refused to
+  move all of them. Every test order cancelled and both tables reset to متاحة.

@@ -49,7 +49,11 @@ export default function Waiter() {
   const [lines, setLines] = useState<Line[]>([]);
   const [cat, setCat] = useState<number | 'all'>('all');
   const [transferTo, setTransferTo] = useState<string>('');
+  const [mergeFrom, setMergeFrom] = useState<string>('');
   const [note, setNote] = useState('');
+  const [lines2, setLines2] = useState<{ id: number; name: string; qty: number; price: string }[]>([]);
+  const [splitPick, setSplitPick] = useState<number[]>([]);
+  const [splitOpen, setSplitOpen] = useState(false);
 
   const items = data?.items || [];
   const categories = data?.categories || [];
@@ -173,6 +177,46 @@ export default function Waiter() {
     } catch (e: any) { push(e.message, 'err'); } finally { setBusy(false); }
   };
 
+  const openTable = async (t: FloorTable) => {
+    setOpen(t);
+    setLines2([]);
+    setSplitPick([]);
+    setMergeFrom('');
+    setTransferTo('');
+    if (t.order_id) {
+      try {
+        const res = await api<{ order: { items: { id: number; name: string; qty: number; price: string }[] } }>(`/orders/${t.order_id}`);
+        setLines2(res.order.items || []);
+      } catch (e: any) { /* the sheet still works without the lines */ }
+    }
+  };
+
+  const split = async () => {
+    if (!open?.order_id || !splitPick.length) return;
+    setBusy(true);
+    try {
+      await api(`/orders/${open.order_id}/split`, { method: 'POST', body: { item_ids: splitPick } });
+      setSplitOpen(false);
+      setSplitPick([]);
+      await load();
+      refresh();
+      push('اتقسم الحساب لطلبين');
+    } catch (e: any) { push(e.message, 'err'); } finally { setBusy(false); }
+  };
+
+  const merge = async (t: FloorTable) => {
+    const from = Number(mergeFrom);
+    if (!from) return push('اختار الطاولة اللي هتتدمج', 'err');
+    setBusy(true);
+    try {
+      await api(`/tables/${t.id}/merge`, { method: 'POST', body: { from_table_id: from } });
+      setMergeFrom('');
+      await load();
+      refresh();
+      push('اتدمجت الطاولتين');
+    } catch (e: any) { push(e.message, 'err'); } finally { setBusy(false); }
+  };
+
   const visibleItems = items
     .filter((i) => i.active)
     .filter((i) => (cat === 'all' ? true : i.category_id === cat));
@@ -239,7 +283,7 @@ export default function Waiter() {
         {shown.map((t) => {
           const st = STATUS[t.status] || STATUS.free;
           return (
-            <button key={t.id} onClick={() => setOpen(t)}
+            <button key={t.id} onClick={() => openTable(t)}
               className={`text-right rounded-2xl p-4 border shadow-card transition hover:shadow-pop ${st.box}`}>
               <div className="flex items-start justify-between gap-2">
                 <div className="font-extrabold text-ink-900">{t.label}</div>
@@ -310,6 +354,27 @@ export default function Waiter() {
             </div>
 
             {open.order_id && (
+              <button className="btn-outline" onClick={() => { setSplitPick([]); setSplitOpen(true); }} disabled={busy || lines2.length < 2}>
+                <Icon name="orders" className="w-4 h-4" /> قسّم الحساب
+              </button>
+            )}
+
+            {open.order_id && (
+              <div className="rounded-xl border border-ink-100 p-3">
+                <div className="text-[12px] font-bold mb-2">دمج طاولة على نفس الحساب</div>
+                <div className="flex gap-2">
+                  <select className="field" value={mergeFrom} onChange={(e) => setMergeFrom(e.target.value)}>
+                    <option value="">اختار طاولة عليها طلب</option>
+                    {tables.filter((t) => t.id !== open.id && t.order_id).map((t) => (
+                      <option key={t.id} value={t.id}>{t.label} · {t.order_code}</option>
+                    ))}
+                  </select>
+                  <button className="btn-dark" onClick={() => merge(open)} disabled={busy || !mergeFrom}>دمج</button>
+                </div>
+              </div>
+            )}
+
+            {open.order_id && (
               <div className="rounded-xl border border-ink-100 p-3">
                 <div className="text-[12px] font-bold mb-2">تحويل الطاولة</div>
                 <div className="flex gap-2">
@@ -333,6 +398,30 @@ export default function Waiter() {
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal open={splitOpen} onClose={() => setSplitOpen(false)} title={open ? `قسّم الحساب · ${open.label}` : ''} wide>
+        <div className="space-y-3">
+          <p className="text-[12px] text-ink-400">اختار الأصناف اللي هتتحوّل لطلب منفصل. الطلب الأصلي يفضل عليه الباقي.</p>
+          <div className="space-y-2 max-h-[45vh] overflow-auto">
+            {lines2.map((l) => (
+              <label key={l.id} className="flex items-center gap-3 rounded-xl border border-ink-100 px-3 py-2 cursor-pointer">
+                <input type="checkbox" checked={splitPick.includes(l.id)}
+                  onChange={(e) => setSplitPick((prev) => e.target.checked ? [...prev, l.id] : prev.filter((x) => x !== l.id))} />
+                <span className="flex-1 text-[13px] font-bold">{l.qty} × {l.name}</span>
+                <span className="text-[12px] text-ink-400 num">{money(Number(l.price) * l.qty)}</span>
+              </label>
+            ))}
+          </div>
+          <div className="flex items-center justify-between border-t border-ink-100 pt-3">
+            <span className="text-[13px] font-bold num">
+              {money(lines2.filter((l) => splitPick.includes(l.id)).reduce((s, l) => s + Number(l.price) * l.qty, 0))}
+            </span>
+            <button className="btn-primary" onClick={split} disabled={busy || !splitPick.length || splitPick.length === lines2.length}>
+              <Icon name="check" className="w-4 h-4" /> قسّم
+            </button>
+          </div>
+        </div>
       </Modal>
 
       <Modal open={pickerOpen} onClose={() => { setPickerOpen(false); setLines([]); }} title={open?.order_id ? `أصناف إضافية · ${open?.label}` : `افتح طلب · ${open?.label}`} wide>

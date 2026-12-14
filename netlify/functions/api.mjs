@@ -2826,6 +2826,36 @@ async function currentCustomer(req) {
       }
     }
 
+    // Splitting a bill: the chosen lines move to a new order on the same table, so
+    // each party pays its own share (section 8).
+    const splitMatch = path.match(/^\/orders\/(\d+)\/split$/);
+    if (splitMatch && method === 'POST') {
+      const id = Number(splitMatch[1]);
+      const itemIds = Array.isArray(body.item_ids) ? body.item_ids.map((v) => num(v)).filter(Boolean) : [];
+      if (!itemIds.length) return json({ error: 'اختار الأصناف اللي هتتقسم' }, 400);
+      const [o] = await db()`select * from orders where id = ${id}`;
+      if (!o) return json({ error: 'الطلب غير موجود' }, 404);
+      if (['paid', 'cancelled'].includes(o.status)) return json({ error: 'الطلب مغلق' }, 400);
+      const moved = await db()`select id from order_items where order_id = ${id} and id = any(${itemIds}::int[])`;
+      if (!moved.length) return json({ error: 'مفيش أصناف بالشكل ده في الطلب' }, 400);
+      const [rest] = await db()`select count(*)::int as n from order_items where order_id = ${id} and not (id = any(${itemIds}::int[]))`;
+      if (!rest.n) return json({ error: 'مايصحّش تنقل كل الأصناف، سيب صنف على الأقل' }, 400);
+      const [nu] = await db()`insert into orders (type, table_id, status, notes, customer_name, customer_phone, staff_id, branch_id)
+        values (${o.type}, ${o.table_id}, 'open', ${'جزء من ' + (o.code || orderCode(o.id))},
+                ${o.customer_name || null}, ${o.customer_phone || null}, ${auth.id}, ${o.branch_id ?? null}::int)
+        returning id`;
+      await db()`update order_items set order_id = ${nu.id} where id = any(${itemIds}::int[])`;
+      await db()`update orders set code = ${orderCode(nu.id)},
+          subtotal = (select coalesce(sum(price * qty), 0) from order_items where order_id = ${nu.id})
+        where id = ${nu.id}`;
+      await db()`update orders set subtotal = (select coalesce(sum(price * qty), 0) from order_items where order_id = ${id})
+        where id = ${id}`;
+      await audit(req, 'orders.split', { actor: auth.id, entity: 'order', entityId: id, meta: { into: nu.id, items: itemIds.length } });
+      const a = await loadOrder(id);
+      const b = await loadOrder(nu.id);
+      return json({ order: { ...a, code: a.code || orderCode(a.id) }, split: { ...b, code: b.code || orderCode(b.id) } }, 201);
+    }
+
     if (path === '/orders' && method === 'POST') {
       const items = Array.isArray(body.items) ? body.items.filter((i) => num(i.item_id) > 0 && num(i.qty) > 0) : [];
       if (!items.length) return json({ error: 'أضف صنفاً واحداً على الأقل' }, 400);
@@ -3819,6 +3849,29 @@ async function currentCustomer(req) {
       await db()`update dining_tables set status = 'occupied', status_changed_at = now() where id = ${toId}`;
       await audit(req, 'tables.transfer', { actor: auth.id, entity: 'order', entityId: o.id, meta: { from: fromId, to: toId } });
       return json({ moved: true, order_id: o.id, to: to.label });
+    }
+
+    // Two tables on one bill: the party moves together and pays once (section 8).
+    const mergeMatch = path.match(/^\/tables\/(\d+)\/merge$/);
+    if (mergeMatch && method === 'POST') {
+      const toId = Number(mergeMatch[1]);
+      const fromId = num(body.from_table_id);
+      if (!fromId || fromId === toId) return json({ error: 'اختار الطاولة اللي هتتدمج' }, 400);
+      const [toOrder] = await db()`select id, notes from orders where table_id = ${toId} and status in ('open','preparing','ready','served') order by id desc limit 1`;
+      const [fromOrder] = await db()`select id, code from orders where table_id = ${fromId} and status in ('open','preparing','ready','served') order by id desc limit 1`;
+      if (!toOrder) return json({ error: 'الطاولة دي مفيش عليها طلب مفتوح' }, 400);
+      if (!fromOrder) return json({ error: 'مفيش طلب مفتوح على الطاولة اللي هتتدمج' }, 400);
+      // The lines move, so the kitchen keeps working on them and the bill follows the
+      // items. The empty order left behind is closed without touching stock, because
+      // the dishes did not leave the restaurant.
+      await db()`update order_items set order_id = ${toOrder.id} where order_id = ${fromOrder.id}`;
+      await db()`update orders set status = 'cancelled', subtotal = 0, total = 0 where id = ${fromOrder.id}`;
+      await db()`update orders set subtotal = (select coalesce(sum(price * qty), 0) from order_items where order_id = ${toOrder.id}),
+          notes = concat_ws(' · ', notes, ${'مدموج مع ' + (fromOrder.code || orderCode(fromOrder.id))}::text)
+        where id = ${toOrder.id}`;
+      await db()`update dining_tables set status = 'free', waiter_id = null, status_changed_at = now() where id = ${fromId}`;
+      await audit(req, 'tables.merge', { actor: auth.id, entity: 'order', entityId: toOrder.id, meta: { from: fromId, to: toId } });
+      return json({ merged: true, order_id: toOrder.id });
     }
 
     // A call from the floor: help, cleaning, or the bill.

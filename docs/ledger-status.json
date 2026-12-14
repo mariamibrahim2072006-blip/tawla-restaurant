@@ -3148,5 +3148,21 @@
   "s10-21": {
     "status": "done",
     "note": "تنظيف is one of the six floor states, and answering the cleaning call frees the table"
+  },
+  "s8-14": {
+    "status": "done",
+    "note": "قسّم الحساب moves chosen lines to a new order on the same table; each order is settled separately"
+  },
+  "s8-15": {
+    "status": "done",
+    "note": "دمج طاولة moves another table lines onto this bill, recomputes the subtotal and frees the table it came from"
+  },
+  "s8-16": {
+    "status": "done",
+    "note": "تحويل الطاولة moves the open order and its bill to a free table"
+  },
+  "s8-17": {
+    "status": "done",
+    "note": "an order follows its table: transferring or merging keeps the same order with its lines and status"
   }
 }
