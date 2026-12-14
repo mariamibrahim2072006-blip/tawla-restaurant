@@ -2563,8 +2563,8 @@
     "phase": 5
   },
   "s7-18": {
-    "status": "partial",
-    "note": "Automatic reminders: the booking carries a reminder timestamp, but nothing sends a reminder yet - there is no SMS or email channel connected.",
+    "status": "done",
+    "note": "The daily job reminds the guest the day before (a note in their account) and the front desk, once per booking, stamped on reminder_at. SMS and email stay deferred with section 21.",
     "phase": 5
   },
   "s7-19": {
