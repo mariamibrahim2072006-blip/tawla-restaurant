@@ -5,7 +5,7 @@
 كل الطلبات تحت `/api`. المسارات المحمية تحتاج ترويسة `Authorization: Bearer <token>`،
 والرمز يُؤخذ من `POST /api/auth/login` بالرمز السري (PIN). الصلاحية تُفحص على الخادم حسب دور الموظف.
 
-عدد المسارات: 280
+عدد المسارات: 290
 
 | المسار | الطرق | الوصول |
 | --- | --- | --- |
@@ -15,6 +15,9 @@
 | `/branches` | POST | يحتاج جلسة + صلاحية |
 | `/branches/:id` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
 | `/branches/compare` | GET | يحتاج جلسة + صلاحية |
+| `/cash/shift` | GET | يحتاج جلسة + صلاحية |
+| `/cash/shift/:id/close` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
+| `/cash/shift/open` | POST | يحتاج جلسة + صلاحية |
 | `/combos` | GET | يحتاج جلسة + صلاحية |
 | `/combos` | POST | يحتاج جلسة + صلاحية |
 | `/combos/:id` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
@@ -144,16 +147,21 @@
 | `/loyalty/summary` | GET | يحتاج جلسة + صلاحية |
 | `/loyalty/tiers` | GET | يحتاج جلسة + صلاحية |
 | `/menu` | GET | يحتاج جلسة + صلاحية |
+| `/menu/allergens` | GET | يحتاج جلسة + صلاحية |
 | `/menu/categories` | POST | يحتاج جلسة + صلاحية |
 | `/menu/items` | POST | يحتاج جلسة + صلاحية |
 | `/menu/items/:id` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
+| `/menu/items/:id/allergens` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
 | `/menu/items/:id/options` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
 | `/menu/items/:id/recipe` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
 | `/menu/items/:id/recipe/versions` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
 | `/menu/recipes` | GET | يحتاج جلسة + صلاحية |
+| `/notifications` | GET | يحتاج جلسة + صلاحية |
+| `/notifications/read` | POST | يحتاج جلسة + صلاحية |
 | `/orders` | GET | يحتاج جلسة + صلاحية |
 | `/orders` | POST | يحتاج جلسة + صلاحية |
 | `/orders/:id)?` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
+| `/orders/:id/split` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
 | `/platform/accounts` | GET | يحتاج جلسة + صلاحية |
 | `/platform/accounts/:id` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
 | `/platform/api` | GET | يحتاج جلسة + صلاحية |
@@ -226,6 +234,7 @@
 | `/purchases/requests` | GET | يحتاج جلسة + صلاحية |
 | `/purchases/requests` | POST | يحتاج جلسة + صلاحية |
 | `/purchases/requests/:id/:id` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
+| `/realtime/poll` | GET | يحتاج جلسة + صلاحية |
 | `/reports/analytics` | GET | يحتاج جلسة + صلاحية |
 | `/reports/export` | GET | يحتاج جلسة + صلاحية |
 | `/reports/summary` | GET | يحتاج جلسة + صلاحية |
@@ -285,6 +294,7 @@
 | `/tables` | GET | يحتاج جلسة + صلاحية |
 | `/tables` | POST | يحتاج جلسة + صلاحية |
 | `/tables/:id` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
+| `/tables/:id/merge` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
 | `/tables/:id/transfer` | GET\|POST\|PATCH | يحتاج جلسة + صلاحية |
 | `/waiter/floor` | GET | يحتاج جلسة + صلاحية |
 | `/waste` | GET | يحتاج جلسة + صلاحية |

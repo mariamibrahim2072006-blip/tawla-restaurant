@@ -1,6 +1,6 @@
 # STATE — where the build is right now
 
-Last updated: 2026-12-07 01:41 EET
+Last updated: 2026-12-14 18:40 EET
 
 ## Live
 
@@ -1040,3 +1040,36 @@ reservation history, loyalty, coupons, notifications, complaints.
   payments (remaining 461.79 then 411.79), a gift card on a part payment was refused,
   the final payment closed the order with amount_paid 561.79 and a second pay was
   refused. The test order, its payments and its accounting entries were deleted.
+
+## Phase 6 — the realtime channel, the notification centre and allergens (14 December 2026)
+
+- `db/schema-v19.sql`: `realtime_events` (topic + payload per change), and the staff
+  side of `notifications` (`staff_id`, `link`, `dedupe_key`, `branch_id`). Applied to
+  the live database.
+- Push instead of polling: `GET /api/realtime/poll?since=&topics=` holds the request
+  for up to 20 s and answers the moment a matching event lands, so a change reaches a
+  screen in about a second. The kitchen board keeps a 30 s poll only as a fallback for
+  a dropped connection. Every mutation that another screen cares about writes an event:
+  orders (created, status, paid, payment refused, items added), kitchen (item status,
+  priority), tables (status, transfer, merge), reservations (created, status), delivery
+  (assigned, picked up, delivered, failed), stock (adjust, received) and feedback.
+- Notification centre in the header: unread badge, last 40 notes, mark all read, and
+  browser notifications behind a switch. One row per staff member, so each keeps their
+  own count. Notes fire on: new order (kitchen, cashier, manager), order ready (cashier,
+  waiter, customer), payment success (manager, customer), refused payment (cashier,
+  manager), low stock once a day per ingredient (manager), goods received (manager),
+  new booking and its confirmation (front desk, customer), review or complaint
+  (manager), delivery failure (manager, customer).
+- The daily cron now also sends tomorrow's shift reminders (each employee with a login,
+  plus a manager digest), the day-before booking reminder (stamped on `reminder_at`, so
+  a retried run cannot repeat it) and prunes realtime events older than two days.
+- Allergens are editable on the dish (menu screen), stored in `product_allergens`, and
+  already surfaced on the kitchen card and the site.
+- Deferred and recorded as such in the ledger: email, SMS and mobile push, because none
+  of them has a provider she can use without a domain, a paid plan or an app.
+- Verified against the live database through the real handlers (`scripts/check-realtime.mjs`,
+  18 checks): a held poll answered 3.5 s after it was opened with the new order in it,
+  the new-order note reached four staff rows, the board showed the order, ready wrote two
+  notes, mark-all-read cleared the badge, an allergen was saved on a dish and put back.
+  The test order, its items, payments, movements, notes and events were deleted and the
+  ingredient quantities restored to the hundredth.

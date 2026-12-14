@@ -20,6 +20,25 @@ export default function MenuPage() {
   const [recipes, setRecipes] = useState<Record<number, RecipeItem>>({});
   const [recipeFor, setRecipeFor] = useState<RecipeItem | null>(null);
   const [recipeLines, setRecipeLines] = useState<{ ingredient_id: string; qty: string }[]>([]);
+  const [allergenList, setAllergenList] = useState<{ id: number; name: string }[]>([]);
+  const [itemAllergens, setItemAllergens] = useState<number[]>([]);
+
+  // Allergens are what the kitchen card and the site warn about, so they are edited
+  // on the dish itself (s9-10).
+  useEffect(() => {
+    api<{ allergens: { id: number; name: string }[] }>('/menu/allergens')
+      .then((r) => setAllergenList(r.allergens || []))
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!editing) {
+      setItemAllergens([]);
+      return;
+    }
+    api<{ allergen_ids: number[] }>(`/menu/items/${editing.id}/allergens`)
+      .then((r) => setItemAllergens(r.allergen_ids || []))
+      .catch(() => setItemAllergens([]));
+  }, [editing]);
 
   const loadRecipes = async () => {
     try {
@@ -78,6 +97,7 @@ export default function MenuPage() {
     try {
       if (editing) {
         await api(`/menu/items/${editing.id}`, { method: 'PATCH', body });
+        await api(`/menu/items/${editing.id}/allergens`, { method: 'PUT', body: { allergen_ids: itemAllergens } });
         push('تم تحديث الصنف');
       } else {
         await api('/menu/items', { method: 'POST', body });
@@ -179,6 +199,22 @@ export default function MenuPage() {
           </select>
         </Field>
         <Field label="الوصف"><textarea className="field" rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
+        {editing && allergenList.length > 0 && (
+          <Field label="الحساسية">
+            <div className="flex flex-wrap gap-1.5">
+              {allergenList.map((a) => {
+                const on = itemAllergens.includes(a.id);
+                return (
+                  <button key={a.id} type="button"
+                    onClick={() => setItemAllergens(on ? itemAllergens.filter((x) => x !== a.id) : [...itemAllergens, a.id])}
+                    className={`text-[11px] font-bold rounded-lg px-2.5 py-1.5 border ${on ? 'bg-rose-50 border-rose-300 text-rose-700' : 'bg-ink-50 border-ink-100 text-ink-500'}`}>
+                    {a.name}
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
+        )}
         <button className="btn-primary w-full mt-1" onClick={save}>حفظ</button>
       </Modal>
 

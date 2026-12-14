@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from 'react';
 import Icon from './Icon';
+import Notifications from './Notifications';
 import { useStore } from '../store';
 import { arDate, ROLE_LABEL } from '../lib/format';
 
@@ -138,10 +139,7 @@ export default function Layout({ page, setPage, children }: { page: PageKey; set
               className="grid place-items-center w-10 h-10 rounded-xl bg-surface border border-ink-100 text-ink-500 hover:text-ember-500 hover:border-gold-400 transition">
               {theme === 'dark' ? <Icon name="sun" className="w-[18px] h-[18px]" /> : <Icon name="moon" className="w-[18px] h-[18px]" />}
             </button>
-            <button onClick={() => setPage('stock')} className="relative grid place-items-center w-10 h-10 rounded-xl bg-surface border border-ink-100 text-ink-500 hover:text-ink-900">
-              <Icon name="bell" className="w-[18px] h-[18px]" />
-              {low > 0 && <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] rounded-full bg-rose-500 text-white text-[10px] font-extrabold grid place-items-center px-1">{low}</span>}
-            </button>
+            <Notifications />
           </div>
         </header>
 

@@ -161,6 +161,9 @@ function permissionFor(path, method) {
   if (path.startsWith('/suppliers') || path.startsWith('/purchases') || path === '/waste') {
     return method === 'GET' ? 'stock.read' : 'stock.write';
   }
+  // The realtime channel and a person's own notifications are part of reading orders:
+  // every role that can see the floor can see what happened on it.
+  if (path.startsWith('/realtime') || path.startsWith('/notifications')) return 'orders.read';
   return 'settings.write';
 }
 
@@ -688,16 +691,20 @@ async function returnToBatches(ingredientId, qty) {
 
 async function deductStock(orderId, items) {
   items = await expandCombos(items);
+  const touched = [];
   for (const it of items) {
     const rec = await db()`select ingredient_id, qty from recipes where item_id = ${it.item_id}`;
     for (const r of rec) {
       const used = Number(r.qty) * Number(it.qty);
       if (used <= 0) continue;
+      touched.push(Number(r.ingredient_id));
       await branchMove(r.ingredient_id, -used);
       await db()`insert into stock_movements (ingredient_id, delta, reason, order_id) values (${r.ingredient_id}, ${-used}, 'sale', ${orderId})`;
       await drawFromBatches(r.ingredient_id, used);
     }
   }
+  // A dish that sold out an ingredient is worth telling the manager about right away.
+  await checkLowStock(touched);
 }
 
 async function restoreStock(orderId) {
@@ -872,6 +879,88 @@ async function recordStatus(orderId, from, to, actorId, note = null) {
     await db()`insert into order_status_history (order_id, from_status, to_status, changed_by, note)
       values (${orderId}, ${from ?? null}, ${to}, ${uid}, ${note})`;
   } catch (e) { console.error('status history', e.message); }
+  await emitEvent('order', { action: 'status', id: Number(orderId), status: to, from: from ?? null });
+}
+
+// ---------------------------------------------------------------- realtime & notifications (sections 21, 28)
+// The API is one serverless function, so it cannot hold a socket open. The push
+// channel is a long poll instead: the request waits on the server and answers the
+// moment an event lands (about a second), rather than the screen asking on a timer.
+const REALTIME_WAIT_MS = 20000;
+const REALTIME_TICK_MS = 700;
+
+async function emitEvent(topic, payload = {}, branchId = null) {
+  try {
+    await db()`insert into realtime_events (topic, payload, branch_id)
+      values (${String(topic).slice(0, 40)}, ${JSON.stringify(payload ?? {})}::jsonb, ${branchId ?? null}::int)`;
+  } catch (e) {
+    console.error('realtime emit', e.message);
+  }
+}
+
+/** One notification row per person, so every staff member keeps their own unread count. */
+async function notifyStaff({ roles = [], staffIds = [], kind, title, body = null, link = null, dedupe = null, branchId = null }) {
+  try {
+    const targets = [...staffIds.map(Number).filter(Boolean)];
+    if (roles.length) {
+      const rows = await db()`select id from staff where active = true and role = any(${roles}::text[])`;
+      targets.push(...rows.map((r) => Number(r.id)));
+    }
+    const unique = [...new Set(targets)];
+    if (!unique.length) return;
+    for (const sid of unique) {
+      await db()`insert into notifications (staff_id, kind, title, body, channel, link, dedupe_key, branch_id)
+        values (${sid}, ${String(kind).slice(0, 40)}, ${String(title).slice(0, 160)},
+                ${body ? String(body).slice(0, 300) : null}, 'in_app', ${link}, ${dedupe}, ${branchId ?? null}::int)
+        on conflict (staff_id, dedupe_key) do nothing`;
+    }
+    await emitEvent('notify', { kind, title, people: unique.length });
+  } catch (e) {
+    console.error('notify staff', e.message);
+  }
+}
+
+async function notifyCustomer(customerId, kind, title, body = null) {
+  if (!customerId) return;
+  try {
+    await db()`insert into notifications (customer_id, kind, title, body, channel)
+      values (${Number(customerId)}, ${String(kind).slice(0, 40)}, ${String(title).slice(0, 160)},
+              ${body ? String(body).slice(0, 300) : null}, 'in_app')`;
+    await emitEvent('notify', { kind, title, customer: Number(customerId) });
+  } catch (e) {
+    console.error('notify customer', e.message);
+  }
+}
+
+/** Warns the manager once a day per ingredient when stock crosses its threshold. */
+async function checkLowStock(ingredientIds = []) {
+  const ids = [...new Set(ingredientIds.map(Number).filter(Boolean))];
+  if (!ids.length) return;
+  try {
+    const low = await db()`select id, name, unit, qty, low_threshold from ingredients
+      where id = any(${ids}::int[]) and qty <= low_threshold`;
+    for (const i of low) {
+      await notifyStaff({
+        roles: ['manager'],
+        kind: 'stock.low',
+        title: `${i.name} وصل للحد الأدنى (${Number(i.qty)} ${i.unit})`,
+        body: `الحد الأدنى ${Number(i.low_threshold)} ${i.unit} — محتاج توريد`,
+        link: '/stock',
+        dedupe: `stock.low:${i.id}:${new Date().toISOString().slice(0, 10)}`,
+      });
+    }
+  } catch (e) {
+    console.error('low stock', e.message);
+  }
+}
+
+/** A refused payment is worth a notification: the cashier is standing in front of the guest. */
+async function paymentFailed(orderId, reason) {
+  try {
+    await notifyStaff({ roles: ['cashier', 'manager'], kind: 'payment.failed',
+      title: `محاولة دفع مرفوضة للطلب ${orderCode(orderId)}`, body: reason, link: '/orders' });
+    await emitEvent('order', { action: 'payment_failed', id: Number(orderId), reason: String(reason).slice(0, 120) });
+  } catch {}
 }
 
 /** Moves an order along the preparation flow and records who did it. */
@@ -893,6 +982,14 @@ async function moveOrderStatus(orderId, status, actorId, note = null) {
       where order_id = ${orderId} and status <> 'ready'`;
   }
   await recordStatus(orderId, o.status, status, actorId, note);
+  if (status === 'ready') {
+    const [done] = await db()`select id, code, customer_id from orders where id = ${orderId}`;
+    const label = (done && (done.code || orderCode(done.id))) || orderCode(orderId);
+    await notifyStaff({ roles: ['cashier', 'waiter'], kind: 'order.ready',
+      title: `الطلب ${label} جاهز للتسليم`, link: '/orders' });
+    await notifyCustomer(done && done.customer_id, 'order', `طلبك ${label} جاهز`,
+      'طلبك جاهز للتسليم أو في الطريق إليك.');
+  }
   return { order: await loadOrder(orderId) };
 }
 
@@ -1074,6 +1171,53 @@ async function handleRequest(req) {
         on conflict (day) do update set text = excluded.text, data = excluded.data`;
       out.summary_day = s.day;
     } catch (e) { out.summary_error = String(e.message || e); }
+    // Shift reminders for tomorrow (s21-17): each employee with a login gets their own
+    // note, and the manager gets one digest of the day.
+    try {
+      const shifts = await db()`select es.work_date, es.starts_at, es.ends_at, sh.name as shift_name,
+          coalesce(e.full_name, u.name) as employee, st.id as staff_id
+        from employee_shifts es
+        join shifts sh on sh.id = es.shift_id
+        join employees e on e.id = es.employee_id
+        left join users u on u.id = e.user_id
+        left join staff st on st.user_id = e.user_id
+        where es.work_date = (now() at time zone ${TZ})::date + 1 and e.deleted_at is null`;
+      for (const s of shifts) {
+        if (!s.staff_id) continue;
+        const when = `${String(s.starts_at || '').slice(0, 5)}–${String(s.ends_at || '').slice(0, 5)}`;
+        await notifyStaff({ staffIds: [s.staff_id], kind: 'shift.reminder',
+          title: `شيفت بكرة: ${s.shift_name || 'شيفت'} ${when}`, link: '/staff',
+          dedupe: `shift.reminder:${s.staff_id}:${String(s.work_date).slice(0, 10)}` });
+      }
+      if (shifts.length) {
+        await notifyStaff({ roles: ['manager'], kind: 'shift.digest',
+          title: `بكرة ${shifts.length} شيفت`, body: shifts.slice(0, 6).map((s) => `${s.employee}: ${s.shift_name}`).join(' · '),
+          link: '/staff', dedupe: `shift.digest:${new Date().toISOString().slice(0, 10)}` });
+      }
+      out.shift_reminders = shifts.length;
+    } catch (e) { out.shift_error = String(e.message || e); }
+    // A reminder the day before a booking (s21-12). It is stamped once, so a retried
+    // run never sends the same reminder twice.
+    try {
+      const upcoming = await db()`select id, code, name, phone, party_size, reserved_at, customer_id
+        from reservations
+        where status in ('pending', 'confirmed') and reminder_at is null
+          and reserved_at between now() + interval '20 hours' and now() + interval '30 hours'`;
+      for (const r of upcoming) {
+        await notifyCustomer(r.customer_id, 'reservation', `تذكير بحجزك ${r.code || '#' + r.id}`,
+          `${String(r.reserved_at).slice(0, 10)} — ${r.party_size} أفراد`);
+        await notifyStaff({ roles: ['manager', 'cashier'], kind: 'reservation.reminder',
+          title: `حجز بكرة: ${r.name} — ${r.party_size} أفراد`, body: r.phone, link: '/reservations',
+          dedupe: `reservation.reminder:${r.id}` });
+        await db()`update reservations set reminder_at = now() where id = ${r.id}`;
+      }
+      out.reservation_reminders = upcoming.length;
+    } catch (e) { out.reminder_error = String(e.message || e); }
+    // The realtime channel only needs the last couple of days.
+    try {
+      const gone = await db()`delete from realtime_events where created_at < now() - interval '2 days' returning id`;
+      out.realtime_pruned = gone.length;
+    } catch (e) { out.realtime_error = String(e.message || e); }
     return json(out);
   }
 
@@ -1436,6 +1580,12 @@ Sitemap: ${base}/sitemap.xml
     } catch {}
 
     const fresh = await loadOrder(order.id);
+    await emitEvent('order', { action: 'created', id: Number(order.id), code: fresh.code || orderCode(order.id),
+      type, source: 'web', total: Number(fresh.total || 0) }, webBranch ? webBranch.id : null);
+    await notifyStaff({ roles: ['kitchen', 'cashier', 'manager'], kind: 'order.new',
+      title: `طلب أونلاين ${fresh.code || orderCode(order.id)}`,
+      body: `${type === 'delivery' ? 'توصيل' : type === 'pickup' ? 'استلام' : 'طلب'} · ${lines.length} صنف · ${Number(fresh.total || 0)} ج.م`,
+      link: '/kitchen', branchId: webBranch ? webBranch.id : null });
     await audit(req, 'public.order', { actorKind: 'customer', entity: 'order', entityId: order.id, meta: { total: fresh.total, type } });
     return json({ order: { id: fresh.id, code: fresh.code, total: fresh.total, status: fresh.status,
       gift_card_amount: Number(fresh.gift_card_amount || 0), points_discount: Number(fresh.points_discount || 0) } }, 201);
@@ -1460,6 +1610,10 @@ Sitemap: ${base}/sitemap.xml
               ${body.comment ? String(body.comment).slice(0, 500) : null}, true)
       returning id, rating, comment, created_at`;
     await audit(req, 'public.review', { entity: 'review', entityId: row.id, meta: { code } });
+    await emitEvent('feedback', { action: 'review', id: Number(row.id), rating });
+    await notifyStaff({ roles: ['manager'], kind: 'feedback.new',
+      title: `تقييم جديد ${rating}/5 على ${code}`,
+      body: body.comment ? String(body.comment).slice(0, 160) : null, link: '/reports' });
     return json({ review: row }, 201);
   }
 
@@ -1550,6 +1704,12 @@ Sitemap: ${base}/sitemap.xml
       return json({ error: made.error, code: made.waitlist ? 'waitlist' : undefined, waitlist: !!made.waitlist }, made.status || 409);
     }
     await audit(req, 'public.reservation', { actorKind: 'customer', entity: 'reservation', entityId: made.reservation.id, meta: { date, time, party } });
+    await emitEvent('reservation', { action: 'created', id: Number(made.reservation.id), date, time, party, source: 'web' }, branchId);
+    await notifyStaff({ roles: ['manager', 'cashier'], kind: 'reservation.new',
+      title: `حجز أونلاين ${name} — ${date} ${time}`, body: `${party} أفراد · ${phone}`,
+      link: '/reservations', branchId });
+    await notifyCustomer(cust ? cust.id : null, 'reservation', 'استلمنا حجزك',
+      `${date} الساعة ${time} لعدد ${party} — هنأكد الحجز معاك.`);
     return json({ reservation: {
       id: made.reservation.id, code: made.reservation.code, status: made.reservation.status,
       date: String(made.reservation.reserved_at).slice(0, 10), time, party_size: party,
@@ -1907,6 +2067,9 @@ async function currentCustomer(req) {
         values (${customer.id}, ${subject.slice(0, 140)}, 'open', 'normal', ${kind}) returning id`;
       await db()`insert into ticket_messages (ticket_id, author_kind, author_id, body)
         values (${ticket.id}, 'customer', ${customer.id}, ${message.slice(0, 2000)})`;
+      await emitEvent('feedback', { action: 'ticket', id: Number(ticket.id) });
+      await notifyStaff({ roles: ['manager'], kind: 'feedback.new',
+        title: `شكوى جديدة: ${subject.slice(0, 80)}`, body: message.slice(0, 160), link: '/customers' });
       return json({ ticket: { id: ticket.id } }, 201);
     }
 
@@ -1930,7 +2093,7 @@ async function currentCustomer(req) {
   try {
     if (path === '/bootstrap' && method === 'GET') {
       const canSeeStaff = can(auth.role, 'staff.read');
-      const [settings, staff, categories, items, tables, ingredients, openOrders] = await Promise.all([
+      const [settings, staff, categories, items, tables, ingredients, openOrders, unreadNotes] = await Promise.all([
         getSettings(),
         canSeeStaff
           ? db()`select id, name, role, active from staff order by id`
@@ -1940,6 +2103,7 @@ async function currentCustomer(req) {
         db()`select * from dining_tables order by id`,
         db()`select * from ingredients order by name`,
         db()`select count(*)::int as n from orders where status in ('open','preparing','ready','served')`,
+        db()`select count(*)::int as n from notifications where customer_id is null and read_at is null and staff_id = ${auth.id}`,
       ]);
       const low = ingredients.filter((i) => Number(i.qty) <= Number(i.low_threshold));
       // Branch menu: a branch can hide a dish or sell it at its own price.
@@ -1965,6 +2129,7 @@ async function currentCustomer(req) {
         ingredients,
         low_stock: low,
         open_orders: openOrders[0].n,
+        notifications_unread: unreadNotes[0].n,
         me: {
           id: auth.id,
           name: auth.name,
@@ -1972,6 +2137,68 @@ async function currentCustomer(req) {
           permissions: permissionsOf(auth.role),
         },
       });
+    }
+
+    // ---------- realtime channel (section 28) ----------
+    // One request, held open on the server: it answers the moment something the
+    // screen cares about happens, so a new order lands on the kitchen board in about
+    // a second instead of waiting for the next poll.
+    if (path === '/realtime/poll' && method === 'GET') {
+      const topics = String(url.searchParams.get('topics') || '')
+        .split(',').map((t) => t.trim()).filter(Boolean).slice(0, 10);
+      let cursor = Math.max(0, num(url.searchParams.get('since'), 0));
+      const [head] = await db()`select coalesce(max(id), 0)::bigint as id from realtime_events`;
+      // A screen that has no cursor starts from now, not from the whole history.
+      if (!cursor) cursor = Number(head.id);
+      let seen = Math.max(cursor, Number(head.id));
+      const deadline = Date.now() + REALTIME_WAIT_MS;
+      let events = [];
+      while (Date.now() < deadline) {
+        const rows = topics.length
+          ? await db()`select id, topic, payload, created_at from realtime_events
+              where id > ${cursor} and topic = any(${topics}::text[]) order by id limit 50`
+          : await db()`select id, topic, payload, created_at from realtime_events
+              where id > ${cursor} order by id limit 50`;
+        if (rows.length) {
+          events = rows;
+          seen = Number(rows[rows.length - 1].id);
+          break;
+        }
+        // Nothing for this screen: move past everything that is not ours, so the
+        // next turn of the loop does not read the same unrelated rows again.
+        const [latest] = await db()`select coalesce(max(id), 0)::bigint as id from realtime_events`;
+        if (Number(latest.id) > cursor) {
+          cursor = Number(latest.id);
+          seen = Math.max(seen, cursor);
+        }
+        await new Promise((resolve) => setTimeout(resolve, REALTIME_TICK_MS));
+      }
+      return json({ events, cursor: Math.max(seen, cursor), server_now: new Date().toISOString() });
+    }
+
+    // ---------- staff notification centre (section 21) ----------
+    if (path === '/notifications' && method === 'GET') {
+      const uid = await userIdOf(auth);
+      const mine = db()`select id, kind, title, body, link, read_at, created_at from notifications
+        where customer_id is null and (staff_id = ${auth.id} or (${uid}::int is not null and user_id = ${uid}::int))
+        order by created_at desc limit 40`;
+      const counted = db()`select count(*)::int as unread from notifications
+        where customer_id is null and read_at is null
+          and (staff_id = ${auth.id} or (${uid}::int is not null and user_id = ${uid}::int))`;
+      const [rows, counter] = await Promise.all([mine, counted]);
+      return json({ notifications: rows, unread: counter[0].unread });
+    }
+    if (path === '/notifications/read' && method === 'POST') {
+      const uid = await userIdOf(auth);
+      const ids = Array.isArray(body.ids) ? body.ids.map((v) => num(v)).filter(Boolean).slice(0, 100) : [];
+      const rows = ids.length
+        ? await db()`update notifications set read_at = now()
+            where read_at is null and id = any(${ids}::int[]) and customer_id is null
+              and (staff_id = ${auth.id} or (${uid}::int is not null and user_id = ${uid}::int)) returning id`
+        : await db()`update notifications set read_at = now()
+            where read_at is null and customer_id is null
+              and (staff_id = ${auth.id} or (${uid}::int is not null and user_id = ${uid}::int)) returning id`;
+      return json({ read: rows.length });
     }
 
     // ---------- storefront content: banners, homepage text, SEO (section 18) ----------
@@ -2666,8 +2893,14 @@ async function currentCustomer(req) {
       if (action === 'pay' && method === 'POST') {
         const [o] = await db()`select * from orders where id = ${id}`;
         if (!o) return json({ error: 'الطلب غير موجود' }, 404);
-        if (o.status === 'paid') return json({ error: 'تم دفع الطلب بالفعل' }, 400);
-        if (o.status === 'cancelled') return json({ error: 'الطلب ملغي' }, 400);
+        if (o.status === 'paid') {
+          await paymentFailed(id, 'الطلب مدفوع بالفعل');
+          return json({ error: 'تم دفع الطلب بالفعل' }, 400);
+        }
+        if (o.status === 'cancelled') {
+          await paymentFailed(id, 'الطلب ملغي');
+          return json({ error: 'الطلب ملغي' }, 400);
+        }
         const s = await getSettings();
         const items = await db()`select coalesce(sum(price * qty), 0) as subtotal from order_items where order_id = ${id}`;
         const subtotal = Number(items[0].subtotal);
@@ -2781,7 +3014,10 @@ async function currentCustomer(req) {
             amount_paid = ${total},
             code = coalesce(code, ${orderCode(id)})
           where id = ${id} and status <> 'paid' returning id`;
-        if (!claimed.length) return json({ error: 'تم دفع الطلب بالفعل' }, 400);
+        if (!claimed.length) {
+          await paymentFailed(id, 'تم دفع الطلب بالفعل');
+          return json({ error: 'تم دفع الطلب بالفعل' }, 400);
+        }
         if (o.table_id) await db()`update dining_tables set status = 'free' where id = ${o.table_id}`;
         try {
           if (giftAmount > 0 && !giftAlreadyPaid) {
@@ -2834,6 +3070,12 @@ async function currentCustomer(req) {
         try { earned = await awardOrderPoints(id); } catch (e) { console.error('points earn', e.message); }
         try { await postSale(id); } catch (e) { console.error('postSale', e.message); }
         const fresh = await loadOrder(id);
+        await emitEvent('order', { action: 'paid', id: Number(id), code: fresh.code || orderCode(id),
+          total: Number(fresh.total || 0), method: fresh.payment_method });
+        await notifyStaff({ roles: ['manager'], kind: 'payment.success',
+          title: `تم تحصيل ${fresh.code || orderCode(id)} — ${Number(fresh.total || 0)} ج.م`, link: '/orders' });
+        await notifyCustomer(o.customer_id, 'payment', `تم دفع ${fresh.code || orderCode(id)}`,
+          `المبلغ ${Number(fresh.total || 0)} ج.م — شكراً لزيارتك.`);
         return json({ order: { ...fresh, code: fresh.code || orderCode(fresh.id) },
           loyalty: { points_redeemed: pointsUsed, points_earned: earned || 0, discount } });
       }
@@ -2846,6 +3088,9 @@ async function currentCustomer(req) {
           values (${id}, ${it.id}, ${it.name}, ${it.price}, ${qty}, ${body.notes || null})`;
         await deductStock(id, [{ item_id: it.id, qty }]);
         const o = await loadOrder(id);
+        await emitEvent('order', { action: 'items', id: Number(id), code: o.code || orderCode(id), added: it.name, qty });
+        await notifyStaff({ roles: ['kitchen'], kind: 'order.items',
+          title: `إضافة ${qty}× ${it.name} على ${o.code || orderCode(id)}`, link: '/kitchen' });
         return json({ order: o && { ...o, code: o.code || orderCode(o.id) } });
       }
     }
@@ -2906,6 +3151,12 @@ async function currentCustomer(req) {
       if (tableId) await db()`update dining_tables set status = 'occupied' where id = ${tableId}`;
       await deductStock(order.id, items.map((i) => ({ item_id: num(i.item_id), qty: num(i.qty, 1) })));
       const fresh = await loadOrder(order.id);
+      await emitEvent('order', { action: 'created', id: Number(order.id), code: fresh.code || orderCode(order.id),
+        type, source: 'pos', items: items.length }, orderBranch);
+      await notifyStaff({ roles: ['kitchen', 'cashier', 'manager'], kind: 'order.new',
+        title: `طلب جديد ${fresh.code || orderCode(order.id)}`,
+        body: `${type === 'dine_in' ? 'صالة' : type === 'delivery' ? 'توصيل' : 'تيك أواي'} · ${items.length} صنف`,
+        link: '/kitchen', branchId: orderBranch });
       return json({ order: fresh }, 201);
     }
 
@@ -3051,6 +3302,10 @@ async function currentCustomer(req) {
             delivery_status = ${status === 'received' ? 'delivered' : 'in_transit'}
           where id = ${id}`;
         await audit(req, 'purchase.receive', { actor: auth.id, entity: 'purchase_order', entityId: id, meta: { status, receivedAny } });
+        await emitEvent('stock', { action: 'received', id: Number(id), status, qty: receivedAny });
+        await notifyStaff({ roles: ['manager'], kind: 'purchase.received',
+          title: `استلام توريد ${po.code || 'PO-' + id} (${status === 'received' ? 'مكتمل' : 'جزئي'})`,
+          body: `${receivedAny} وحدة دخلت المخزون`, link: '/suppliers' });
         const [fresh] = await db()`select * from purchase_orders where id = ${id}`;
         return json({ purchase: fresh });
       }
@@ -3397,6 +3652,10 @@ async function currentCustomer(req) {
       if (made.error) return json({ error: made.error, waitlist: !!made.waitlist }, made.status || 409);
       await audit(req, 'reservation.create', { actor: auth.id, entity: 'reservation', entityId: made.reservation.id,
         meta: { date, time, party, table: made.reservation.table_id } });
+      await emitEvent('reservation', { action: 'created', id: Number(made.reservation.id), date, time, party });
+      await notifyStaff({ roles: ['manager', 'cashier'], kind: 'reservation.new',
+        title: `حجز جديد ${name} — ${date} ${time}`, body: `${party} أفراد · ${phone}`,
+        link: '/reservations', branchId: branch });
       return json({ reservation: await reservationView(made.reservation.id) }, 201);
     }
 
@@ -3453,6 +3712,17 @@ async function currentCustomer(req) {
         throw e;
       }
       if (next && next !== r.status) await logReservationEvent(id, r.status, next, auth.id, body.note || null);
+      if (next && next !== r.status) {
+        await emitEvent('reservation', { action: 'status', id: Number(id), status: next, from: r.status });
+        const label = r.code || `#${id}`;
+        if (next === 'confirmed') {
+          await notifyCustomer(r.customer_id, 'reservation', `تم تأكيد حجزك ${label}`,
+            `${String(r.reserved_at).slice(0, 10)} — ${r.party_size} أفراد`);
+        }
+        if (next === 'cancelled' || next === 'no_show') {
+          await notifyCustomer(r.customer_id, 'reservation', `حجزك ${label} اتلغى`, body.reason ? String(body.reason).slice(0, 200) : null);
+        }
+      }
       await audit(req, 'reservation.update', { actor: auth.id, entity: 'reservation', entityId: id,
         meta: { from: r.status, to: next } });
       return json({ reservation: await reservationView(id) });
@@ -3528,6 +3798,7 @@ async function currentCustomer(req) {
         await recordStatus(it.order_id, 'open', 'preparing', auth.id, 'بدء التحضير من شاشة المطبخ');
       }
       await audit(req, 'kitchen.item.status', { actor: auth.id, entity: 'order_item', entityId: id, meta: { status } });
+      await emitEvent('kitchen', { action: 'item', id: Number(id), order_id: Number(it.order_id), status });
       const [fresh] = await db()`select id, order_id, name, qty, status, station, started_at, ready_at from order_items where id = ${id}`;
       return json({ item: fresh });
     }
@@ -3549,6 +3820,7 @@ async function currentCustomer(req) {
       const id = Number(kitPriorityMatch[1]);
       const p = Math.max(0, Math.min(2, num(body.priority, 0)));
       const [row] = await db()`update orders set kitchen_priority = ${p} where id = ${id} returning id, kitchen_priority`;
+      if (row) await emitEvent('kitchen', { action: 'priority', id: Number(id), priority: Number(p) });
       return row ? json({ order: row }) : json({ error: 'الطلب غير موجود' }, 404);
     }
 
@@ -3612,6 +3884,36 @@ async function currentCustomer(req) {
       if (method === 'DELETE') {
         await db()`update menu_items set active = false where id = ${id}`;
         return json({ ok: true });
+      }
+    }
+
+    // Allergens on a dish (s9-10): the badge on the kitchen card and the warning on
+    // the site both read product_allergens, so the list is editable from the menu.
+    if (path === '/menu/allergens' && method === 'GET') {
+      const [allergens, links] = await Promise.all([
+        db()`select id, name, icon from allergens order by id`,
+        db()`select product_id, allergen_id from product_allergens`,
+      ]);
+      return json({ allergens, links });
+    }
+    const itemAllergenMatch = path.match(/^\/menu\/items\/(\d+)\/allergens$/);
+    if (itemAllergenMatch) {
+      const id = Number(itemAllergenMatch[1]);
+      if (method === 'GET') {
+        const rows = await db()`select allergen_id from product_allergens where product_id = ${id}`;
+        return json({ allergen_ids: rows.map((r) => Number(r.allergen_id)) });
+      }
+      if (method === 'PUT') {
+        const [item] = await db()`select id from menu_items where id = ${id}`;
+        if (!item) return json({ error: 'الصنف غير موجود' }, 404);
+        const ids = [...new Set((Array.isArray(body.allergen_ids) ? body.allergen_ids : []).map((v) => num(v)).filter(Boolean))];
+        await db()`delete from product_allergens where product_id = ${id}`;
+        for (const aid of ids) {
+          await db()`insert into product_allergens (product_id, allergen_id) values (${id}, ${aid}) on conflict do nothing`;
+        }
+        await emitEvent('menu', { action: 'allergens', id: Number(id), count: ids.length });
+        await audit(req, 'menu.allergens', { actor: auth.id, entity: 'menu_item', entityId: id, meta: { allergens: ids.length } });
+        return json({ allergen_ids: ids });
       }
     }
 
@@ -3814,6 +4116,7 @@ async function currentCustomer(req) {
       if (!row) return json({ error: 'الطاولة غير موجودة' }, 404);
       if (body.status != null) {
         await audit(req, 'tables.status', { actor: auth.id, entity: 'dining_table', entityId: id, meta: { status: body.status } });
+        await emitEvent('table', { action: 'status', id: Number(id), status: String(body.status) });
       }
       return json({ table: row });
     }
@@ -3872,6 +4175,7 @@ async function currentCustomer(req) {
       await db()`update dining_tables set status = 'free', waiter_id = null, status_changed_at = now() where id = ${fromId}`;
       await db()`update dining_tables set status = 'occupied', status_changed_at = now() where id = ${toId}`;
       await audit(req, 'tables.transfer', { actor: auth.id, entity: 'order', entityId: o.id, meta: { from: fromId, to: toId } });
+      await emitEvent('table', { action: 'transfer', from: Number(fromId), to: Number(toId) });
       return json({ moved: true, order_id: o.id, to: to.label });
     }
 
@@ -3895,6 +4199,7 @@ async function currentCustomer(req) {
         where id = ${toOrder.id}`;
       await db()`update dining_tables set status = 'free', waiter_id = null, status_changed_at = now() where id = ${fromId}`;
       await audit(req, 'tables.merge', { actor: auth.id, entity: 'order', entityId: toOrder.id, meta: { from: fromId, to: toId } });
+      await emitEvent('table', { action: 'merge', from: Number(fromId), to: Number(toId) });
       return json({ merged: true, order_id: toOrder.id });
     }
 
@@ -3964,6 +4269,8 @@ async function currentCustomer(req) {
         await branchMove(id, delta);
         const [row] = await db()`select * from ingredients where id = ${id}`;
         await db()`insert into stock_movements (ingredient_id, delta, reason) values (${id}, ${delta}, ${body.reason || 'adjust'})`;
+        await emitEvent('stock', { action: 'adjust', id: Number(id), qty: Number(row.qty) });
+        await checkLowStock([id]);
         return json({ ingredient: row });
       }
       if (!action && method === 'PATCH') {
@@ -4354,6 +4661,9 @@ async function myDriverId(auth) {
             assigned_at = coalesce(assigned_at, now()), updated_at = now() where id = ${id} returning *`;
         await db()`update drivers set status = 'on_delivery' where id = ${driverId}`;
         await audit(req, 'delivery.assign', { actor: auth.id, entity: 'delivery', entityId: id, meta: { driverId } });
+        await emitEvent('delivery', { action: 'assigned', id: Number(id), driver_id: Number(driverId) });
+        await notifyStaff({ staffIds: [], roles: ['cashier'], kind: 'delivery.assigned',
+          title: `توصيل رقم ${id} اتسلم للسائق ${dr.name || ''}`.trim(), link: '/delivery' });
         return json({ delivery: row });
       }
 
@@ -4379,6 +4689,20 @@ async function myDriverId(auth) {
           await db()`update orders set status = 'cancelled' where id = ${d.order_id} and status in ('open', 'preparing', 'ready')`;
         }
         await audit(req, `delivery.${next}`, { actor: auth.id, entity: 'delivery', entityId: id });
+        await emitEvent('delivery', { action: next, id: Number(id), order_id: Number(d.order_id) });
+        if (next === 'delivered' || next === 'failed') {
+          const [ord] = await db()`select id, code, customer_id from orders where id = ${d.order_id}`;
+          if (ord) {
+            await notifyCustomer(ord.customer_id, 'delivery',
+              next === 'delivered' ? `طلبك ${ord.code || orderCode(ord.id)} وصل` : `تعذر توصيل ${ord.code || orderCode(ord.id)}`,
+              next === 'delivered' ? 'بالهنا والشفا.' : (body.failed_reason ? String(body.failed_reason).slice(0, 200) : null));
+          }
+          if (next === 'failed') {
+            await notifyStaff({ roles: ['manager', 'cashier'], kind: 'delivery.failed',
+              title: `توصيل فاشل — الطلب ${ord ? ord.code || orderCode(ord.id) : d.order_id}`,
+              body: body.failed_reason ? String(body.failed_reason).slice(0, 200) : null, link: '/delivery' });
+          }
+        }
         return json({ delivery: row });
       }
 

@@ -6,10 +6,9 @@ import { api } from '../lib/api';
 import { ORDER_TYPE, arTime } from '../lib/format';
 import type { KitchenMetrics, KitchenOrder, KitchenStation } from '../types';
 
-/** Polling interval. Serverless functions have no long-lived socket, so the
- *  board refreshes on a timer; the spec's real-time requirement is met within
- *  a few seconds and the deviation is documented in the README. */
-const POLL_MS = 6000;
+/** Fallback interval. The board is pushed the moment an order changes, so this only
+ *  covers a dropped realtime connection. */
+const POLL_MS = 30000;
 
 const AGING = [
   { over: 20 * 60, cls: 'border-rose-400/70 bg-rose-50/60 dark:bg-rose-500/5', chip: 'bg-rose-500 text-white', label: 'متأخر' },
@@ -36,7 +35,7 @@ const mmss = (seconds: number) => {
 };
 
 export default function Kitchen() {
-  const { data, refresh } = useStore();
+  const { data, refresh, lastEvent } = useStore();
   const { push } = useToast();
   const [orders, setOrders] = useState<KitchenOrder[]>([]);
   const [stations, setStations] = useState<KitchenStation[]>([]);
@@ -112,6 +111,13 @@ export default function Kitchen() {
       clearInterval(tick);
     };
   }, [load, loadMetrics]);
+
+  // A pushed event means the board changed: reload at once, no waiting for the fallback.
+  useEffect(() => {
+    if (!lastEvent || !['order', 'kitchen'].includes(lastEvent.topic)) return;
+    load();
+    if (lastEvent.topic === 'order') loadMetrics();
+  }, [lastEvent, load, loadMetrics]);
 
   const setItem = async (order: KitchenOrder, itemId: number, status: string) => {
     setBusy(itemId);

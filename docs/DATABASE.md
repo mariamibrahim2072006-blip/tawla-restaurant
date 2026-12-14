@@ -40,7 +40,7 @@
 | name | text | نعم |
 | icon | text |  |
 
-## api_events (904 صف)
+## api_events (947 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -83,7 +83,7 @@
 | reason | text |  |
 | created_at | timestamp with time zone | نعم |
 
-## audit_logs (417 صف)
+## audit_logs (434 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -208,6 +208,22 @@
 | coupon_id | integer |  |
 | promotion_id | integer |  |
 | scheduled_for | timestamp with time zone |  |
+
+## cash_shifts (0 صف)
+
+| العمود | النوع | إلزامي |
+| --- | --- | --- |
+| id | integer | نعم |
+| branch_id | integer |  |
+| opened_by | integer |  |
+| opened_at | timestamp with time zone | نعم |
+| opening_float | numeric | نعم |
+| closed_at | timestamp with time zone |  |
+| closed_by | integer |  |
+| counted_cash | numeric |  |
+| expected_cash | numeric |  |
+| difference | numeric |  |
+| notes | text |  |
 
 ## categories (5 صف)
 
@@ -628,7 +644,7 @@
 | updated_at | timestamp with time zone | نعم |
 | deleted_at | timestamp with time zone |  |
 
-## journal_entries (127 صف)
+## journal_entries (128 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -642,7 +658,7 @@
 | created_by | integer |  |
 | created_at | timestamp with time zone | نعم |
 
-## journal_lines (633 صف)
+## journal_lines (639 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -670,7 +686,7 @@
 | decision_note | text |  |
 | created_at | timestamp with time zone | نعم |
 
-## login_attempts (257 صف)
+## login_attempts (258 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -795,8 +811,12 @@
 | channel | text | نعم |
 | read_at | timestamp with time zone |  |
 | created_at | timestamp with time zone | نعم |
+| staff_id | integer |  |
+| branch_id | integer |  |
+| link | text |  |
+| dedupe_key | text |  |
 
-## order_items (247 صف)
+## order_items (253 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -827,7 +847,7 @@
 | note | text |  |
 | created_at | timestamp with time zone | نعم |
 
-## orders (102 صف)
+## orders (109 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
@@ -868,6 +888,7 @@
 | points_earned | integer | نعم |
 | promotion_id | integer |  |
 | promotion_discount | numeric | نعم |
+| amount_paid | numeric | نعم |
 
 ## orgs (1 صف)
 
@@ -1092,6 +1113,16 @@
 | decided_at | timestamp with time zone |  |
 | decision_note | text |  |
 | purchase_order_id | integer |  |
+| created_at | timestamp with time zone | نعم |
+
+## realtime_events (0 صف)
+
+| العمود | النوع | إلزامي |
+| --- | --- | --- |
+| id | bigint | نعم |
+| branch_id | integer |  |
+| topic | text | نعم |
+| payload | jsonb | نعم |
 | created_at | timestamp with time zone | نعم |
 
 ## recipe_lines (0 صف)
@@ -1368,7 +1399,7 @@
 | assigned_by | integer |  |
 | created_at | timestamp with time zone | نعم |
 
-## stock_movements (88 صف)
+## stock_movements (118 صف)
 
 | العمود | النوع | إلزامي |
 | --- | --- | --- |
