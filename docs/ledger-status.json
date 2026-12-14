@@ -2513,8 +2513,8 @@
     "phase": 5
   },
   "s7-8": {
-    "status": "partial",
-    "note": "Table preferences: the booking engine accepts a zone preference and the desk can pin an exact table; the site form does not expose a preference yet.",
+    "status": "done",
+    "note": "The site form offers a zone, slots recalculate for it, the preference is stored on the booking, and a guest whose zone is full keeps the booking in another zone. Verified against the live database; the test row was deleted.",
     "phase": 5
   },
   "s7-9": {

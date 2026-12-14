@@ -825,6 +825,11 @@ async function createReservation(o) {
     candidates = t ? [t] : [];
   } else {
     candidates = await freeTables(o.branchId, o.partySize, startIso, endIso, o.zonePref);
+    // A guest who asked for the terrace should not lose the booking because the terrace
+    // is full: the desk sees the zone they wanted and can move them.
+    if (!candidates.length && o.zonePref) {
+      candidates = await freeTables(o.branchId, o.partySize, startIso, endIso, null);
+    }
   }
   if (!candidates.length) {
     return { error: 'لا توجد طاولة متاحة في هذا الوقت', status: 409, waitlist: true };
@@ -1661,9 +1666,14 @@ Sitemap: ${base}/sitemap.xml
     const [branch] = await db()`select id from branches where active = true and deleted_at is null order by id limit 1`;
     const branchId = branch ? Number(branch.id) : 1;
     const hours = await hoursFor(branchId, dateStr);
-    if (hours.closed) return json({ date: dateStr, closed: true, slots: [], party_size: party });
+    // A guest can ask for a zone (the terrace, the garden); without one every zone is offered.
+    const zonePref = String(url.searchParams.get('zone') || '').trim().slice(0, 40);
+    const zones = await db()`select zone, count(*)::int as tables, coalesce(sum(seats), 0)::int as seats
+      from dining_tables where (branch_id = ${branchId} or branch_id is null) group by zone order by zone`;
+    if (hours.closed) return json({ date: dateStr, closed: true, slots: [], party_size: party, zones });
     const tables = await db()`select id, seats, zone from dining_tables
-      where seats >= ${party} and (branch_id = ${branchId} or branch_id is null) order by seats, id`;
+      where seats >= ${party} and (branch_id = ${branchId} or branch_id is null)
+        and (${zonePref}::text = '' or zone = ${zonePref}::text) order by seats, id`;
     const booked = await db()`select table_id, reserved_at, ends_at from reservations
       where branch_id = ${branchId} and status in ('pending', 'confirmed', 'seated')
         and (reserved_at at time zone ${TZ})::date = ${dateStr}::date`;
@@ -1677,7 +1687,7 @@ Sitemap: ${base}/sitemap.xml
       const past = start < new Date(now).getTime();
       return { time, free, available: free > 0 && !past };
     });
-    return json({ date: dateStr, party_size: party, opens: hours.opens, closes: hours.closes, slots });
+    return json({ date: dateStr, party_size: party, opens: hours.opens, closes: hours.closes, slots, zones, zone: zonePref || null });
   }
 
   if (path === '/public/reservations' && method === 'POST') {
@@ -1700,6 +1710,12 @@ Sitemap: ${base}/sitemap.xml
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: 'التاريخ غير صحيح' }, 400);
     if (!/^\d{2}:\d{2}$/.test(time)) return json({ error: 'الوقت غير صحيح' }, 400);
     if (party < 1 || party > 30) return json({ error: 'عدد الضيوف غير صحيح' }, 400);
+    // A zone the guest picked on the site, checked against the floor before it is stored.
+    const zonePref = String(body.zone_pref || '').trim().slice(0, 40);
+    if (zonePref) {
+      const [z] = await db()`select 1 as x from dining_tables where zone = ${zonePref} limit 1`;
+      if (!z) return json({ error: 'المنطقة غير موجودة' }, 400);
+    }
     const [branch] = await db()`select id from branches where active = true and deleted_at is null order by id limit 1`;
     const branchId = branch ? Number(branch.id) : 1;
     const hours = await hoursFor(branchId, date);
@@ -1719,6 +1735,7 @@ Sitemap: ${base}/sitemap.xml
       branchId, name: name.slice(0, 80), phone, partySize: party, date, time,
       notes: body.notes ? String(body.notes).slice(0, 300) : null,
       source: 'web', status: 'pending', customerId: cust ? cust.id : null,
+      zonePref: zonePref || null,
     });
     if (made.error) {
       await audit(req, 'public.reservation.refused', { actorKind: 'customer', entity: 'reservation', meta: { date, time, party } });

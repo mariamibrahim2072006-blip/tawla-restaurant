@@ -75,6 +75,8 @@ export default function Storefront() {
 
   const [resDay, setResDay] = useState(() => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' }));
   const [resParty, setResParty] = useState('2');
+  const [resZone, setResZone] = useState('');
+  const [resZones, setResZones] = useState<{ zone: string; seats: number }[]>([]);
   const [resTime, setResTime] = useState('');
   const [resSlots, setResSlots] = useState<{ time: string; free: number; available: boolean }[]>([]);
   const [resOff, setResOff] = useState(false);
@@ -213,18 +215,19 @@ export default function Storefront() {
     let alive = true;
     (async () => {
       try {
-        const r = await fetch(`${apiBase}/public/reservations/availability?date=${resDay}&party_size=${resParty}`);
+        const r = await fetch(`${apiBase}/public/reservations/availability?date=${resDay}&party_size=${resParty}&zone=${encodeURIComponent(resZone)}`);
         const body = await r.json().catch(() => ({}));
         if (!alive) return;
         if (r.status === 503) { setResOff(true); return; }
         setResOff(false);
+        setResZones(Array.isArray(body.zones) ? body.zones : []);
         setResSlots(Array.isArray(body.slots) ? body.slots : []);
         const first = (body.slots || []).find((x: any) => x.available);
         setResTime((prev) => (prev && (body.slots || []).some((x: any) => x.time === prev && x.available) ? prev : first ? first.time : ''));
       } catch { if (alive) setResOff(true); }
     })();
     return () => { alive = false; };
-  }, [resDay, resParty]);
+  }, [resDay, resParty, resZone]);
 
   const currency = settings?.currency === 'EGP' ? 'ج.م' : settings?.currency || 'ج.م';
   const dietTags = useMemo(() => {
@@ -395,7 +398,7 @@ export default function Storefront() {
       const r = await fetch(`${apiBase}/public/reservations`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: resName, phone: resPhone, date: resDay, time: resTime, party_size: Number(resParty), notes: resNotes }),
+        body: JSON.stringify({ name: resName, phone: resPhone, date: resDay, time: resTime, party_size: Number(resParty), notes: resNotes, zone_pref: resZone || undefined }),
       });
       const body = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(body.error || 'تعذر إتمام الحجز');
@@ -573,6 +576,10 @@ export default function Storefront() {
                     <>
                       <div className="flex flex-wrap gap-2">
                         <input type="date" className="field max-w-[170px] num" value={resDay} onChange={(e) => setResDay(e.target.value)} />
+                        <select className="field max-w-[150px]" value={resZone} onChange={(e) => setResZone(e.target.value)}>
+                          <option value="">أي منطقة</option>
+                          {resZones.map((z) => <option key={z.zone} value={z.zone}>{z.zone}</option>)}
+                        </select>
                         <select className="field max-w-[150px]" value={resParty} onChange={(e) => setResParty(e.target.value)}>
                           {[1, 2, 3, 4, 5, 6, 7, 8, 10, 12].map((n) => <option key={n} value={n}>{n} أفراد</option>)}
                         </select>
