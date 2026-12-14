@@ -740,13 +740,28 @@ const RES_TRANSITIONS = {
 };
 
 function resSlots(opens = '12:00', closes = '23:30') {
-  const [oh, om] = String(opens).split(':').map(Number);
-  const [ch, cm] = String(closes).split(':').map(Number);
+  const toMin = (v) => { const [h, m] = String(v).split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+  const open = toMin(opens);
+  let close = toMin(closes);
+  // A kitchen that closes at 01:00 is still serving the night it opened: the closing
+  // time is the next day, not an empty evening.
+  if (close <= open) close += 1440;
   const out = [];
-  for (let m = oh * 60 + (om || 0); m <= ch * 60 + (cm || 0) - 30; m += 30) {
-    out.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
+  for (let m = open; m <= close - 30; m += 30) {
+    const dayMin = m % 1440;
+    out.push(`${String(Math.floor(dayMin / 60)).padStart(2, '0')}:${String(dayMin % 60).padStart(2, '0')}`);
   }
   return out;
+}
+
+/** A slot before opening time falls on the next calendar day: 00:30 on the night that
+ *  started at 12:00 belongs to the day after the booking date. */
+function resNightDate(dateStr, timeStr, opens = '12:00') {
+  const toMin = (v) => { const [h, m] = String(v).split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+  if (toMin(timeStr) >= toMin(opens)) return dateStr;
+  const d = new Date(`${dateStr}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
 }
 
 /** Opening hours for a weekday from branch_hours, with a sensible default. */
@@ -796,7 +811,9 @@ async function logReservationEvent(id, from, to, actorId, note = null) {
  * Tries every table that fits, because the database may refuse one under a race.
  */
 async function createReservation(o) {
-  const startRow = await resStart(o.date, o.time);
+  // A slot after midnight belongs to the night that started the evening before.
+  const hours = await hoursFor(o.branchId, o.date);
+  const startRow = await resStart(resNightDate(o.date, o.time, hours.opens), o.time);
   const start = startRow[0].t;
   const duration = Math.max(30, Math.min(240, Number(o.duration) || RES_DEFAULT_MIN));
   const startIso = new Date(start).toISOString();
@@ -1652,11 +1669,12 @@ Sitemap: ${base}/sitemap.xml
         and (reserved_at at time zone ${TZ})::date = ${dateStr}::date`;
     const [{ now }] = await db()`select now() as now`;
     const slots = resSlots(hours.opens, hours.closes).map((time) => {
-      const start = new Date(`${dateStr}T${time}:00`).getTime();
+      const day = resNightDate(dateStr, time, hours.opens);
+      const start = new Date(`${day}T${time}:00+02:00`).getTime();
       const end = start + RES_DEFAULT_MIN * 60000;
       const free = tables.filter((t) => !booked.some((b) => Number(b.table_id) === Number(t.id)
         && new Date(b.reserved_at).getTime() < end && new Date(b.ends_at).getTime() > start)).length;
-      const past = new Date(`${dateStr}T${time}:00+02:00`).getTime() < new Date(now).getTime();
+      const past = start < new Date(now).getTime();
       return { time, free, available: free > 0 && !past };
     });
     return json({ date: dateStr, party_size: party, opens: hours.opens, closes: hours.closes, slots });
@@ -1682,13 +1700,16 @@ Sitemap: ${base}/sitemap.xml
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: 'التاريخ غير صحيح' }, 400);
     if (!/^\d{2}:\d{2}$/.test(time)) return json({ error: 'الوقت غير صحيح' }, 400);
     if (party < 1 || party > 30) return json({ error: 'عدد الضيوف غير صحيح' }, 400);
-    const [{ now }] = await db()`select now() as now`;
-    if (new Date(`${date}T${time}:00+02:00`).getTime() < new Date(now).getTime() - 60000) {
-      return json({ error: 'لا يمكن الحجز في وقت مضى' }, 400);
-    }
     const [branch] = await db()`select id from branches where active = true and deleted_at is null order by id limit 1`;
     const branchId = branch ? Number(branch.id) : 1;
     const hours = await hoursFor(branchId, date);
+    // A time after midnight is the night that started the evening before, so the
+    // booking lands on the right calendar day instead of in the past.
+    const bookedDay = resNightDate(date, time, hours.opens);
+    const [{ now }] = await db()`select now() as now`;
+    if (new Date(`${bookedDay}T${time}:00+02:00`).getTime() < new Date(now).getTime() - 60000) {
+      return json({ error: 'لا يمكن الحجز في وقت مضى' }, 400);
+    }
     if (hours.closed) return json({ error: 'المطعم مغلق في هذا اليوم' }, 400);
     if (!resSlots(hours.opens, hours.closes).includes(time)) {
       return json({ error: `الحجز متاح من ${hours.opens} إلى ${hours.closes}` }, 400);
