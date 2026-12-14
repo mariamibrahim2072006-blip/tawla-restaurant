@@ -1018,3 +1018,9 @@ reservation history, loyalty, coupons, notifications, complaints.
 - Still to come: the drawer panel on the cashier screen, so the cashier opens and
   closes the shift without the API. Until that ships, rows s8-24 to s8-26 stay
   partial in the ledger.
+
+- The cashier screen now carries the drawer: a strip at the top says whether a shift
+  is open, shows the float, the cash taken and the expected drawer, and opens the
+  close dialog with the counted cash prefilled from the expected figure. With no
+  shift open the strip offers فتح وردية with the float field. A difference on close
+  is reported to the cashier straight away.

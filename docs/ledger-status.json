@@ -3164,5 +3164,17 @@
   "s8-17": {
     "status": "done",
     "note": "an order follows its table: transferring or merging keeps the same order with its lines and status"
+  },
+  "s8-24": {
+    "status": "done",
+    "note": "the cash drawer has a shift row: the float it opened with, the cash it took, the counted cash and the difference"
+  },
+  "s8-25": {
+    "status": "done",
+    "note": "فتح وردية and إقفال الوردية on the cashier screen; a second open or a second close is refused"
+  },
+  "s8-26": {
+    "status": "done",
+    "note": "closing works out the expected drawer (float + cash taken − cash refunds) and records the difference against the counted cash"
   }
 }

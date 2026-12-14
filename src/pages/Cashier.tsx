@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Icon from '../components/Icon';
 import { Card, Empty, Field, Modal, useToast } from '../components/ui';
 import { useStore } from '../store';
@@ -28,9 +28,47 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
   const [giftCode, setGiftCode] = useState('');
   const [offer, setOffer] = useState<any>(null);
   const [offerBusy, setOfferBusy] = useState(false);
+  const [shift, setShift] = useState<any>(null);
+  const [shiftSummary, setShiftSummary] = useState<any>(null);
+  const [shiftOpen, setShiftOpen] = useState(false);
+  const [floatIn, setFloatIn] = useState('0');
+  const [countedIn, setCountedIn] = useState('');
+  const [shiftNotes, setShiftNotes] = useState('');
 
   const items = data?.items || [];
   const tables = data?.tables || [];
+
+  const loadShift = async () => {
+    try {
+      const res = await api<any>('/cash/shift');
+      setShift(res.shift);
+      setShiftSummary(res.summary);
+    } catch (e: any) { /* the till still works if the drawer read fails */ }
+  };
+
+  useEffect(() => { loadShift(); }, []);
+
+  const openShift = async () => {
+    try {
+      await api('/cash/shift/open', { method: 'POST', body: { opening_float: Number(floatIn) || 0 } });
+      setShiftOpen(false);
+      await loadShift();
+      push('اتفتحت الوردية');
+    } catch (e: any) { push(e.message, 'err'); }
+  };
+
+  const closeShift = async () => {
+    if (!shift) return;
+    try {
+      const res = await api<any>(`/cash/shift/${shift.id}/close`, { method: 'POST', body: { counted_cash: Number(countedIn) || 0, notes: shiftNotes } });
+      setShiftOpen(false);
+      setCountedIn('');
+      setShiftNotes('');
+      await loadShift();
+      const d = Number(res.difference || 0);
+      push(d === 0 ? 'الوردية اتقفلت والدرج مطابق' : `الوردية اتقفلت، الفرق ${money(d)}`, d === 0 ? 'ok' : 'err');
+    } catch (e: any) { push(e.message, 'err'); }
+  };
 
   const visible = useMemo(() => {
     return items.filter((i) => i.active)
@@ -145,6 +183,28 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
   return (
     <div className="grid xl:grid-cols-[1fr_380px] gap-5 items-start">
       <div className="space-y-4">
+        <Card className={`p-3.5 ${shift ? 'border-emerald-200 bg-emerald-50/40' : 'border-amber-200 bg-amber-50/40'}`}>
+          {shift ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <Icon name="cash" className="w-4 h-4 text-emerald-700" />
+              <span className="text-[13px] font-extrabold">الوردية مفتوحة</span>
+              <span className="text-[12px] text-ink-500">البداية {money(Number(shift.opening_float))}</span>
+              <span className="text-[12px] text-ink-500">كاش محصّل {money(Number(shiftSummary?.cash_taken || 0))}</span>
+              <span className="text-[12px] font-bold">المتوقع في الدرج {money(Number(shiftSummary?.expected_cash || 0))}</span>
+              <button className="btn-dark text-[12px] py-1.5 ms-auto" onClick={() => { setCountedIn(String(shiftSummary?.expected_cash ?? '')); setShiftOpen(true); }}>
+                إقفال الوردية
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-3">
+              <Icon name="alert" className="w-4 h-4 text-amber-700" />
+              <span className="text-[13px] font-extrabold">مفيش وردية مفتوحة</span>
+              <span className="text-[12px] text-ink-500">افتح وردية وابدأ بالعُهدة اللي في الدرج</span>
+              <button className="btn-primary text-[12px] py-1.5 ms-auto" onClick={() => { setFloatIn('0'); setShiftOpen(true); }}>فتح وردية</button>
+            </div>
+          )}
+        </Card>
+
         <Card className="p-3.5">
           <div className="flex flex-col sm:flex-row gap-3">
             <div className="relative flex-1">
@@ -277,6 +337,30 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
           <button className="btn-primary" disabled={busy || !lines.length} onClick={() => setPayOpen(true)}>تحصيل</button>
         </div>
       </Card>
+
+      <Modal open={shiftOpen} onClose={() => setShiftOpen(false)} title={shift ? 'إقفال الوردية' : 'فتح وردية'}>
+        {shift ? (
+          <div className="space-y-3">
+            <p className="text-[12px] text-ink-400">
+              المتوقع في الدرج {money(Number(shiftSummary?.expected_cash || 0))} (بداية {money(Number(shift.opening_float))} + كاش محصّل {money(Number(shiftSummary?.cash_taken || 0))} − مرتجعات {money(Number(shiftSummary?.cash_refunded || 0))}).
+            </p>
+            <Field label="الكاش المعدود فعلياً">
+              <input className="field num" inputMode="decimal" value={countedIn} onChange={(e) => setCountedIn(e.target.value)} />
+            </Field>
+            <Field label="ملاحظات (اختياري)">
+              <input className="field" value={shiftNotes} onChange={(e) => setShiftNotes(e.target.value)} placeholder="فرق، مشكلة، إلخ" />
+            </Field>
+            <button className="btn-dark w-full" onClick={closeShift}>إقفال الوردية</button>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <Field label="العُهدة اللي في الدرج">
+              <input className="field num" inputMode="decimal" value={floatIn} onChange={(e) => setFloatIn(e.target.value)} />
+            </Field>
+            <button className="btn-primary w-full" onClick={openShift}>فتح الوردية</button>
+          </div>
+        )}
+      </Modal>
 
       <Modal open={payOpen} onClose={() => setPayOpen(false)} title="تحصيل الطلب">
         <div className="rounded-2xl bg-ink-50 p-4 mb-4">
