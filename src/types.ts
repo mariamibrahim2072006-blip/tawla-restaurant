@@ -19,6 +19,7 @@ export type Order = {
   id: number; code: string | null; type: 'dine_in' | 'takeaway' | 'delivery'; table_id: number | null;
   status: 'open' | 'preparing' | 'ready' | 'served' | 'paid' | 'cancelled';
   subtotal: string; discount: string; service: string; tax: string; total: string;
+  amount_paid?: string;
   payment_method: string | null; paid_at: string | null; created_at: string;
   customer_name: string | null; customer_phone: string | null; notes: string | null;
   table_label?: string | null; table_zone?: string | null; items_count?: number; items?: OrderItem[];

@@ -34,6 +34,7 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
   const [floatIn, setFloatIn] = useState('0');
   const [countedIn, setCountedIn] = useState('');
   const [shiftNotes, setShiftNotes] = useState('');
+  const [payNow, setPayNow] = useState('');
 
   const items = data?.items || [];
   const tables = data?.tables || [];
@@ -158,7 +159,9 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
     try {
       const order = await createOrder();
       if (!order) return;
-      const paid = await api<{ order: Order; loyalty?: any }>(`/orders/${order.id}/pay`, {
+      const part = Number(payNow);
+      const partial = payNow.trim() !== '' && part > 0 && part < payable;
+      const paid = await api<{ order: Order; loyalty?: any; partial?: { paid: number; remaining: number } }>(`/orders/${order.id}/pay`, {
         method: 'POST',
         body: {
           method,
@@ -166,11 +169,18 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
           coupon: couponCode.trim() || undefined,
           points: Number(pointsWant) || 0,
           gift_card: giftCode.trim() || undefined,
+          amount: partial ? part : undefined,
         },
       });
       setPayOpen(false);
-      setReceipt(paid.order);
-      push(`تم تحصيل ${money(paid.order.total, currency)} — ${paid.order.code}`);
+      if (paid.partial) {
+        // The bill is not settled yet: no receipt, just what is still owed.
+        push(`دفعة جزئية ${money(paid.partial.paid, currency)} — باقي ${money(paid.partial.remaining, currency)} على ${paid.order.code}`);
+        setPayNow('');
+      } else {
+        setReceipt(paid.order);
+        push(`تم تحصيل ${money(paid.order.total, currency)} — ${paid.order.code}`);
+      }
       reset();
       refresh();
     } catch (e: any) {
@@ -407,6 +417,10 @@ export default function Cashier({ initialTable, onDone }: { initialTable: number
             </div>
           )}
         </div>
+
+        <Field label="المدفوع الآن (سيبه فاضي لو دفع الإجمالي)">
+          <input className="field num" inputMode="decimal" value={payNow} onChange={(e) => setPayNow(e.target.value)} placeholder={String(payable)} />
+        </Field>
 
         <span className="label">طريقة الدفع</span>
         <div className="grid grid-cols-3 gap-2 mb-5">

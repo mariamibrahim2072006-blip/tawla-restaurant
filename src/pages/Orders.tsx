@@ -79,7 +79,9 @@ export default function Orders() {
     setBusy(true);
     try {
       const res = await api<{ order: Order }>(`/orders/${payOrder.id}/pay`, { method: 'POST', body: { method } });
-      push(`تم تحصيل ${money(res.order.total, currency)} — ${res.order.code}`);
+      // A partly paid bill only collects what is left of it.
+      const due = Math.max(0, Number(res.order.total || 0) - Number(res.order.amount_paid || 0));
+      push(`تم تحصيل ${money(due || res.order.total, currency)} — ${res.order.code}`);
       setPayOrder(null);
       setDetail(null);
       load(tab);

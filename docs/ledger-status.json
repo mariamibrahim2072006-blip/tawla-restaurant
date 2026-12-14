@@ -3176,5 +3176,13 @@
   "s8-26": {
     "status": "done",
     "note": "closing works out the expected drawer (float + cash taken − cash refunds) and records the difference against the counted cash"
+  },
+  "s8-18": {
+    "status": "done",
+    "note": "a bill can be settled in more than one payment row: each payment records its own method and amount, and the last one closes the order"
+  },
+  "s8-19": {
+    "status": "done",
+    "note": "المدفوع الآن on the pay screen takes part of the bill, the order stays open with the remaining amount, and the orders screen collects only what is left"
   }
 }

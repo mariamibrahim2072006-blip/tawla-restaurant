@@ -2731,6 +2731,27 @@ async function currentCustomer(req) {
         const tax = Math.round((net + service + fee) * (payRates.tax_rate / 100) * 100) / 100;
         const total = Math.round((net + service + fee + tax) * 100) / 100;
         const payment = ['cash', 'card', 'wallet'].includes(body.method) ? body.method : 'cash';
+        // A party can settle part of the bill and come back for the rest (section 8).
+        // The order stays open, the money taken is recorded as its own payment row,
+        // and the next visit only has to collect what is left.
+        const paidBefore = Math.round(Number(o.amount_paid || 0) * 100) / 100;
+        const remaining = Math.round((total - paidBefore) * 100) / 100;
+        const partAmount = body.amount != null ? Math.round(Math.max(0, num(body.amount, 0)) * 100) / 100 : 0;
+        if (partAmount > 0 && partAmount < remaining) {
+          if (body.gift_card || num(body.points, 0) > 0) {
+            return json({ error: 'بطاقة الهدايا والنقاط تتحسب مع آخر دفعة' }, 400);
+          }
+          await db()`insert into payments (order_id, method, amount, status, created_by)
+            values (${id}, ${payment}, ${partAmount}, 'captured', ${await userIdOf(auth)})`;
+          await db()`update orders set amount_paid = ${Math.round((paidBefore + partAmount) * 100) / 100},
+              subtotal = ${subtotal}, discount = ${discount}, service = ${service}, tax = ${tax}, total = ${total},
+              code = coalesce(code, ${orderCode(id)})
+            where id = ${id} and status <> 'paid'`;
+          await audit(req, 'orders.partial_payment', { actor: auth.id, entity: 'order', entityId: id, meta: { amount: partAmount, remaining: Math.round((remaining - partAmount) * 100) / 100 } });
+          const partFresh = await loadOrder(id);
+          return json({ order: { ...partFresh, code: partFresh.code || orderCode(partFresh.id) },
+            partial: { paid: Math.round((paidBefore + partAmount) * 100) / 100, remaining: Math.round((remaining - partAmount) * 100) / 100 } });
+        }
         let giftCard = null;
         let giftAmount = 0;
         let giftAlreadyPaid = false;
@@ -2757,6 +2778,7 @@ async function currentCustomer(req) {
             points_redeemed = ${pointsUsed}, points_discount = ${pointsDiscount},
             gift_card_id = ${giftCard ? giftCard.id : (o.gift_card_id || null)}::int,
             gift_card_amount = ${giftAmount > 0 ? giftAmount : Number(o.gift_card_amount || 0)},
+            amount_paid = ${total},
             code = coalesce(code, ${orderCode(id)})
           where id = ${id} and status <> 'paid' returning id`;
         if (!claimed.length) return json({ error: 'تم دفع الطلب بالفعل' }, 400);
@@ -2770,7 +2792,7 @@ async function currentCustomer(req) {
             await db()`insert into gift_card_transactions (gift_card_id, order_id, amount, created_by)
               values (${giftCard.id}, ${id}, ${-giftAmount}, ${await userIdOf(auth)})`;
           }
-          const rest = Math.round((total - giftAmount) * 100) / 100;
+          const rest = Math.round((total - giftAmount - Number(o.amount_paid || 0)) * 100) / 100;
           if (rest > 0) {
             await db()`insert into payments (order_id, method, amount, status, created_by)
               values (${id}, ${payment}, ${rest}, 'captured', ${await userIdOf(auth)})`;

@@ -1024,3 +1024,19 @@ reservation history, loyalty, coupons, notifications, complaints.
   close dialog with the counted cash prefilled from the expected figure. With no
   shift open the strip offers فتح وردية with the float field. A difference on close
   is reported to the cashier straight away.
+
+## Phase 5 follow-up — paying a bill in more than one go (14 December 2026)
+
+- `db/schema-v18.sql`: `orders.amount_paid` records how much of the bill has actually
+  been taken, so an order can stay open after part of it is paid.
+- `POST /api/orders/:id/pay` accepts `amount`: below what is left, it records a payment
+  row for that amount, keeps the order open and returns what is still owed. The final
+  payment records only the remainder, so the money is never counted twice. Gift cards
+  and points are refused on a part payment and belong to the last one.
+- Cashier pay screen: المدفوع الآن takes part of the bill and reports what is left
+  instead of printing a receipt. The orders screen collects only the outstanding
+  amount and says so.
+- Verified against the live database: a 561.79 order took 100.00 then 50.00 in two
+  payments (remaining 461.79 then 411.79), a gift card on a part payment was refused,
+  the final payment closed the order with amount_paid 561.79 and a second pay was
+  refused. The test order, its payments and its accounting entries were deleted.
